@@ -1,1 +1,90 @@
+pub mod state;
 
+use bevy::math::Vec3;
+use bevy::prelude::Message;
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct StartRound;
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct SwingRequested {
+    pub fixed_step: u64,
+}
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct PitchResolved {
+    pub pitch_id: u64,
+}
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct PauseRequested;
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct RestartRound;
+
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Feet(f32);
+
+impl Feet {
+    pub const ZERO: Self = Self(0.0);
+
+    pub fn from_value(value: f32) -> Self {
+        Self(if value.is_finite() {
+            value.max(0.0)
+        } else {
+            0.0
+        })
+    }
+
+    pub fn value(self) -> f32 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NormalizedDirection(Vec3);
+
+impl NormalizedDirection {
+    pub fn try_from_vec(vector: Vec3) -> Option<Self> {
+        if !vector.is_finite() || vector.length_squared() <= f32::EPSILON {
+            return None;
+        }
+
+        Some(Self(vector.normalize()))
+    }
+
+    pub fn value(self) -> Vec3 {
+        self.0
+    }
+}
+
+pub fn clamp_nonnegative(value: f32, maximum: f32) -> f32 {
+    if !value.is_finite() || maximum <= 0.0 {
+        return 0.0;
+    }
+
+    value.clamp(0.0, maximum)
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::math::Vec3;
+
+    use super::{Feet, NormalizedDirection, clamp_nonnegative};
+
+    #[test]
+    fn clamps_invalid_numeric_inputs() {
+        assert_eq!(Feet::from_value(-5.0).value(), 0.0);
+        assert_eq!(Feet::from_value(f32::NAN).value(), 0.0);
+        assert_eq!(clamp_nonnegative(500.0, 400.0), 400.0);
+    }
+
+    #[test]
+    fn accepts_only_normalizable_directions() {
+        let direction = NormalizedDirection::try_from_vec(Vec3::new(3.0, 0.0, 4.0));
+        assert!(direction.is_some());
+        assert!((direction.expect("validated").value().length() - 1.0).abs() < f32::EPSILON);
+        assert!(NormalizedDirection::try_from_vec(Vec3::ZERO).is_none());
+        assert!(NormalizedDirection::try_from_vec(Vec3::splat(f32::NAN)).is_none());
+    }
+}
