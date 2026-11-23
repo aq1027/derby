@@ -49,6 +49,135 @@ impl RoundState {
     }
 }
 
+use super::Feet;
+use super::swing::SwingResult;
+
+#[derive(Debug, Clone)]
+pub struct Round {
+    swing_limit: u32,
+    swings_taken: u32,
+    home_runs: u32,
+    score: u32,
+    longest_hit: Feet,
+    active_pitch: Option<u64>,
+    last_result: Option<SwingResult>,
+    state: RoundState,
+    paused_from: Option<RoundState>,
+}
+
+impl Default for Round {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Round {
+    pub const SWING_LIMIT: u32 = 10;
+
+    pub fn new() -> Self {
+        Self {
+            swing_limit: Self::SWING_LIMIT,
+            swings_taken: 0,
+            home_runs: 0,
+            score: 0,
+            longest_hit: Feet::ZERO,
+            active_pitch: None,
+            last_result: None,
+            state: RoundState::Title,
+            paused_from: None,
+        }
+    }
+
+    pub fn start(&mut self) -> bool {
+        if !self.state.can_transition_to(RoundState::Ready) {
+            return false;
+        }
+
+        self.reset_values();
+        self.state = RoundState::Ready;
+        true
+    }
+
+    pub fn set_active_pitch(&mut self, pitch_id: u64) -> bool {
+        if self.active_pitch.is_some()
+            || self.swings_taken >= self.swing_limit
+            || !matches!(self.state, RoundState::Ready | RoundState::Result)
+        {
+            return false;
+        }
+
+        self.active_pitch = Some(pitch_id);
+        self.state = RoundState::PitchInFlight;
+        true
+    }
+
+    pub fn record_result(&mut self, result: SwingResult) -> bool {
+        if self.active_pitch.take().is_none() || self.state != RoundState::PitchInFlight {
+            return false;
+        }
+
+        self.swings_taken += 1;
+        self.home_runs += u32::from(result.is_home_run());
+        self.score += result.points();
+        if result.distance() > self.longest_hit {
+            self.longest_hit = result.distance();
+        }
+        self.last_result = Some(result);
+        self.state = if self.swings_taken == self.swing_limit {
+            RoundState::Complete
+        } else {
+            RoundState::Result
+        };
+        true
+    }
+
+    pub fn swing_limit(&self) -> u32 {
+        self.swing_limit
+    }
+
+    pub fn swings_taken(&self) -> u32 {
+        self.swings_taken
+    }
+
+    pub fn home_runs(&self) -> u32 {
+        self.home_runs
+    }
+
+    pub fn score(&self) -> u32 {
+        self.score
+    }
+
+    pub fn longest_hit(&self) -> Feet {
+        self.longest_hit
+    }
+
+    pub fn active_pitch(&self) -> Option<u64> {
+        self.active_pitch
+    }
+
+    pub fn last_result(&self) -> Option<&SwingResult> {
+        self.last_result.as_ref()
+    }
+
+    pub fn state(&self) -> RoundState {
+        self.state
+    }
+
+    pub fn paused_from(&self) -> Option<RoundState> {
+        self.paused_from
+    }
+
+    fn reset_values(&mut self) {
+        self.swings_taken = 0;
+        self.home_runs = 0;
+        self.score = 0;
+        self.longest_hit = Feet::ZERO;
+        self.active_pitch = None;
+        self.last_result = None;
+        self.paused_from = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::RoundState;
