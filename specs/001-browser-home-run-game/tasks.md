@@ -64,9 +64,9 @@
 - [X] T021 [P] [US1] Implement `Pitch.elapsed_steps`, `Pitch.release_position`, `Pitch.velocity`, `Pitch.ideal_contact_step`, `Pitch.valid_window`, and `Pitch.has_been_swung` per `data-model.md` in `src/game/pitch.rs`
 - [X] T022 [P] [US1] Implement `SwingResult.timing_class`, `SwingResult.contact_offset`, `SwingResult.launch_speed`, `SwingResult.launch_direction`, `SwingResult.distance`, `SwingResult.is_home_run`, and `SwingResult.points` per `data-model.md` in `src/game/swing.rs`
 - [X] T023 [US1] Implement deterministic timing classification and contact resolution in `src/game/swing.rs`
-- [ ] T024 [US1] Implement fixed-step pitch launch, approach, expiration, and miss resolution in `src/game/pitch.rs`
-- [ ] T025 [US1] Implement bounded ball-flight position, distance, fence crossing, and home-run determination in `src/game/ball_flight.rs`
-- [ ] T026 [US1] Implement the documented home-run and distance score formula in `src/game/scoring.rs`
+- [X] T024 [US1] Implement fixed-step pitch launch, approach, expiration, and miss resolution in `src/game/pitch.rs`
+- [X] T025 [US1] Implement bounded ball-flight position, distance, fence crossing, and home-run determination in `src/game/ball_flight.rs`
+- [X] T026 [US1] Implement the documented home-run and distance score formula in `src/game/scoring.rs`
 - [ ] T027 [US1] Apply one committed result to the active round and enforce the tenth-swing completion transition in `src/game/state.rs`
 - [ ] T028 [US1] Implement pause, resume, restart, and abandoned-round reset transitions in `src/game/state.rs`
 - [ ] T029 [P] [US1] Build the low-detail field, fence, mound, plate, batter, and pitcher geometry in `src/presentation/stadium.rs`

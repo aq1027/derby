@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
+use super::scoring::calculate_points;
 use super::{Feet, NormalizedDirection, clamp_nonnegative};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,13 +106,7 @@ impl SwingResult {
             .expect("contact launch vector is non-zero");
         let distance = Feet::from_value(distance.min(600.0));
         let is_home_run = timing_class == TimingClass::Ideal && distance.value() >= 325.0;
-        let points = if is_home_run {
-            100
-        } else if timing_class == TimingClass::Miss {
-            0
-        } else {
-            (distance.value() / 4.0) as u32
-        };
+        let points = calculate_points(distance, is_home_run);
 
         Self::new(
             timing_class,

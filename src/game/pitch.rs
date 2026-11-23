@@ -69,8 +69,17 @@ impl Pitch {
         self.has_been_swung
     }
 
+    pub fn position_at(&self, fixed_step: u64) -> Vec3 {
+        let seconds = fixed_step as f32 / 120.0;
+        self.release_position + self.velocity * seconds
+    }
+
     pub fn advance(&mut self) {
         self.elapsed_steps += 1;
+    }
+
+    pub fn is_expired(&self) -> bool {
+        self.elapsed_steps > *self.valid_window.end() && !self.has_been_swung
     }
 
     pub fn try_swing(&mut self, fixed_step: u64) -> bool {
@@ -92,5 +101,22 @@ mod tests {
     fn rejects_invalid_windows_and_vectors() {
         assert!(Pitch::new(1, Vec3::ZERO, Vec3::ZERO, 10, 5..=15).is_none());
         assert!(Pitch::new(2, Vec3::ZERO, Vec3::X, 20, 5..=15).is_none());
+    }
+
+    #[test]
+    fn advances_to_expiration_at_fixed_steps() {
+        let mut pitch = Pitch::new(3, Vec3::ZERO, Vec3::NEG_Z, 10, 5..=15).unwrap();
+        assert!(!pitch.is_expired());
+        for _ in 0..16 {
+            pitch.advance();
+        }
+        assert!(pitch.is_expired());
+    }
+
+    #[test]
+    fn approaches_deterministically_from_fixed_time() {
+        let pitch = Pitch::new(4, Vec3::Z * 20.0, Vec3::NEG_Z * 24.0, 60, 45..=75).unwrap();
+        assert_eq!(pitch.position_at(0), Vec3::Z * 20.0);
+        assert_eq!(pitch.position_at(60), Vec3::Z * 8.0);
     }
 }
