@@ -18,14 +18,14 @@
 
 **Purpose**: Create the reproducible Rust, Bevy, and browser build foundation.
 
-- [ ] T001 Create the single-package directory layout in `src/`, `tests/`, `assets/`, and `web/`
-- [ ] T002 Initialize the Rust 2024 package with Bevy 0.20.1 and platform-safe default features in `Cargo.toml`
-- [ ] T003 Pin the Rust 1.98.0 toolchain and WASM component in `rust-toolchain.toml`
-- [ ] T004 [P] Configure Trunk relative output and the `dist/` directory in `Trunk.toml`
-- [ ] T005 [P] Configure release optimization and development profiles in `Cargo.toml`
-- [ ] T006 [P] Add Rust, Bevy, Trunk, and operating-system exclusions in `.gitignore`
-- [ ] T007 [P] Create the Bevy application entry point and module wiring in `src/main.rs`
-- [ ] T008 Install and verify the `wasm32-unknown-unknown` target and document the command in `specs/001-browser-home-run-game/quickstart.md`
+- [X] T001 Create the single-package directory layout in `src/`, `tests/`, `assets/`, and `web/`
+- [X] T002 Initialize the Rust 2024 package with Bevy 0.20.1 and platform-safe default features in `Cargo.toml`
+- [X] T003 Pin the Rust 1.98.0 toolchain and WASM component in `rust-toolchain.toml`
+- [X] T004 [P] Configure Trunk relative output and the `dist/` directory in `Trunk.toml`
+- [X] T005 [P] Configure release optimization and development profiles in `Cargo.toml`
+- [X] T006 [P] Add Rust, Bevy, Trunk, and operating-system exclusions in `.gitignore`
+- [X] T007 [P] Create the Bevy application entry point and module wiring in `src/main.rs`
+- [X] T008 Install and verify the `wasm32-unknown-unknown` target and document the command in `specs/001-browser-home-run-game/quickstart.md`
 
 ---
 
