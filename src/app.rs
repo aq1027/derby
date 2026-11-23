@@ -27,13 +27,24 @@ pub struct AssetsFailed;
 pub fn build_app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, CoreGamePlugin));
+    configure_shared_app(&mut app);
+    app
+}
+
+pub fn build_render_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((DefaultPlugins, CoreGamePlugin));
+    configure_shared_app(&mut app);
+    app
+}
+
+fn configure_shared_app(app: &mut App) {
     app.init_resource::<Initialization>();
     app.add_message::<AssetsReady>();
     app.add_message::<AssetsFailed>();
     app.add_systems(Startup, configure_fixed_step);
     app.add_systems(Update, apply_asset_loading_result);
-    crate::platform::visibility::add_visibility_systems(&mut app);
-    app
+    crate::platform::visibility::add_visibility_systems(app);
 }
 
 fn configure_fixed_step(mut fixed_time: ResMut<Time<Fixed>>) {

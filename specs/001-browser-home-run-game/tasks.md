@@ -42,7 +42,7 @@
 - [X] T013 Add browser visibility pause integration without native-platform failure in `src/platform/visibility.rs`
 - [X] T014 [P] Add the shared distance unit, normalized directions, and bounded numeric validation helpers in `src/game/mod.rs`
 - [X] T015 Create native and WASM app wiring with identical gameplay plugins in `src/app.rs`
-- [ ] T016 Add a minimal native smoke scene that proves Bevy rendering starts in `src/main.rs`
+- [X] T016 Add a minimal native smoke scene that proves Bevy rendering starts in `src/main.rs`
 
 ---
 
