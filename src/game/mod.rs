@@ -1,7 +1,20 @@
 pub mod state;
 
+use bevy::app::{App, Plugin};
 use bevy::math::Vec3;
 use bevy::prelude::Message;
+
+pub struct CoreGamePlugin;
+
+impl Plugin for CoreGamePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<StartRound>();
+        app.add_message::<SwingRequested>();
+        app.add_message::<PitchResolved>();
+        app.add_message::<PauseRequested>();
+        app.add_message::<RestartRound>();
+    }
+}
 
 #[derive(Debug, Clone, Copy, Message)]
 pub struct StartRound;

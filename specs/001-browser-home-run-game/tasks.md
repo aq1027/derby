@@ -38,10 +38,10 @@
 - [X] T009 [P] Add fixed-step schedule configuration and gameplay simulation cadence in `src/app.rs`
 - [X] T010 [P] Define the round state enum and legal transition table from `contracts/gameplay-states.md` in `src/game/state.rs`
 - [X] T011 [P] Define shared gameplay events for start, swing, pitch result, pause, and restart in `src/game/mod.rs`
-- [ ] T012 Add the browser-aware asset loading and initialization state boundary in `src/app.rs`
-- [ ] T013 Add browser visibility pause integration without native-platform failure in `src/platform/visibility.rs`
+- [X] T012 Add the browser-aware asset loading and initialization state boundary in `src/app.rs`
+- [X] T013 Add browser visibility pause integration without native-platform failure in `src/platform/visibility.rs`
 - [X] T014 [P] Add the shared distance unit, normalized directions, and bounded numeric validation helpers in `src/game/mod.rs`
-- [ ] T015 Create native and WASM app wiring with identical gameplay plugins in `src/app.rs`
+- [X] T015 Create native and WASM app wiring with identical gameplay plugins in `src/app.rs`
 - [ ] T016 Add a minimal native smoke scene that proves Bevy rendering starts in `src/main.rs`
 
 ---
