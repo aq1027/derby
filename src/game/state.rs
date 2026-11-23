@@ -131,6 +131,44 @@ impl Round {
         true
     }
 
+    pub fn pause(&mut self) -> bool {
+        if !matches!(
+            self.state,
+            RoundState::Ready | RoundState::PitchInFlight | RoundState::Result
+        ) {
+            return false;
+        }
+
+        self.paused_from = Some(self.state);
+        self.state = RoundState::Paused;
+        true
+    }
+
+    pub fn resume(&mut self) -> bool {
+        let Some(previous_state) = self.paused_from.take() else {
+            return false;
+        };
+        if self.state != RoundState::Paused || !self.state.can_transition_to(previous_state) {
+            self.paused_from = Some(previous_state);
+            return false;
+        }
+
+        self.state = previous_state;
+        true
+    }
+
+    pub fn restart(&mut self) -> bool {
+        self.reset_values();
+        self.state = RoundState::Ready;
+        true
+    }
+
+    pub fn abandon(&mut self) -> bool {
+        self.reset_values();
+        self.state = RoundState::Title;
+        true
+    }
+
     pub fn swing_limit(&self) -> u32 {
         self.swing_limit
     }
@@ -198,5 +236,36 @@ mod tests {
         assert!(!RoundState::Title.can_transition_to(RoundState::Complete));
         assert!(!RoundState::PitchInFlight.can_transition_to(RoundState::Complete));
         assert!(!RoundState::Paused.can_transition_to(RoundState::Complete));
+    }
+
+    #[test]
+    fn pause_and_resume_preserve_active_pitch() {
+        let mut round = super::Round::new();
+        assert!(round.start());
+        assert!(round.set_active_pitch(7));
+
+        assert!(round.pause());
+        assert_eq!(round.state(), RoundState::Paused);
+        assert_eq!(round.active_pitch(), Some(7));
+        assert_eq!(round.paused_from(), Some(RoundState::PitchInFlight));
+
+        assert!(round.resume());
+        assert_eq!(round.state(), RoundState::PitchInFlight);
+        assert_eq!(round.active_pitch(), Some(7));
+    }
+
+    #[test]
+    fn restart_and_abandon_reset_round_values() {
+        let mut round = super::Round::new();
+        round.start();
+        round.set_active_pitch(1);
+
+        assert!(round.restart());
+        assert_eq!(round.state(), RoundState::Ready);
+        assert_eq!(round.active_pitch(), None);
+        assert_eq!(round.swings_taken(), 0);
+
+        assert!(round.abandon());
+        assert_eq!(round.state(), RoundState::Title);
     }
 }

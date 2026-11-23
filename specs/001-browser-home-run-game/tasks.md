@@ -67,8 +67,8 @@
 - [X] T024 [US1] Implement fixed-step pitch launch, approach, expiration, and miss resolution in `src/game/pitch.rs`
 - [X] T025 [US1] Implement bounded ball-flight position, distance, fence crossing, and home-run determination in `src/game/ball_flight.rs`
 - [X] T026 [US1] Implement the documented home-run and distance score formula in `src/game/scoring.rs`
-- [ ] T027 [US1] Apply one committed result to the active round and enforce the tenth-swing completion transition in `src/game/state.rs`
-- [ ] T028 [US1] Implement pause, resume, restart, and abandoned-round reset transitions in `src/game/state.rs`
+- [X] T027 [US1] Apply one committed result to the active round and enforce the tenth-swing completion transition in `src/game/state.rs`
+- [X] T028 [US1] Implement pause, resume, restart, and abandoned-round reset transitions in `src/game/state.rs`
 - [ ] T029 [P] [US1] Build the low-detail field, fence, mound, plate, batter, and pitcher geometry in `src/presentation/stadium.rs`
 - [ ] T030 [P] [US1] Add a stable gameplay camera and full-flight framing in `src/presentation/camera.rs`
 - [ ] T031 [P] [US1] Add pitch, swing, and ball-flight visual synchronization in `src/presentation/animation.rs`
