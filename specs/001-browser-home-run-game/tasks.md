@@ -69,9 +69,9 @@
 - [X] T026 [US1] Implement the documented home-run and distance score formula in `src/game/scoring.rs`
 - [X] T027 [US1] Apply one committed result to the active round and enforce the tenth-swing completion transition in `src/game/state.rs`
 - [X] T028 [US1] Implement pause, resume, restart, and abandoned-round reset transitions in `src/game/state.rs`
-- [ ] T029 [P] [US1] Build the low-detail field, fence, mound, plate, batter, and pitcher geometry in `src/presentation/stadium.rs`
-- [ ] T030 [P] [US1] Add a stable gameplay camera and full-flight framing in `src/presentation/camera.rs`
-- [ ] T031 [P] [US1] Add pitch, swing, and ball-flight visual synchronization in `src/presentation/animation.rs`
+- [X] T029 [P] [US1] Build the low-detail field, fence, mound, plate, batter, and pitcher geometry in `src/presentation/stadium.rs`
+- [X] T030 [P] [US1] Add a stable gameplay camera and full-flight framing in `src/presentation/camera.rs`
+- [X] T031 [P] [US1] Add pitch, swing, and ball-flight visual synchronization in `src/presentation/animation.rs`
 - [ ] T032 [US1] Map mouse primary click and Space to the single swing input event in `src/presentation/input.rs`
 - [ ] T033 [US1] Add title, start, in-round score, pause, results, and restart UI in `src/presentation/ui.rs`
 - [ ] T034 [US1] Connect UI actions and presentation snapshots to the `gameplay-states.md` contract in `src/app.rs`
