@@ -25,8 +25,24 @@ pub struct StadiumPlugin;
 
 impl Plugin for StadiumPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_stadium);
+        app.insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.75, 0.82, 1.0),
+            brightness: 350.0,
+            ..default()
+        });
+        app.add_systems(Startup, (spawn_stadium, spawn_stadium_lights));
     }
+}
+
+fn spawn_stadium_lights(mut commands: Commands) {
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 12_000.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-20.0, 40.0, -10.0).looking_at(Vec3::new(0.0, 0.0, 16.0), Vec3::Y),
+    ));
 }
 
 pub fn spawn_stadium(

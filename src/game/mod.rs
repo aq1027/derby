@@ -17,6 +17,8 @@ impl Plugin for CoreGamePlugin {
         app.add_message::<PitchResolved>();
         app.add_message::<PauseRequested>();
         app.add_message::<RestartRound>();
+        app.add_message::<ReturnToTitle>();
+        app.add_message::<SuspendRequested>();
     }
 }
 
@@ -38,6 +40,13 @@ pub struct PauseRequested;
 
 #[derive(Debug, Clone, Copy, Message)]
 pub struct RestartRound;
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct ReturnToTitle;
+
+/// Pause-only request used by browser visibility loss; unlike `PauseRequested` it never resumes.
+#[derive(Debug, Clone, Copy, Message)]
+pub struct SuspendRequested;
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Feet(f32);

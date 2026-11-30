@@ -1,12 +1,28 @@
+use bevy::asset::{AssetMetaCheck, RecursiveDependencyLoadState};
 use bevy::prelude::*;
 use bevy::time::Fixed;
 
-use crate::game::{CoreGamePlugin, state::RoundState};
+use crate::game::{
+    CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
+    SuspendRequested, SwingRequested,
+    ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
+    pitch::Pitch,
+    state::{Round, RoundState},
+    swing::{SwingResult, TimingClass},
+};
+use crate::platform::persistence::PersistencePlugin;
+use crate::presentation::{
+    animation::{GameplayAnimationPlugin, SoundCue},
+    camera::GameplayCameraPlugin,
+    input::GameplayInputPlugin,
+    stadium::StadiumPlugin,
+    ui::GameplayUiPlugin,
+};
 
 pub const FIXED_UPDATE_HZ: f64 = 120.0;
 
 #[derive(Resource, Debug, PartialEq, Eq)]
-struct Initialization {
+pub struct Initialization {
     state: RoundState,
 }
 
@@ -18,11 +34,121 @@ impl Default for Initialization {
     }
 }
 
+impl Initialization {
+    pub fn state(&self) -> RoundState {
+        self.state
+    }
+}
+
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct PresentationSnapshot {
+    pub swing_number: u32,
+    pub score: u32,
+    pub home_runs: u32,
+    pub distance_feet: u32,
+    pub longest_hit_feet: u32,
+    pub timing_label: &'static str,
+    pub is_home_run: bool,
+    pub is_new_local_record: bool,
+}
+
+impl Default for PresentationSnapshot {
+    fn default() -> Self {
+        Self {
+            swing_number: 0,
+            score: 0,
+            home_runs: 0,
+            distance_feet: 0,
+            longest_hit_feet: 0,
+            timing_label: "None",
+            is_home_run: false,
+            is_new_local_record: false,
+        }
+    }
+}
+
+/// Rule-owned fixed-step clock; it only advances during active play so pause freezes rules,
+/// input timestamps, and animation together.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RuleClock {
+    step: u64,
+}
+
+impl RuleClock {
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+}
+
+/// Rule-owned ball pose for presentation: pitch positions are in scene units, flight
+/// offsets are in feet relative to the contact point.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub enum BallPresentation {
+    #[default]
+    Waiting,
+    Pitch {
+        position: Vec3,
+    },
+    Flight {
+        offset_feet: Vec3,
+    },
+}
+
+#[derive(Resource, Debug)]
+struct GameplaySession {
+    round: Round,
+    next_pitch_id: u64,
+    local_best_score: u32,
+    pitch: Option<Pitch>,
+    launch_step: u64,
+    phase_started_step: u64,
+    result_dwell_steps: u64,
+    flight_path: Vec<Vec3>,
+    flight_elapsed_steps: u64,
+}
+
+impl Default for GameplaySession {
+    fn default() -> Self {
+        Self {
+            round: Round::new(),
+            next_pitch_id: 1,
+            local_best_score: 0,
+            pitch: None,
+            launch_step: 0,
+            phase_started_step: 0,
+            result_dwell_steps: 0,
+            flight_path: Vec::new(),
+            flight_elapsed_steps: 0,
+        }
+    }
+}
+
+impl GameplaySession {
+    fn begin_phase(&mut self, step: u64) {
+        self.phase_started_step = step;
+    }
+
+    fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
+        self.pitch = None;
+        self.flight_path.clear();
+        self.flight_elapsed_steps = 0;
+        self.begin_phase(step);
+        *ball = BallPresentation::Waiting;
+    }
+}
+
+/// Rule-application systems; input and UI actions run before this set each frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GameRulesSet;
+
 #[derive(Debug, Clone, Copy, Message)]
 pub struct AssetsReady;
 
 #[derive(Debug, Clone, Copy, Message)]
 pub struct AssetsFailed;
+
+#[derive(Debug, Clone, Copy, Message)]
+pub struct RetryLoading;
 
 pub fn build_app() -> App {
     let mut app = App::new();
@@ -33,49 +159,502 @@ pub fn build_app() -> App {
 
 pub fn build_render_app() -> App {
     let mut app = App::new();
-    app.add_plugins((DefaultPlugins, CoreGamePlugin));
+    app.add_plugins((
+        DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Derby".to_owned(),
+                    fit_canvas_to_parent: true,
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(AssetPlugin {
+                // Bundled assets ship without `.meta` files; skip the per-asset 404 probes.
+                meta_check: AssetMetaCheck::Never,
+                ..default()
+            }),
+        CoreGamePlugin,
+    ));
     configure_shared_app(&mut app);
+    app.add_plugins((
+        PersistencePlugin,
+        GameAssetsPlugin,
+        StadiumPlugin,
+        GameplayCameraPlugin,
+        GameplayAnimationPlugin,
+        GameplayInputPlugin,
+        GameplayUiPlugin,
+    ));
     app
 }
 
 fn configure_shared_app(app: &mut App) {
     app.init_resource::<Initialization>();
+    app.init_resource::<GameplaySession>();
+    app.init_resource::<PresentationSnapshot>();
+    app.init_resource::<RuleClock>();
+    app.init_resource::<BallPresentation>();
     app.add_message::<AssetsReady>();
     app.add_message::<AssetsFailed>();
+    app.add_message::<RetryLoading>();
     app.add_systems(Startup, configure_fixed_step);
-    app.add_systems(Update, apply_asset_loading_result);
+    app.add_systems(FixedUpdate, (advance_rules, synchronize_snapshot).chain());
+    app.add_systems(
+        Update,
+        (
+            apply_asset_loading_result,
+            apply_start_round_requests,
+            apply_pause_requests,
+            apply_restart_requests,
+            apply_return_to_title_requests,
+            resolve_swing_requests,
+            synchronize_snapshot,
+        )
+            .chain()
+            .in_set(GameRulesSet),
+    );
     crate::platform::visibility::add_visibility_systems(app);
+}
+
+/// Preloaded presentation assets; their real load state gates `Loading -> Title`.
+#[derive(Resource, Debug, Default)]
+pub struct GameAssets {
+    pub sounds: Vec<(SoundCue, Handle<AudioSource>)>,
+}
+
+impl GameAssets {
+    pub fn sound(&self, cue: SoundCue) -> Option<Handle<AudioSource>> {
+        self.sounds
+            .iter()
+            .find(|(candidate, _)| *candidate == cue)
+            .map(|(_, handle)| handle.clone())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetLoadOutcome {
+    Pending,
+    Ready,
+    Failed,
+}
+
+pub fn combine_load_states(
+    states: impl IntoIterator<Item = RecursiveDependencyLoadState>,
+) -> AssetLoadOutcome {
+    let mut outcome = AssetLoadOutcome::Ready;
+    for state in states {
+        match state {
+            RecursiveDependencyLoadState::Failed(_) => return AssetLoadOutcome::Failed,
+            RecursiveDependencyLoadState::Loaded => {}
+            _ => outcome = AssetLoadOutcome::Pending,
+        }
+    }
+    outcome
+}
+
+struct GameAssetsPlugin;
+
+impl Plugin for GameAssetsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<GameAssets>();
+        app.add_systems(Startup, load_game_assets);
+        app.add_systems(
+            Update,
+            track_game_asset_loading.before(apply_asset_loading_result),
+        );
+    }
+}
+
+fn load_game_assets(asset_server: Res<AssetServer>, mut assets: ResMut<GameAssets>) {
+    assets.sounds = SoundCue::ALL
+        .iter()
+        .map(|cue| (*cue, asset_server.load(cue.asset_path())))
+        .collect();
+}
+
+fn track_game_asset_loading(
+    initialization: Res<Initialization>,
+    asset_server: Res<AssetServer>,
+    assets: Res<GameAssets>,
+    mut retry_requests: MessageReader<RetryLoading>,
+    mut ready_writer: MessageWriter<AssetsReady>,
+    mut failed_writer: MessageWriter<AssetsFailed>,
+) {
+    if retry_requests.read().next().is_some() {
+        // Loading a failed path again re-requests it from the asset source.
+        for (cue, _) in &assets.sounds {
+            let _: Handle<AudioSource> = asset_server.load(cue.asset_path());
+        }
+        return;
+    }
+
+    if initialization.state() != RoundState::Loading || assets.sounds.is_empty() {
+        return;
+    }
+
+    let states = assets
+        .sounds
+        .iter()
+        .map(|(_, handle)| asset_server.recursive_dependency_load_state(handle));
+    match combine_load_states(states) {
+        AssetLoadOutcome::Ready => {
+            ready_writer.write(AssetsReady);
+        }
+        AssetLoadOutcome::Failed => {
+            failed_writer.write(AssetsFailed);
+        }
+        AssetLoadOutcome::Pending => {}
+    }
 }
 
 fn configure_fixed_step(mut fixed_time: ResMut<Time<Fixed>>) {
     fixed_time.set_timestep_hz(FIXED_UPDATE_HZ);
 }
 
+/// Pitch timing in fixed steps after launch; the pitch visual reaches the plate at the ideal step.
+pub const PITCH_IDEAL_CONTACT_STEP: u64 = 72;
+pub const PITCH_WINDOW_START: u64 = 57;
+pub const PITCH_WINDOW_END: u64 = 87;
+pub const READY_DWELL_STEPS: u64 = 90;
+pub const RESULT_LINGER_STEPS: u64 = 90;
+/// Simulated flight steps shown per rule step so long flights resolve within a short dwell.
+pub const FLIGHT_PLAYBACK_RATE: u64 = 3;
+pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(0.0, 2.0, 18.0);
+pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
+
+fn new_pitch(id: u64) -> Pitch {
+    let seconds_to_plate = PITCH_IDEAL_CONTACT_STEP as f32 / FIXED_UPDATE_HZ as f32;
+    let velocity = (PITCH_CONTACT_POSITION - PITCH_RELEASE_POSITION) / seconds_to_plate;
+    Pitch::new(
+        id,
+        PITCH_RELEASE_POSITION,
+        velocity,
+        PITCH_IDEAL_CONTACT_STEP,
+        PITCH_WINDOW_START..=PITCH_WINDOW_END,
+    )
+    .expect("constant pitch parameters are valid")
+}
+
+fn advance_rules(
+    mut clock: ResMut<RuleClock>,
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut ball: ResMut<BallPresentation>,
+    mut pitch_resolved: MessageWriter<PitchResolved>,
+) {
+    let state = session.round.state();
+    if !matches!(
+        state,
+        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result | RoundState::Complete
+    ) {
+        return;
+    }
+
+    clock.step += 1;
+    let step = clock.step;
+    let phase_elapsed = step.saturating_sub(session.phase_started_step);
+
+    match state {
+        RoundState::Ready if phase_elapsed >= READY_DWELL_STEPS => {
+            let pitch_id = session.next_pitch_id;
+            if session.round.set_active_pitch(pitch_id) {
+                session.next_pitch_id += 1;
+                session.pitch = Some(new_pitch(pitch_id));
+                session.launch_step = step;
+                session.begin_phase(step);
+                *ball = BallPresentation::Pitch {
+                    position: PITCH_RELEASE_POSITION,
+                };
+                initialization.state = session.round.state();
+            }
+        }
+        RoundState::PitchInFlight => {
+            let Some(pitch) = session.pitch.as_mut() else {
+                return;
+            };
+            pitch.advance();
+            *ball = BallPresentation::Pitch {
+                position: pitch.position_at(pitch.elapsed_steps()),
+            };
+            if pitch.is_expired() {
+                let (pitch_id, elapsed) = (pitch.id(), pitch.elapsed_steps());
+                let miss = SwingResult::resolve(
+                    pitch_id,
+                    elapsed,
+                    PITCH_IDEAL_CONTACT_STEP,
+                    PITCH_WINDOW_START..=PITCH_WINDOW_END,
+                );
+                record_result(
+                    &mut session,
+                    &mut initialization,
+                    &mut ball,
+                    &mut pitch_resolved,
+                    miss,
+                    step,
+                );
+            }
+        }
+        RoundState::Result | RoundState::Complete => {
+            if !session.flight_path.is_empty() {
+                session.flight_elapsed_steps += 1;
+                let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
+                let point = session.flight_path[index.min(session.flight_path.len() - 1)];
+                *ball = BallPresentation::Flight {
+                    offset_feet: point - CONTACT_ORIGIN_FEET,
+                };
+            }
+            if state == RoundState::Result
+                && phase_elapsed >= session.result_dwell_steps
+                && session.round.prepare_next_pitch()
+            {
+                session.clear_ball(step, &mut ball);
+                initialization.state = session.round.state();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn record_result(
+    session: &mut GameplaySession,
+    initialization: &mut Initialization,
+    ball: &mut BallPresentation,
+    pitch_resolved: &mut MessageWriter<PitchResolved>,
+    result: SwingResult,
+    step: u64,
+) -> bool {
+    let Some(pitch_id) = session.round.active_pitch() else {
+        return false;
+    };
+    let flight_path = simulate_flight(result.launch_speed(), result.launch_direction())
+        .map(|(_, path)| path)
+        .unwrap_or_default();
+    if !session.round.record_result(result) {
+        return false;
+    }
+
+    session.pitch = None;
+    session.result_dwell_steps =
+        flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS;
+    session.flight_path = flight_path;
+    session.flight_elapsed_steps = 0;
+    session.begin_phase(step);
+    if session.flight_path.is_empty() {
+        *ball = BallPresentation::Waiting;
+    }
+    pitch_resolved.write(PitchResolved { pitch_id });
+    initialization.state = session.round.state();
+    true
+}
+
 fn apply_asset_loading_result(
     mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
     mut assets_ready: MessageReader<AssetsReady>,
     mut assets_failed: MessageReader<AssetsFailed>,
+    mut retry_requests: MessageReader<RetryLoading>,
 ) {
+    if retry_requests.read().next().is_some() && initialization.state == RoundState::LoadFailure {
+        initialization.state = RoundState::Loading;
+    }
+
+    if initialization.state != RoundState::Loading {
+        assets_failed.clear();
+        assets_ready.clear();
+        return;
+    }
+
     if assets_failed.read().next().is_some() {
+        assets_ready.clear();
         initialization.state = RoundState::LoadFailure;
         return;
     }
 
-    if assets_ready.read().next().is_some()
-        && initialization.state.can_transition_to(RoundState::Title)
-    {
+    if assets_ready.read().next().is_some() {
         initialization.state = RoundState::Title;
+        session.round.abandon();
+    }
+}
+
+fn apply_start_round_requests(
+    clock: Res<RuleClock>,
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut ball: ResMut<BallPresentation>,
+    mut start_round_requests: MessageReader<StartRound>,
+) {
+    if start_round_requests.read().next().is_none() {
+        return;
+    }
+
+    if matches!(
+        initialization.state,
+        RoundState::Title | RoundState::Complete
+    ) && session.round.start()
+    {
+        session.clear_ball(clock.step, &mut ball);
+        initialization.state = session.round.state();
+    }
+}
+
+fn apply_pause_requests(
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut pause_requests: MessageReader<PauseRequested>,
+    mut suspend_requests: MessageReader<SuspendRequested>,
+) {
+    let suspend = suspend_requests.read().next().is_some();
+    let toggle = pause_requests.read().next().is_some();
+    let changed = if suspend {
+        session.round.pause()
+    } else if toggle {
+        if session.round.state() == RoundState::Paused {
+            session.round.resume()
+        } else {
+            session.round.pause()
+        }
+    } else {
+        false
+    };
+    if changed {
+        initialization.state = session.round.state();
+    }
+}
+
+fn apply_restart_requests(
+    clock: Res<RuleClock>,
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut ball: ResMut<BallPresentation>,
+    mut restart_requests: MessageReader<RestartRound>,
+) {
+    if restart_requests.read().next().is_none() {
+        return;
+    }
+
+    if session.round.restart() {
+        session.clear_ball(clock.step, &mut ball);
+        initialization.state = session.round.state();
+    }
+}
+
+fn apply_return_to_title_requests(
+    clock: Res<RuleClock>,
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut ball: ResMut<BallPresentation>,
+    mut title_requests: MessageReader<ReturnToTitle>,
+) {
+    if title_requests.read().next().is_none() {
+        return;
+    }
+
+    if matches!(
+        session.round.state(),
+        RoundState::Paused | RoundState::Complete
+    ) && session.round.abandon()
+    {
+        session.clear_ball(clock.step, &mut ball);
+        initialization.state = session.round.state();
+    }
+}
+
+fn resolve_swing_requests(
+    clock: Res<RuleClock>,
+    mut initialization: ResMut<Initialization>,
+    mut session: ResMut<GameplaySession>,
+    mut ball: ResMut<BallPresentation>,
+    mut swing_requests: MessageReader<SwingRequested>,
+    mut pitch_resolved: MessageWriter<PitchResolved>,
+) {
+    if session.round.state() != RoundState::PitchInFlight {
+        swing_requests.clear();
+        return;
+    }
+
+    for swing in swing_requests.read() {
+        let launch_step = session.launch_step;
+        let Some(pitch) = session.pitch.as_mut() else {
+            break;
+        };
+        if pitch.has_been_swung() {
+            break;
+        }
+        let contact_step = swing.fixed_step.saturating_sub(launch_step);
+        // Out-of-window swings are not recorded on the pitch but still resolve as a single Miss.
+        pitch.try_swing(contact_step);
+        let result = SwingResult::resolve(
+            pitch.id(),
+            contact_step,
+            pitch.ideal_contact_step(),
+            pitch.valid_window().clone(),
+        );
+        if record_result(
+            &mut session,
+            &mut initialization,
+            &mut ball,
+            &mut pitch_resolved,
+            result,
+            clock.step,
+        ) {
+            break;
+        }
+    }
+    swing_requests.clear();
+}
+
+fn synchronize_snapshot(
+    mut snapshot: ResMut<PresentationSnapshot>,
+    mut session: ResMut<GameplaySession>,
+) {
+    snapshot.swing_number = session.round.swings_taken();
+    snapshot.score = session.round.score();
+    snapshot.home_runs = session.round.home_runs();
+    snapshot.longest_hit_feet = session.round.longest_hit().value().round() as u32;
+
+    if let Some(last_result) = session.round.last_result() {
+        snapshot.distance_feet = last_result.distance().value().round() as u32;
+        snapshot.timing_label = timing_label(last_result.timing_class());
+        snapshot.is_home_run = last_result.is_home_run();
+    } else {
+        snapshot.distance_feet = 0;
+        snapshot.timing_label = "None";
+        snapshot.is_home_run = false;
+    }
+
+    let is_complete = matches!(session.round.state(), RoundState::Complete);
+    if is_complete && snapshot.score > session.local_best_score {
+        session.local_best_score = snapshot.score;
+        snapshot.is_new_local_record = true;
+    } else if !is_complete {
+        snapshot.is_new_local_record = false;
+    }
+}
+
+fn timing_label(class: TimingClass) -> &'static str {
+    match class {
+        TimingClass::Early => "Early",
+        TimingClass::Ideal => "Ideal",
+        TimingClass::Late => "Late",
+        TimingClass::Foul => "Foul",
+        TimingClass::Miss => "Miss",
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AssetsFailed, AssetsReady, Initialization};
+    use bevy::asset::RecursiveDependencyLoadState;
+
+    use super::{
+        AssetLoadOutcome, AssetsFailed, AssetsReady, Initialization, RetryLoading, StartRound,
+        build_app, combine_load_states,
+    };
     use crate::game::state::RoundState;
 
     #[test]
     fn successful_load_enters_title_once() {
-        let mut app = super::build_app();
+        let mut app = build_app();
         app.world_mut().write_message(AssetsReady);
         app.update();
         assert_eq!(
@@ -93,12 +672,69 @@ mod tests {
 
     #[test]
     fn failed_load_enters_failure_state() {
-        let mut app = super::build_app();
+        let mut app = build_app();
         app.world_mut().write_message(AssetsFailed);
         app.update();
         assert_eq!(
             app.world().resource::<Initialization>().state,
             RoundState::LoadFailure
+        );
+    }
+
+    #[test]
+    fn start_round_request_enters_ready_state() {
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Initialization>().state,
+            RoundState::Ready
+        );
+    }
+
+    #[test]
+    fn retry_returns_failed_load_to_loading_then_title() {
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsFailed);
+        app.update();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Initialization>().state,
+            RoundState::LoadFailure
+        );
+
+        app.world_mut().write_message(RetryLoading);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Initialization>().state,
+            RoundState::Loading
+        );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Initialization>().state,
+            RoundState::Title
+        );
+    }
+
+    #[test]
+    fn asset_outcome_waits_for_every_asset_and_fails_fast() {
+        use RecursiveDependencyLoadState::{Loaded, Loading, NotLoaded};
+
+        assert_eq!(
+            combine_load_states([Loaded, Loaded]),
+            AssetLoadOutcome::Ready
+        );
+        assert_eq!(
+            combine_load_states([Loaded, Loading]),
+            AssetLoadOutcome::Pending
+        );
+        assert_eq!(
+            combine_load_states([NotLoaded, Loaded]),
+            AssetLoadOutcome::Pending
         );
     }
 }

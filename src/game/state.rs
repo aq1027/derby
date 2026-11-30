@@ -157,7 +157,21 @@ impl Round {
         true
     }
 
+    pub fn prepare_next_pitch(&mut self) -> bool {
+        if self.state != RoundState::Result {
+            return false;
+        }
+
+        self.state = RoundState::Ready;
+        true
+    }
+
+    /// Restart is a Paused or Complete action; mid-pitch restarts must pause first.
     pub fn restart(&mut self) -> bool {
+        if !matches!(self.state, RoundState::Paused | RoundState::Complete) {
+            return false;
+        }
+
         self.reset_values();
         self.state = RoundState::Ready;
         true
@@ -259,6 +273,7 @@ mod tests {
         let mut round = super::Round::new();
         round.start();
         round.set_active_pitch(1);
+        assert!(round.pause());
 
         assert!(round.restart());
         assert_eq!(round.state(), RoundState::Ready);
@@ -267,5 +282,32 @@ mod tests {
 
         assert!(round.abandon());
         assert_eq!(round.state(), RoundState::Title);
+    }
+
+    #[test]
+    fn restart_is_rejected_outside_paused_and_complete() {
+        let mut round = super::Round::new();
+        assert!(!round.restart());
+        assert_eq!(round.state(), RoundState::Title);
+
+        round.start();
+        assert!(!round.restart());
+        round.set_active_pitch(1);
+        assert!(!round.restart());
+        assert_eq!(round.state(), RoundState::PitchInFlight);
+        assert_eq!(round.active_pitch(), Some(1));
+    }
+
+    #[test]
+    fn result_advances_to_ready_for_the_next_pitch() {
+        let mut round = super::Round::new();
+        round.start();
+        assert!(!round.prepare_next_pitch());
+        round.set_active_pitch(1);
+        round.record_result(crate::game::swing::SwingResult::resolve(1, 0, 60, 45..=75));
+
+        assert!(round.prepare_next_pitch());
+        assert_eq!(round.state(), RoundState::Ready);
+        assert!(round.set_active_pitch(2));
     }
 }

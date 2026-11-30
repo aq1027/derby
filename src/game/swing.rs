@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
+use super::ball_flight::simulate_flight;
 use super::scoring::calculate_points;
 use super::{Feet, NormalizedDirection, clamp_nonnegative};
 
@@ -84,28 +85,28 @@ impl SwingResult {
 
         let ideal_bonus = 1.0 - (contact_offset.abs() as f32 / 36.0);
         let seed_variation = (pitch_id % 7) as f32 * 0.5;
-        let distance = match timing_class {
-            TimingClass::Ideal => 420.0 + seed_variation,
-            TimingClass::Early | TimingClass::Late => 180.0 + 180.0 * ideal_bonus,
-            TimingClass::Foul => 120.0,
-            TimingClass::Miss => 0.0,
-        };
         let launch_speed = match timing_class {
             TimingClass::Ideal => 115.0 + seed_variation / 2.0,
             TimingClass::Early | TimingClass::Late => 75.0 + 30.0 * ideal_bonus,
             TimingClass::Foul => 70.0,
             TimingClass::Miss => 0.0,
         };
-        let lateral = match timing_class {
-            TimingClass::Early => -0.2,
-            TimingClass::Late => 0.25,
-            TimingClass::Foul => 1.2,
-            TimingClass::Ideal | TimingClass::Miss => 0.0,
+        // Early contact is pulled low, late contact is sliced high; fouls leave the fair angle.
+        let (lateral, vertical) = match timing_class {
+            TimingClass::Early => (-0.2, 0.5),
+            TimingClass::Late => (0.25, 0.9),
+            TimingClass::Foul => (1.2, 0.6),
+            TimingClass::Ideal | TimingClass::Miss => (0.0, 0.72),
         };
-        let direction = NormalizedDirection::try_from_vec(Vec3::new(lateral, 0.72, 1.0))
+        let direction = NormalizedDirection::try_from_vec(Vec3::new(lateral, vertical, 1.0))
             .expect("contact launch vector is non-zero");
+        let launch_speed = clamp_nonnegative(launch_speed, 130.0);
+        let (distance, flight_home_run) = simulate_flight(launch_speed, direction)
+            .map_or((0.0, false), |(flight, _)| {
+                (flight.distance().value(), flight.is_home_run())
+            });
         let distance = Feet::from_value(distance.min(600.0));
-        let is_home_run = timing_class == TimingClass::Ideal && distance.value() >= 325.0;
+        let is_home_run = timing_class != TimingClass::Foul && flight_home_run;
         let points = calculate_points(distance, is_home_run);
 
         Self::new(
@@ -169,6 +170,29 @@ mod tests {
     }
 
     #[test]
+    fn maps_ideal_edge_and_miss_timing_bands() {
+        let ideal_early_edge = SwingResult::resolve(1, 54, 60, 45..=75);
+        let ideal_late_edge = SwingResult::resolve(1, 66, 60, 45..=75);
+        let early_contact = SwingResult::resolve(1, 53, 60, 45..=75);
+        let late_contact = SwingResult::resolve(1, 67, 60, 45..=75);
+        let early_miss = SwingResult::resolve(1, 44, 60, 45..=75);
+        let late_miss = SwingResult::resolve(1, 76, 60, 45..=75);
+
+        assert_eq!(ideal_early_edge.timing_class(), TimingClass::Ideal);
+        assert_eq!(ideal_late_edge.timing_class(), TimingClass::Ideal);
+        assert_eq!(early_contact.timing_class(), TimingClass::Early);
+        assert_eq!(late_contact.timing_class(), TimingClass::Late);
+        assert!(early_contact.distance().value() > 0.0);
+        assert!(late_contact.distance().value() > 0.0);
+        assert_eq!(early_miss.timing_class(), TimingClass::Miss);
+        assert_eq!(late_miss.timing_class(), TimingClass::Miss);
+        assert_eq!(early_miss.distance().value(), 0.0);
+        assert_eq!(late_miss.distance().value(), 0.0);
+        assert_eq!(early_miss.points(), 0);
+        assert_eq!(late_miss.points(), 0);
+    }
+
+    #[test]
     fn resolves_fouls_and_misses_without_home_runs() {
         let foul = SwingResult::resolve(4, 45, 60, 45..=75);
         let miss = SwingResult::resolve(5, 44, 60, 45..=75);
@@ -185,5 +209,19 @@ mod tests {
 
         assert!(result.distance().value() <= 600.0);
         assert!(result.launch_speed() <= 130.0);
+    }
+
+    #[test]
+    fn flight_outcome_rewards_ideal_timing() {
+        let ideal = SwingResult::resolve(1, 60, 60, 45..=75);
+        let early = SwingResult::resolve(1, 53, 60, 45..=75);
+        let late = SwingResult::resolve(1, 67, 60, 45..=75);
+
+        assert!(ideal.is_home_run());
+        assert!(!early.is_home_run());
+        assert!(!late.is_home_run());
+        assert!(ideal.distance() > early.distance());
+        assert!(ideal.distance() > late.distance());
+        assert_ne!(early.launch_direction(), late.launch_direction());
     }
 }

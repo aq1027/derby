@@ -72,10 +72,10 @@
 - [X] T029 [P] [US1] Build the low-detail field, fence, mound, plate, batter, and pitcher geometry in `src/presentation/stadium.rs`
 - [X] T030 [P] [US1] Add a stable gameplay camera and full-flight framing in `src/presentation/camera.rs`
 - [X] T031 [P] [US1] Add pitch, swing, and ball-flight visual synchronization in `src/presentation/animation.rs`
-- [ ] T032 [US1] Map mouse primary click and Space to the single swing input event in `src/presentation/input.rs`
-- [ ] T033 [US1] Add title, start, in-round score, pause, results, and restart UI in `src/presentation/ui.rs`
-- [ ] T034 [US1] Connect UI actions and presentation snapshots to the `gameplay-states.md` contract in `src/app.rs`
-- [ ] T035 [US1] Add the play-through checklist for ten distinct swings and restart in `tests/browser-smoke.md`
+- [X] T032 [US1] Map mouse primary click and Space to the single swing input event in `src/presentation/input.rs`
+- [X] T033 [US1] Add title, start, in-round score, pause, results, and restart UI in `src/presentation/ui.rs`
+- [X] T034 [US1] Connect UI actions and presentation snapshots to the `gameplay-states.md` contract in `src/app.rs`
+- [X] T035 [US1] Add the play-through checklist for ten distinct swings and restart in `tests/browser-smoke.md`
 
 **Checkpoint**: A 10-swing round works independently and is ready for feel tuning.
 
@@ -89,18 +89,18 @@
 
 ### Tests for User Story 2
 
-- [ ] T036 [P] [US2] Add contact-quality mapping tests for ideal, edge, and miss timing bands in `src/game/swing.rs`
-- [ ] T037 [P] [US2] Add presentation snapshot tests that verify UI receives rule-owned results without recalculation in `tests/round_flow.rs`
+- [X] T036 [P] [US2] Add contact-quality mapping tests for ideal, edge, and miss timing bands in `src/game/swing.rs`
+- [X] T037 [P] [US2] Add presentation snapshot tests that verify UI receives rule-owned results without recalculation in `tests/round_flow.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T038 [P] [US2] Add original placeholder pitch, swing, contact, foul, and home-run audio assets under `assets/audio/`
-- [ ] T039 [US2] Add distinct sound playback events and safe mute handling in `src/presentation/animation.rs`
-- [ ] T040 [US2] Add pitch-path contrast, contact flash, and result text for each timing class in `src/presentation/animation.rs`
-- [ ] T041 [US2] Add a short nonblocking control and timing hint to the ready state in `src/presentation/ui.rs`
-- [ ] T042 [US2] Add local `PlayerSettings.schema_version`, `PlayerSettings.sound_enabled`, and `PlayerSettings.reduced_motion` per `data-model.md` in `src/platform/persistence.rs`
-- [ ] T043 [US2] Apply reduced-motion behavior while preserving timing and scoring feedback in `src/presentation/camera.rs`
-- [ ] T044 [US2] Record timing-feedback test steps and expected labels in `tests/browser-smoke.md`
+- [X] T038 [P] [US2] Add original placeholder pitch, swing, contact, foul, and home-run audio assets under `assets/audio/`
+- [X] T039 [US2] Add distinct sound playback events and safe mute handling in `src/presentation/animation.rs`
+- [X] T040 [US2] Add pitch-path contrast, contact flash, and result text for each timing class in `src/presentation/animation.rs`
+- [X] T041 [US2] Add a short nonblocking control and timing hint to the ready state in `src/presentation/ui.rs`
+- [X] T042 [US2] Add local `PlayerSettings.schema_version`, `PlayerSettings.sound_enabled`, and `PlayerSettings.reduced_motion` per `data-model.md` in `src/platform/persistence.rs`
+- [X] T043 [US2] Apply reduced-motion behavior while preserving timing and scoring feedback in `src/presentation/camera.rs`
+- [X] T044 [US2] Record timing-feedback test steps and expected labels in `tests/browser-smoke.md`
 
 **Checkpoint**: The same round is easier to learn, hear, and read without changing its scoring rules.
 
@@ -194,3 +194,20 @@ Task T031: Add synchronized pitch and ball visuals in src/presentation/animation
 2. Add timing clarity, sound, and reduced motion.
 3. Add installation, local records, GitHub Pages deployment, and offline caching.
 4. Measure and optimize only against the documented browser baseline.
+
+---
+
+## Phase 7: Convergence
+
+- [X] T065 CRITICAL: Emit `AssetsReady`/`AssetsFailed` from real asset-load results in the render app and add a retry action from `LoadFailure` in `src/app.rs` and `src/presentation/ui.rs` per FR-016 (missing)
+- [X] T066 CRITICAL: Hold the `Result` state for a visible dwell, then advance `Result -> Ready -> PitchInFlight` until swing 10 completes, in `src/app.rs` per FR-002 and US2/AC3 (missing)
+- [X] T067 CRITICAL: Drive a `Pitch` per fixed step for the active pitch and resolve window expiry as a single `Miss` result in `src/app.rs` and `src/game/pitch.rs` per T024 and data-model Pitch validation (missing)
+- [X] T068 Measure swing contact from the active pitch's elapsed fixed steps and align the pitch visual's plate arrival with `ideal_contact_step` in `src/app.rs`, `src/presentation/input.rs`, and `src/presentation/animation.rs` per FR-005 and the gameplay-states timing contract (contradicts)
+- [X] T069 Freeze rule, input, and animation fixed-step time while `Paused`, preserving the active pitch timestamp, in `src/app.rs` and `src/presentation/animation.rs` per FR-010 and the gameplay-states performance contract (partial)
+- [X] T070 Derive home-run status and distance from `BallFlight` and fence geometry, and animate each pitch plus the result's actual direction, height, and distance, in `src/game/swing.rs` and `src/presentation/animation.rs` per FR-006, FR-007, and T025 (partial)
+- [X] T071 Add pointer-clickable Start, Resume, Restart, and Mute buttons for the Title, Paused, and Complete states in `src/presentation/ui.rs` per FR-003, FR-009, and the gameplay-states contract (missing)
+- [X] T072 Restrict `Round::restart` to legal source states and add rejection tests in `src/game/state.rs` per data-model Round State and Constitution IV (contradicts)
+- [X] T073 Make browser visibility loss request pause only, never resume, in `src/platform/visibility.rs` and `src/app.rs` per the "tab hidden pauses" edge case (contradicts)
+- [X] T074 Add directional and ambient scene lighting in `src/presentation/stadium.rs` per FR-004 (missing)
+- [X] T075 Consolidate the web shell on `web/index.html` and point `Trunk.toml` at it, removing the duplicate root `index.html`, per the plan's project structure (contradicts)
+- [X] T076 Limit Enter to start/resume and leave pause toggling to Escape in `src/presentation/ui.rs` per the gameplay-states input contract (unrequested)

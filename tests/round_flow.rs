@@ -1,9 +1,16 @@
+use bevy::app::FixedUpdate;
 use bevy::math::Vec3;
+use derby::app::{
+    AssetsReady, BallPresentation, Initialization, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END,
+    PresentationSnapshot, READY_DWELL_STEPS, RuleClock, build_app,
+};
 use derby::game::Feet;
-use derby::game::NormalizedDirection;
 use derby::game::pitch::Pitch;
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
+use derby::game::{
+    NormalizedDirection, PauseRequested, StartRound, SuspendRequested, SwingRequested,
+};
 
 fn pitch() -> Pitch {
     Pitch::new(
@@ -80,4 +87,156 @@ fn repeated_results_cannot_reuse_the_same_pitch() {
 
     assert!(round.record_result(result(TimingClass::Early, 180.0, false, 25)));
     assert!(!round.record_result(result(TimingClass::Ideal, 360.0, true, 100)));
+}
+
+fn state(app: &bevy::app::App) -> RoundState {
+    app.world().resource::<Initialization>().state()
+}
+
+fn rule_step(app: &bevy::app::App) -> u64 {
+    app.world().resource::<RuleClock>().step()
+}
+
+fn run_fixed_steps(app: &mut bevy::app::App, steps: u64) {
+    for _ in 0..steps {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+}
+
+/// Starts a round and advances the Ready dwell; returns the pitch launch step.
+fn app_with_pitch_in_flight() -> (bevy::app::App, u64) {
+    let mut app = build_app();
+    app.world_mut().write_message(AssetsReady);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+    assert_eq!(state(&app), RoundState::Ready);
+
+    run_fixed_steps(&mut app, READY_DWELL_STEPS - 1);
+    assert_eq!(state(&app), RoundState::Ready);
+    run_fixed_steps(&mut app, 1);
+    assert_eq!(state(&app), RoundState::PitchInFlight);
+    let launch_step = rule_step(&app);
+    (app, launch_step)
+}
+
+fn swing_and_snapshot(app: &mut bevy::app::App, fixed_step: u64) -> PresentationSnapshot {
+    app.world_mut().write_message(SwingRequested { fixed_step });
+    app.update();
+    assert_eq!(state(app), RoundState::Result);
+    app.world().resource::<PresentationSnapshot>().clone()
+}
+
+#[test]
+fn snapshot_reports_rule_owned_contact_result() {
+    let (mut app, launch_step) = app_with_pitch_in_flight();
+    let expected = SwingResult::resolve(
+        1,
+        PITCH_IDEAL_CONTACT_STEP,
+        PITCH_IDEAL_CONTACT_STEP,
+        57..=87,
+    );
+
+    let snapshot = swing_and_snapshot(&mut app, launch_step + PITCH_IDEAL_CONTACT_STEP);
+
+    assert_eq!(snapshot.swing_number, 1);
+    assert_eq!(snapshot.timing_label, "Ideal");
+    assert_eq!(snapshot.score, expected.points());
+    assert_eq!(snapshot.home_runs, u32::from(expected.is_home_run()));
+    assert_eq!(snapshot.is_home_run, expected.is_home_run());
+    assert_eq!(
+        snapshot.distance_feet,
+        expected.distance().value().round() as u32
+    );
+    assert_eq!(snapshot.longest_hit_feet, snapshot.distance_feet);
+}
+
+#[test]
+fn snapshot_reports_rule_owned_miss_result() {
+    let (mut app, launch_step) = app_with_pitch_in_flight();
+
+    let snapshot = swing_and_snapshot(&mut app, launch_step + 30);
+
+    assert_eq!(snapshot.swing_number, 1);
+    assert_eq!(snapshot.timing_label, "Miss");
+    assert_eq!(snapshot.score, 0);
+    assert_eq!(snapshot.home_runs, 0);
+    assert_eq!(snapshot.distance_feet, 0);
+    assert!(!snapshot.is_home_run);
+}
+
+#[test]
+fn unswung_pitch_expires_as_a_single_miss() {
+    let (mut app, _) = app_with_pitch_in_flight();
+
+    run_fixed_steps(&mut app, PITCH_WINDOW_END);
+    assert_eq!(state(&app), RoundState::PitchInFlight);
+    run_fixed_steps(&mut app, 1);
+
+    assert_eq!(state(&app), RoundState::Result);
+    let snapshot = app.world().resource::<PresentationSnapshot>();
+    assert_eq!(snapshot.swing_number, 1);
+    assert_eq!(snapshot.timing_label, "Miss");
+}
+
+#[test]
+fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
+    let (mut app, _) = app_with_pitch_in_flight();
+
+    for swing in 1..=10 {
+        let mut guard = 0;
+        while state(&app) != RoundState::PitchInFlight {
+            run_fixed_steps(&mut app, 1);
+            guard += 1;
+            assert!(guard < 2_000, "pitch {swing} never launched");
+        }
+        let contact = rule_step(&app) + PITCH_IDEAL_CONTACT_STEP;
+        while rule_step(&app) < contact {
+            run_fixed_steps(&mut app, 1);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: contact,
+        });
+        app.update();
+        let snapshot = app.world().resource::<PresentationSnapshot>();
+        assert_eq!(snapshot.swing_number, swing);
+        assert_eq!(snapshot.timing_label, "Ideal");
+    }
+
+    assert_eq!(state(&app), RoundState::Complete);
+    run_fixed_steps(&mut app, 1_000);
+    assert_eq!(state(&app), RoundState::Complete);
+}
+
+#[test]
+fn pause_freezes_the_rule_clock_and_pitch() {
+    let (mut app, _) = app_with_pitch_in_flight();
+    run_fixed_steps(&mut app, 20);
+    let step = rule_step(&app);
+    let ball = *app.world().resource::<BallPresentation>();
+
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::Paused);
+    run_fixed_steps(&mut app, 500);
+    assert_eq!(rule_step(&app), step);
+    assert_eq!(*app.world().resource::<BallPresentation>(), ball);
+
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::PitchInFlight);
+    run_fixed_steps(&mut app, 1);
+    assert_eq!(rule_step(&app), step + 1);
+}
+
+#[test]
+fn suspend_pauses_but_never_resumes() {
+    let (mut app, _) = app_with_pitch_in_flight();
+
+    app.world_mut().write_message(SuspendRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::Paused);
+    app.world_mut().write_message(SuspendRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::Paused);
 }

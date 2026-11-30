@@ -7,6 +7,7 @@ pub const DEFAULT_FENCE_DISTANCE_FEET: f32 = 325.0;
 const FIXED_STEP_SECONDS: f32 = 1.0 / 120.0;
 const MAX_FLIGHT_STEPS: u32 = 2_000;
 const HOME_RUN_HEIGHT_FEET: f32 = 8.0;
+pub const CONTACT_ORIGIN_FEET: Vec3 = Vec3::new(0.0, 3.0, 0.0);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BallFlight {
@@ -76,11 +77,25 @@ impl BallFlight {
     }
 }
 
+/// Simulates a contact launch from the plate to landing, returning the final flight and its per-step path.
+pub fn simulate_flight(
+    launch_speed: f32,
+    launch_direction: NormalizedDirection,
+) -> Option<(BallFlight, Vec<Vec3>)> {
+    let mut flight = BallFlight::new(CONTACT_ORIGIN_FEET, launch_speed, launch_direction)?;
+    let mut path = vec![flight.position()];
+    while flight.advance() {
+        path.push(flight.position());
+    }
+
+    Some((flight, path))
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::math::Vec3;
 
-    use super::BallFlight;
+    use super::{BallFlight, simulate_flight};
     use crate::game::NormalizedDirection;
 
     #[test]
@@ -109,5 +124,15 @@ mod tests {
         }
 
         assert!(flight.is_home_run());
+    }
+
+    #[test]
+    fn simulated_path_ends_at_the_landed_flight() {
+        let direction = NormalizedDirection::try_from_vec(Vec3::new(0.0, 0.7, 1.0)).unwrap();
+        let (flight, path) = simulate_flight(100.0, direction).unwrap();
+
+        assert!(flight.is_complete());
+        assert_eq!(path.last().copied(), Some(flight.position()));
+        assert!(simulate_flight(0.0, direction).is_none());
     }
 }
