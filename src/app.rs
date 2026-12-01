@@ -10,7 +10,7 @@ use crate::game::{
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
-use crate::platform::persistence::PersistencePlugin;
+use crate::platform::persistence::{LocalBest, LocalRecord, PersistencePlugin};
 use crate::presentation::{
     animation::{GameplayAnimationPlugin, SoundCue},
     camera::GameplayCameraPlugin,
@@ -50,6 +50,7 @@ pub struct PresentationSnapshot {
     pub timing_label: &'static str,
     pub is_home_run: bool,
     pub is_new_local_record: bool,
+    pub local_best_score: Option<u32>,
 }
 
 impl Default for PresentationSnapshot {
@@ -63,6 +64,7 @@ impl Default for PresentationSnapshot {
             timing_label: "None",
             is_home_run: false,
             is_new_local_record: false,
+            local_best_score: None,
         }
     }
 }
@@ -98,7 +100,7 @@ pub enum BallPresentation {
 struct GameplaySession {
     round: Round,
     next_pitch_id: u64,
-    local_best_score: u32,
+    record_submitted: bool,
     pitch: Option<Pitch>,
     launch_step: u64,
     phase_started_step: u64,
@@ -112,7 +114,7 @@ impl Default for GameplaySession {
         Self {
             round: Round::new(),
             next_pitch_id: 1,
-            local_best_score: 0,
+            record_submitted: false,
             pitch: None,
             launch_step: 0,
             phase_started_step: 0,
@@ -195,6 +197,7 @@ fn configure_shared_app(app: &mut App) {
     app.init_resource::<PresentationSnapshot>();
     app.init_resource::<RuleClock>();
     app.init_resource::<BallPresentation>();
+    app.init_resource::<LocalBest>();
     app.add_message::<AssetsReady>();
     app.add_message::<AssetsFailed>();
     app.add_message::<RetryLoading>();
@@ -607,6 +610,7 @@ fn resolve_swing_requests(
 fn synchronize_snapshot(
     mut snapshot: ResMut<PresentationSnapshot>,
     mut session: ResMut<GameplaySession>,
+    mut local_best: ResMut<LocalBest>,
 ) {
     snapshot.swing_number = session.round.swings_taken();
     snapshot.score = session.round.score();
@@ -624,11 +628,22 @@ fn synchronize_snapshot(
     }
 
     let is_complete = matches!(session.round.state(), RoundState::Complete);
-    if is_complete && snapshot.score > session.local_best_score {
-        session.local_best_score = snapshot.score;
-        snapshot.is_new_local_record = true;
-    } else if !is_complete {
+    // Only a completed round is eligible, and it is judged exactly once.
+    if !is_complete {
+        session.record_submitted = false;
         snapshot.is_new_local_record = false;
+    } else if !session.record_submitted {
+        session.record_submitted = true;
+        snapshot.is_new_local_record = LocalRecord::new(
+            snapshot.score,
+            snapshot.home_runs,
+            session.round.longest_hit().value(),
+        )
+        .is_some_and(|candidate| local_best.submit(candidate));
+    }
+    let best_score = local_best.record().map(|record| record.score);
+    if snapshot.local_best_score != best_score {
+        snapshot.local_best_score = best_score;
     }
 }
 

@@ -340,16 +340,26 @@ fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
     match state {
         RoundState::Loading => "Loading assets...".to_owned(),
         RoundState::LoadFailure => "Load failed. Retry to continue.".to_owned(),
-        RoundState::Title => "Browser Home Run Derby - Press Start".to_owned(),
+        RoundState::Title => match snapshot.local_best_score {
+            Some(best) => format!("Browser Home Run Derby - Press Start | Best {best}"),
+            None => "Browser Home Run Derby - Press Start".to_owned(),
+        },
         RoundState::Ready | RoundState::PitchInFlight | RoundState::Result => format!(
             "Swing {}/10 | Score {} | HR {}",
             snapshot.swing_number, snapshot.score, snapshot.home_runs
         ),
         RoundState::Paused => "Paused - Resume or Restart".to_owned(),
-        RoundState::Complete => format!(
-            "Results - Score {} | HR {} | Longest {} ft",
-            snapshot.score, snapshot.home_runs, snapshot.longest_hit_feet
-        ),
+        RoundState::Complete => {
+            let record = match (snapshot.is_new_local_record, snapshot.local_best_score) {
+                (true, _) => " | New local best!".to_owned(),
+                (false, Some(best)) => format!(" | Best {best}"),
+                (false, None) => String::new(),
+            };
+            format!(
+                "Results - Score {} | HR {} | Longest {} ft{record}",
+                snapshot.score, snapshot.home_runs, snapshot.longest_hit_feet
+            )
+        }
     }
 }
 
@@ -372,6 +382,7 @@ mod tests {
             timing_label: "Ideal",
             is_home_run: true,
             is_new_local_record: false,
+            local_best_score: None,
         };
         let line = status_line(RoundState::PitchInFlight, &snapshot);
         assert!(line.contains("Swing 4/10"));
@@ -396,10 +407,34 @@ mod tests {
             timing_label: "Ideal",
             is_home_run: true,
             is_new_local_record: false,
+            local_best_score: None,
         };
         let line = status_line(RoundState::Complete, &snapshot);
         assert!(line.contains("Score 2400"));
         assert!(line.contains("Longest 422"));
+    }
+
+    #[test]
+    fn local_best_shows_on_title_and_new_best_only_on_completion() {
+        let snapshot = PresentationSnapshot {
+            swing_number: 10,
+            score: 2400,
+            is_new_local_record: true,
+            local_best_score: Some(2400),
+            ..PresentationSnapshot::default()
+        };
+        assert!(status_line(RoundState::Complete, &snapshot).contains("New local best!"));
+        assert!(status_line(RoundState::Title, &snapshot).contains("Best 2400"));
+        assert!(!status_line(RoundState::Result, &snapshot).contains("New local best"));
+
+        let not_new = PresentationSnapshot {
+            is_new_local_record: false,
+            ..snapshot
+        };
+        let line = status_line(RoundState::Complete, &not_new);
+        assert!(!line.contains("New local best"));
+        assert!(line.contains("Best 2400"));
+        assert!(!status_line(RoundState::Title, &PresentationSnapshot::default()).contains("Best"));
     }
 
     #[test]

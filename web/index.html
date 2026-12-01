@@ -3,9 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="description" content="A 10-swing home run derby you can play offline in the browser." />
     <title>Derby</title>
-    <link data-trunk rel="rust" href="../Cargo.toml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <!-- wasm-opt must accept the WebAssembly features rustc enables by default for wasm32. -->
+    <link
+      data-trunk
+      rel="rust"
+      href="../Cargo.toml"
+      data-initializer="initializer.js"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
+    />
     <link data-trunk rel="copy-dir" href="../assets" />
+    <link data-trunk rel="copy-dir" href="icons" />
+    <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+    <link data-trunk rel="copy-file" href="service-worker.js" />
     <style>
       html,
       body {
@@ -26,15 +41,51 @@
       }
       #loading {
         display: grid;
-        place-items: center;
+        place-content: center;
+        justify-items: center;
+        gap: 1rem;
         height: 100%;
+        text-align: center;
       }
-      body:has(canvas) #loading {
+      #loading progress {
+        width: min(16rem, 70vw);
+      }
+      #retry {
+        font: inherit;
+        padding: 0.5rem 1.5rem;
+        border-radius: 0.5rem;
+        border: 1px solid #e2e8f0;
+        background: #1e293b;
+        color: inherit;
+        cursor: pointer;
+      }
+      body:has(canvas) #loading,
+      body.failed canvas,
+      body.failed #loading-progress {
         display: none;
+      }
+      body.failed #loading {
+        display: grid;
       }
     </style>
   </head>
   <body>
-    <div id="loading">Loading Derby…</div>
+    <main id="loading" role="status" aria-live="polite" aria-label="Loading Derby">
+      <p id="loading-message">Loading Derby...</p>
+      <progress id="loading-progress" max="1" value="0"></progress>
+      <button id="retry" type="button" hidden>Retry</button>
+    </main>
+    <noscript>Derby needs JavaScript and WebAssembly to run.</noscript>
+    <script>
+      document.getElementById("retry").addEventListener("click", () => location.reload());
+      // Offline caching is optional: only register where service workers are allowed.
+      if ("serviceWorker" in navigator && window.isSecureContext) {
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("service-worker.js").catch((error) => {
+            console.warn("Offline support unavailable", error);
+          });
+        });
+      }
+    </script>
   </body>
 </html>

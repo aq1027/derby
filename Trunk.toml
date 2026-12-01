@@ -1,3 +1,6 @@
+# Copy directives for the PWA shell (manifest, service worker, icons, game assets) live in
+# web/index.html. The relative public URL keeps every emitted reference subpath-safe for
+# GitHub Pages.
 [build]
 target = "web/index.html"
 dist = "dist"

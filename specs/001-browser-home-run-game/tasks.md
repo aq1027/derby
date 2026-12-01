@@ -114,21 +114,21 @@
 
 ### Tests for User Story 3
 
-- [ ] T045 [P] [US3] Add local-record and malformed-storage fallback tests in `src/platform/persistence.rs`
-- [ ] T046 [P] [US3] Add the PWA install, subpath, offline reload, and restart checklist in `tests/browser-smoke.md`
+- [X] T045 [P] [US3] Add local-record and malformed-storage fallback tests in `src/platform/persistence.rs`
+- [X] T046 [P] [US3] Add the PWA install, subpath, offline reload, and restart checklist in `tests/browser-smoke.md`
 
 ### Implementation for User Story 3
 
-- [ ] T047 [P] [US3] Implement `LocalRecord.schema_version`, `LocalRecord.score`, `LocalRecord.home_runs`, and `LocalRecord.longest_hit` per `data-model.md` in `src/platform/persistence.rs`
-- [ ] T048 [P] [US3] Create the loading, failure, and retry shell with relative references in `web/index.html`
-- [ ] T049 [P] [US3] Create standalone install metadata, relative scope, and theme values in `web/manifest.webmanifest`
-- [ ] T050 [P] [US3] Add original 192x192 and 512x512 install icons under `web/icons/`
-- [ ] T051 [US3] Implement versioned shell precaching, same-origin runtime asset caching, and stale-cache cleanup in `web/service-worker.js`
-- [ ] T052 [US3] Register the service worker only in supported secure browser contexts in `web/index.html`
-- [ ] T053 [US3] Configure Trunk to copy the PWA shell and assets with subpath-safe URLs in `Trunk.toml`
-- [ ] T054 [US3] Display and persist a new local best only after a completed round in `src/presentation/ui.rs`
-- [ ] T055 [US3] Create the GitHub Pages artifact build and static deployment workflow in `.github/workflows/deploy-pages.yml`
-- [ ] T056 [US3] Verify the release output against `contracts/pwa-shell.md` and record the result in `tests/browser-smoke.md`
+- [X] T047 [P] [US3] Implement `LocalRecord.schema_version`, `LocalRecord.score`, `LocalRecord.home_runs`, and `LocalRecord.longest_hit` per `data-model.md` in `src/platform/persistence.rs`
+- [X] T048 [P] [US3] Create the loading, failure, and retry shell with relative references in `web/index.html`
+- [X] T049 [P] [US3] Create standalone install metadata, relative scope, and theme values in `web/manifest.webmanifest`
+- [X] T050 [P] [US3] Add original 192x192 and 512x512 install icons under `web/icons/`
+- [X] T051 [US3] Implement versioned shell precaching, same-origin runtime asset caching, and stale-cache cleanup in `web/service-worker.js`
+- [X] T052 [US3] Register the service worker only in supported secure browser contexts in `web/index.html`
+- [X] T053 [US3] Configure Trunk to copy the PWA shell and assets with subpath-safe URLs in `Trunk.toml`
+- [X] T054 [US3] Display and persist a new local best only after a completed round in `src/presentation/ui.rs`
+- [X] T055 [US3] Create the GitHub Pages artifact build and static deployment workflow in `.github/workflows/deploy-pages.yml`
+- [X] T056 [US3] Verify the release output against `contracts/pwa-shell.md` and record the result in `tests/browser-smoke.md`
 
 **Checkpoint**: The static deployed build is installable, subpath-safe, and playable offline.
 

@@ -9,8 +9,9 @@ use derby::game::pitch::Pitch;
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
-    NormalizedDirection, PauseRequested, StartRound, SuspendRequested, SwingRequested,
+    NormalizedDirection, PauseRequested, RestartRound, StartRound, SuspendRequested, SwingRequested,
 };
+use derby::platform::persistence::LocalBest;
 
 fn pitch() -> Pitch {
     Pitch::new(
@@ -206,6 +207,52 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
     assert_eq!(state(&app), RoundState::Complete);
     run_fixed_steps(&mut app, 1_000);
     assert_eq!(state(&app), RoundState::Complete);
+}
+
+fn run_until_complete(app: &mut bevy::app::App) -> PresentationSnapshot {
+    let mut guard = 0;
+    while state(app) != RoundState::Complete {
+        run_fixed_steps(app, 1);
+        guard += 1;
+        assert!(guard < 10_000, "round never completed");
+        let snapshot = app.world().resource::<PresentationSnapshot>();
+        assert!(
+            state(app) == RoundState::Complete || !snapshot.is_new_local_record,
+            "record shown before completion"
+        );
+    }
+    app.world().resource::<PresentationSnapshot>().clone()
+}
+
+#[test]
+fn local_best_is_judged_once_per_completed_round() {
+    let (mut app, _) = app_with_pitch_in_flight();
+    assert_eq!(app.world().resource::<LocalBest>().record(), None);
+
+    let first = run_until_complete(&mut app);
+    assert!(first.is_new_local_record);
+    assert_eq!(first.local_best_score, Some(0));
+    run_fixed_steps(&mut app, 10);
+    assert!(
+        app.world()
+            .resource::<PresentationSnapshot>()
+            .is_new_local_record,
+        "new-best flag stays stable while results are shown"
+    );
+
+    app.world_mut().write_message(RestartRound);
+    app.update();
+    assert!(
+        !app.world()
+            .resource::<PresentationSnapshot>()
+            .is_new_local_record
+    );
+    let second = run_until_complete(&mut app);
+    assert!(
+        !second.is_new_local_record,
+        "an equal round is not a new best"
+    );
+    assert_eq!(second.local_best_score, Some(0));
 }
 
 #[test]

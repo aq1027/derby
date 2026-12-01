@@ -36,3 +36,46 @@ Timing is relative to the ball reaching the plate; the ideal band is ±6 fixed s
 - [ ] Press **V**, or enable the OS reduced-motion preference: contact and home runs cause no camera shake, while the banner, flash, sounds, and score are unchanged.
 - [ ] Reload the page: the reduced-motion override persists.
 - [ ] With browser storage blocked, settings fall back to defaults and the round still completes.
+
+## Install, Subpath, and Offline (T046)
+
+Serve the release output from a repository-style subpath, for example by linking `dist/` to
+`/tmp/pages/derby` and running `python3 -m http.server --bind 127.0.0.1` from `/tmp/pages`, then
+open `http://127.0.0.1:<port>/derby/`. Use `localhost` or `127.0.0.1` so the page is a secure context.
+
+- [ ] The loading region shows "Loading Derby..." with a progress bar, then the title view replaces it.
+- [ ] DevTools > Application > Manifest lists name, short name, standalone display, theme color, and 192/512 icons with no errors.
+- [ ] The manifest `start_url` and `scope` resolve to the subpath (`/derby/`), not the site root.
+- [ ] DevTools > Application > Service workers shows an activated worker scoped to `/derby/` that controls the page.
+- [ ] Cache storage holds exactly one `derby-<version>` cache with the shell, manifest, icons, audio, and hashed JS/WASM.
+- [ ] The browser offers to install the app; the installed window opens standalone at the subpath.
+- [ ] Stop the server (or enable DevTools offline mode) and reload: the title view appears.
+- [ ] Offline, complete a full 10-swing round, then restart and start another round.
+- [ ] Offline, the mute and reduced-motion settings and the local best persist across reloads.
+- [ ] Complete a round: "New local best!" appears only on the results view, and the title shows `Best <score>`.
+- [ ] Deploy a build with a new revision: after reload, only the new `derby-<revision>` cache remains.
+- [ ] Corrupt or block the `.wasm` file: the loading region shows a failure message and a focused **Retry** button.
+- [ ] With browser storage blocked, the round still completes and no record is shown.
+
+## Release Verification Against `contracts/pwa-shell.md` (T056)
+
+Recorded 2026-11-30 against `trunk build --release --public-url ./ --dist <tmp>`, using the stamp step
+from `.github/workflows/deploy-pages.yml`. Served at `http://127.0.0.1:8766/derby/` in Chromium
+(VS Code integrated browser, Linux, software WebGL2).
+
+| Contract item | Result | Evidence |
+|---------------|--------|----------|
+| Named loading region before init | Pass | `main#loading` with `role="status"`, "Loading Derby..." and progress bar |
+| Relative URLs at a subpath | Pass | All emitted references start with `./`; the game loaded at `/derby/` |
+| Failure shows actionable retry | Pass | With a corrupted `.wasm`: "Derby could not start..." plus a focused Retry button |
+| No cross-origin services or remote assets | Pass | Every request is same-origin |
+| Manifest names, scope, standalone, colors, icons | Pass | `start_url`/`scope` resolve to `/derby/`; 192 and 512 PNG icons |
+| Activation claims and removes stale caches | Pass | Bumping the version left only `derby-fedcba987654` |
+| Navigation network-first with shell fallback | Pass | With the server stopped, reload served the cached shell |
+| Same-origin assets cached, never opaque/cross-origin | Pass | Precache contains shell, icons, audio, and hashed JS/WASM; only `basic` responses are stored |
+| Relative registration in secure contexts only | Pass | `register("service-worker.js")`, guarded by `isSecureContext`; scope is `/derby/` |
+| Offline: title, full round, restart, persisted best | Pass | Offline relaunch played a full round; "New local best!" then `Best 777` after reload |
+| Static `dist/` only, no route fallback | Pass | The workflow uploads `dist/` via `upload-pages-artifact` |
+| Build records source revision | Pass | `dist/version.txt` and the SW `CACHE_VERSION` are stamped with the commit SHA |
+
+Not covered in this run (manual install prompt; Firefox, which does not install PWAs on desktop): see T061 and T064.
