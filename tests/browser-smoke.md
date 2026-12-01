@@ -79,3 +79,31 @@ from `.github/workflows/deploy-pages.yml`. Served at `http://127.0.0.1:8766/derb
 | Build records source revision | Pass | `dist/version.txt` and the SW `CACHE_VERSION` are stamped with the commit SHA |
 
 Not covered in this run (manual install prompt; Firefox, which does not install PWAs on desktop): see T061 and T064.
+
+## Polish Browser and Performance Measurements (T061-T063)
+
+Recorded 2026-12-01 with the release build at `/derby/` and the optimized combined fence mesh.
+Browser: VS Code embedded Chromium 150.0.7871.250 (Electron 43.8.10); display 1280x720, device
+pixel ratio 1.25, browser content viewport 1024x576; NVIDIA GeForce RTX 3050 / Direct3D 11.
+Firefox was not available in the integrated browser or installed in the workspace, so the Firefox
+portion of T061 remains unverified.
+
+| Check | Result | Measurement / evidence |
+|-------|--------|-------------------------|
+| Chrome title/game smoke | Pass | Release shell, manifest, service worker, and game loaded from `/derby/`; no uncaught application errors |
+| Subpath worker scope and metadata | Pass | Worker controlled `http://127.0.0.1:8766/derby/`; manifest resolves within `/derby/`; build metadata showed the local stamp values below |
+| Cached initializer update | Pass | Replaced the cached initializer with stale bytes; online reload fetched the current file, passed SRI, and started the game |
+| Full offline round and restart | Pass | Stopped the server, reloaded from the `derby-<revision>` cache, completed ten swings, and restarted into another round |
+| 25 Mbps cold WASM boot | Pass for WASM initialization | Throttled the WASM response to 3,125,000 bytes/s; compressed response 9,183,224 bytes, transfer 2,981.8 ms, WASM-ready marker 3,120.7 ms |
+| Cached WASM boot | Pass for WASM initialization | Cache hit (0 transferred bytes), resource duration 17.6 ms, WASM-ready marker 271.7 ms |
+| Swing-input feedback latency | Pass (render-opportunity proxy) | 52 Space inputs; keydown to next animation-frame callback: median 16.7 ms, p95 28.0 ms, max 28.9 ms |
+| 60-second displayed-frame sample | Not measurable against SC-003 in this harness | 60,004 ms; 31.85 FPS, p50 31.2 ms, p95 31.7 ms; 0% of frames <=16.7 ms. A blank page in the same browser was capped at 32.02 FPS (p50 31.2 ms), and the available content viewport was below 1280x720, so this does not establish the game's performance on the specified baseline. |
+| Scene draw-call tuning | Implemented, target unverified | Combined the 11 static fence segments into one mesh/entity in `src/presentation/stadium.rs`; the browser harness refresh cap masks any resulting FPS gain. |
+
+T062 records the measurements but SC-003 still needs a 60 Hz browser/device at 1280x720 or larger.
+T061 remains open until Firefox smoke is verified; T064 remains open until an actual browser
+installation/relaunch is verified.
+
+The local release-stamping simulation used build version `11` and the test-only SHA
+`9876543210abcdef9876543210abcdef98765432`; the deployed workflow substitutes the real run number and
+commit SHA.

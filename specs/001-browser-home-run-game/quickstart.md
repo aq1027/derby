@@ -24,6 +24,11 @@ cargo test
 Expected: swing classification, one-result-per-pitch, distance bounds, scoring, round state, local-record,
 and 10-swing completion tests all pass.
 
+Verification recorded 2026-12-01: `cargo test` passed all 44 library tests and 12 integration tests
+(56 total); binary and doc-test targets also passed with zero tests.
+
+`cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` also passed on 2026-12-01.
+
 ## Native Visual Smoke Test
 
 ```sh
@@ -50,6 +55,9 @@ trunk build --release --public-url ./ --dist dist
 
 Expected: `dist/` contains `index.html`, generated WASM and JavaScript, PWA resources, icons, and all game
 assets. References must contain no host-root paths that assume `/`.
+The deployed shell exposes `derby-build-version` and `derby-source-revision` metadata, and
+`dist/version.txt` records both values for troubleshooting. The Pages workflow stamps these fields from
+the workflow run number and source commit.
 
 ## Subpath Smoke Test
 
@@ -73,6 +81,9 @@ browser and verify:
 
 Record browser version, operating system, viewport, graphics backend, and pass/fail evidence in the browser
 smoke-test checklist.
+
+The 2026-12-01 Chrome measurements and the browser-harness limitation are recorded in
+[`tests/browser-smoke.md`](../../tests/browser-smoke.md#polish-browser-and-performance-measurements-t061-t063).
 
 ## Release Gate
 

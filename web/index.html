@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0f172a" />
     <meta name="description" content="A 10-swing home run derby you can play offline in the browser." />
+    <meta name="derby-build-version" content="development" />
+    <meta name="derby-source-revision" content="unknown" />
     <title>Derby</title>
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
@@ -15,6 +17,9 @@
       rel="rust"
       href="../Cargo.toml"
       data-initializer="initializer.js"
+      data-wasm-opt="z"
+      data-compression-algorithm="gzip"
+      data-compression-level="best"
       data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
     />
     <link data-trunk rel="copy-dir" href="../assets" />

@@ -53,8 +53,13 @@ jobs:
       # Record the source revision for troubleshooting and give each release its own offline cache.
       - name: Stamp source revision
         run: |
-          echo "${GITHUB_SHA}" > dist/version.txt
+          echo "build_version=${GITHUB_RUN_NUMBER}" > dist/version.txt
+          echo "source_revision=${GITHUB_SHA}" >> dist/version.txt
+          sed -i "s/content=development name=derby-build-version/content=${GITHUB_RUN_NUMBER} name=derby-build-version/" dist/index.html
+          sed -i "s/content=unknown name=derby-source-revision/content=${GITHUB_SHA} name=derby-source-revision/" dist/index.html
           sed -i "s/const CACHE_VERSION = \"dev\";/const CACHE_VERSION = \"${GITHUB_SHA::12}\";/" dist/service-worker.js
+          grep -q "content=${GITHUB_RUN_NUMBER} name=derby-build-version" dist/index.html
+          grep -q "content=${GITHUB_SHA} name=derby-source-revision" dist/index.html
           grep -q "CACHE_VERSION = \"${GITHUB_SHA::12}\"" dist/service-worker.js
 
       - uses: actions/configure-pages@v5

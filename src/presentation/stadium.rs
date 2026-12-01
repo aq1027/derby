@@ -52,7 +52,7 @@ pub fn spawn_stadium(
 ) {
     let field_mesh = meshes.add(Cuboid::new(FIELD_WIDTH, FIELD_THICKNESS, FIELD_DEPTH));
     let infield_mesh = meshes.add(Cuboid::new(22.0, FIELD_THICKNESS * 2.0, 22.0));
-    let fence_mesh = meshes.add(Cuboid::new(4.2, FENCE_HEIGHT, 0.35));
+    let fence_mesh = meshes.add(build_fence_mesh());
     let mound_mesh = meshes.add(Cuboid::new(MOUND_SIZE, MOUND_HEIGHT, MOUND_SIZE));
     let plate_mesh = meshes.add(Cuboid::new(PLATE_WIDTH, 0.08, PLATE_DEPTH));
     let batter_mesh = meshes.add(Cuboid::new(0.5, 1.7, 0.5));
@@ -80,20 +80,12 @@ pub fn spawn_stadium(
         Transform::from_xyz(0.0, 0.0, 8.0),
     ));
 
-    for segment in 0..FENCE_SEGMENTS {
-        let progress = segment as f32 / (FENCE_SEGMENTS - 1) as f32;
-        let angle = -0.95 + (1.90 * progress);
-        let x = angle.sin() * FENCE_RADIUS;
-        let z = angle.cos() * FENCE_RADIUS + 6.0;
-
-        commands.spawn((
-            StadiumPart::Fence,
-            Mesh3d(fence_mesh.clone()),
-            MeshMaterial3d(fence_material.clone()),
-            Transform::from_xyz(x, FENCE_HEIGHT * 0.5, z)
-                .with_rotation(Quat::from_rotation_y(-angle)),
-        ));
-    }
+    commands.spawn((
+        StadiumPart::Fence,
+        Mesh3d(fence_mesh),
+        MeshMaterial3d(fence_material),
+        Transform::default(),
+    ));
 
     commands.spawn((
         StadiumPart::Mound,
@@ -122,4 +114,25 @@ pub fn spawn_stadium(
         MeshMaterial3d(pitcher_material),
         Transform::from_xyz(0.0, 0.9, 18.0),
     ));
+}
+
+fn build_fence_mesh() -> Mesh {
+    let segment_transform = |segment: usize| {
+        let progress = segment as f32 / (FENCE_SEGMENTS - 1) as f32;
+        let angle = -0.95 + (1.90 * progress);
+        let x = angle.sin() * FENCE_RADIUS;
+        let z = angle.cos() * FENCE_RADIUS + 6.0;
+        Transform::from_xyz(x, FENCE_HEIGHT * 0.5, z).with_rotation(Quat::from_rotation_y(-angle))
+    };
+
+    let mut combined = Cuboid::new(4.2, FENCE_HEIGHT, 0.35).mesh().build();
+    combined.transform_by(segment_transform(0));
+    for segment in 1..FENCE_SEGMENTS {
+        let mut part = Cuboid::new(4.2, FENCE_HEIGHT, 0.35).mesh().build();
+        part.transform_by(segment_transform(segment));
+        combined
+            .merge(&part)
+            .expect("fence segment meshes share the same vertex layout");
+    }
+    combined
 }

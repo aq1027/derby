@@ -93,6 +93,23 @@ async function cacheFirstAsset(request) {
   return response;
 }
 
+async function networkFirstAsset(request) {
+  const cache = await caches.open(CACHE_NAME);
+  try {
+    const response = await fetch(request);
+    if (isCacheable(response)) {
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch (error) {
+    const cached = await cache.match(request);
+    if (cached) {
+      return cached;
+    }
+    throw error;
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") {
@@ -105,6 +122,8 @@ self.addEventListener("fetch", (event) => {
   }
   if (request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(request));
+  } else if (url.pathname.includes("/initializer-") && url.pathname.endsWith(".js")) {
+    event.respondWith(networkFirstAsset(request));
   } else {
     event.respondWith(cacheFirstAsset(request));
   }
