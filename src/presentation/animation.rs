@@ -1,8 +1,9 @@
+use bevy::audio::Volume;
 use bevy::prelude::*;
 
 use crate::app::{
-    BallPresentation, GameAssets, Initialization, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION,
-    PresentationSnapshot, RuleClock,
+    BallPresentation, GameAssets, GameRulesSet, Initialization, PITCH_CONTACT_POSITION,
+    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock,
 };
 use crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 use crate::game::{SwingRequested, state::RoundState};
@@ -104,7 +105,8 @@ impl Plugin for GameplayAnimationPlugin {
                 animate_ball_visual,
                 animate_batter_swing,
                 (trigger_timing_feedback, animate_timing_feedback).chain(),
-            ),
+            )
+                .after(GameRulesSet),
         );
         app.add_systems(
             Update,
@@ -114,7 +116,8 @@ impl Plugin for GameplayAnimationPlugin {
                 silence_active_sounds_when_muted,
                 play_sound_cues,
             )
-                .chain(),
+                .chain()
+                .after(GameRulesSet),
         );
     }
 }
@@ -299,15 +302,12 @@ pub fn flight_scene_position(offset_feet: Vec3) -> Vec3 {
 
 fn animate_batter_swing(
     clock: Res<RuleClock>,
-    initialization: Res<Initialization>,
     mut batter: ResMut<BatterSwing>,
     mut swing_events: MessageReader<SwingRequested>,
     mut stadium_query: Query<(&StadiumPart, &mut Transform)>,
 ) {
     for swing in swing_events.read() {
-        if initialization.state() == RoundState::PitchInFlight {
-            batter.swing_step = Some(swing.fixed_step);
-        }
+        batter.swing_step = Some(swing.fixed_step);
     }
     let now = clock.step();
 
@@ -351,7 +351,7 @@ fn emit_sound_cues(
     }
     tracker.previous_state = Some(state);
 
-    if swing_events.read().next().is_some() && state == RoundState::PitchInFlight {
+    if swing_events.read().next().is_some() {
         sound_writer.write(PlaySound(SoundCue::Swing));
     }
 
@@ -394,7 +394,7 @@ fn play_sound_cues(
             commands.spawn((
                 SoundEffect,
                 AudioPlayer::new(handle),
-                PlaybackSettings::DESPAWN,
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.1)),
             ));
         }
     }
@@ -411,13 +411,78 @@ pub fn result_sound_cues(timing_label: &str, is_home_run: bool) -> &'static [Sou
 
 #[cfg(test)]
 mod tests {
+    use bevy::audio::PlaybackSettings;
     use bevy::math::Vec3;
+    use bevy::prelude::*;
 
     use super::{
-        SoundCue, ball_scene_position, flight_scene_position, result_sound_cues,
-        timing_feedback_style,
+        PlaySound, SoundCue, ball_scene_position, flight_scene_position, play_sound_cues,
+        result_sound_cues, timing_feedback_style,
     };
-    use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
+    use crate::app::{
+        AssetsReady, BallPresentation, GameAssets, GameRulesSet, PITCH_CONTACT_POSITION,
+        PITCH_IDEAL_CONTACT_STEP, PITCH_RELEASE_POSITION, READY_DWELL_STEPS, RuleClock, build_app,
+    };
+    use crate::game::{StartRound, SwingRequested};
+    use crate::platform::persistence::PlayerSettings;
+
+    #[derive(Default, Resource)]
+    struct CapturedSounds(Vec<SoundCue>);
+
+    fn capture_sounds(mut events: MessageReader<PlaySound>, mut captured: ResMut<CapturedSounds>) {
+        captured.0.extend(events.read().map(|event| event.0));
+    }
+
+    #[test]
+    fn swing_cue_is_emitted_after_the_result_changes_state() {
+        let mut app = build_app();
+        app.add_message::<PlaySound>();
+        app.init_resource::<CapturedSounds>();
+        app.add_systems(
+            Update,
+            (super::emit_sound_cues.after(GameRulesSet), capture_sounds).chain(),
+        );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        for _ in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested { fixed_step });
+        app.update();
+
+        let cues = &app.world().resource::<CapturedSounds>().0;
+        assert!(cues.contains(&SoundCue::Swing));
+        assert!(cues.contains(&SoundCue::Contact));
+    }
+
+    #[test]
+    fn sound_cues_use_quiet_volume_and_respect_mute() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<PlayerSettings>();
+        app.insert_resource(GameAssets {
+            sounds: vec![(SoundCue::Pitch, Handle::default())],
+        });
+        app.add_message::<PlaySound>();
+        app.add_systems(Update, play_sound_cues);
+
+        app.world_mut().write_message(PlaySound(SoundCue::Pitch));
+        app.update();
+        let mut query = app.world_mut().query::<&PlaybackSettings>();
+        let settings: Vec<_> = query.iter(app.world()).collect();
+        assert_eq!(settings.len(), 1);
+        assert!(settings[0].volume.to_linear() <= 0.1);
+
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .sound_enabled = false;
+        app.world_mut().write_message(PlaySound(SoundCue::Pitch));
+        app.update();
+        assert_eq!(query.iter(app.world()).count(), 1);
+    }
 
     #[test]
     fn each_timing_class_has_distinct_feedback_text() {

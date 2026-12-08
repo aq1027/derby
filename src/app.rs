@@ -46,6 +46,7 @@ pub struct PresentationSnapshot {
     pub score: u32,
     pub home_runs: u32,
     pub distance_feet: u32,
+    pub result_points: u32,
     pub longest_hit_feet: u32,
     pub timing_label: &'static str,
     pub is_home_run: bool,
@@ -60,6 +61,7 @@ impl Default for PresentationSnapshot {
             score: 0,
             home_runs: 0,
             distance_feet: 0,
+            result_points: 0,
             longest_hit_feet: 0,
             timing_label: "None",
             is_home_run: false,
@@ -349,7 +351,7 @@ fn advance_rules(
     let state = session.round.state();
     if !matches!(
         state,
-        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result | RoundState::Complete
+        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result
     ) {
         return;
     }
@@ -398,7 +400,7 @@ fn advance_rules(
                 );
             }
         }
-        RoundState::Result | RoundState::Complete => {
+        RoundState::Result => {
             if !session.flight_path.is_empty() {
                 session.flight_elapsed_steps += 1;
                 let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
@@ -407,10 +409,7 @@ fn advance_rules(
                     offset_feet: point - CONTACT_ORIGIN_FEET,
                 };
             }
-            if state == RoundState::Result
-                && phase_elapsed >= session.result_dwell_steps
-                && session.round.prepare_next_pitch()
-            {
+            if phase_elapsed >= session.result_dwell_steps && session.round.advance_after_result() {
                 session.clear_ball(step, &mut ball);
                 initialization.state = session.round.state();
             }
@@ -619,10 +618,12 @@ fn synchronize_snapshot(
 
     if let Some(last_result) = session.round.last_result() {
         snapshot.distance_feet = last_result.distance().value().round() as u32;
+        snapshot.result_points = last_result.points();
         snapshot.timing_label = timing_label(last_result.timing_class());
         snapshot.is_home_run = last_result.is_home_run();
     } else {
         snapshot.distance_feet = 0;
+        snapshot.result_points = 0;
         snapshot.timing_label = "None";
         snapshot.is_home_run = false;
     }

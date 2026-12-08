@@ -316,10 +316,7 @@ fn synchronize_ui_snapshot(
 ) {
     let state = initialization.state();
     let status = status_line(state, &snapshot);
-    let summary = format!(
-        "Last: {} | Distance: {} ft | Longest: {} ft | Controls: Enter Start/Resume/Retry, Esc Pause, R Restart, M Mute, V Reduced motion",
-        snapshot.timing_label, snapshot.distance_feet, snapshot.longest_hit_feet
-    );
+    let summary = result_summary(&snapshot);
 
     if let Ok(mut text) = status_text.single_mut() {
         *text = Text::new(status);
@@ -330,6 +327,26 @@ fn synchronize_ui_snapshot(
     if let Ok(mut text) = hint_text.single_mut() {
         *text = Text::new(timing_hint(state).unwrap_or_default());
     }
+}
+
+fn result_summary(snapshot: &PresentationSnapshot) -> String {
+    let outcome = match (snapshot.timing_label, snapshot.is_home_run) {
+        ("None", _) => "None",
+        ("Miss", _) => "Miss",
+        ("Foul", _) => "Foul",
+        (_, true) => "Home run",
+        _ => "In play",
+    };
+    format!(
+        "Last: {} | {} | {} ft | +{} points | Longest: {} ft\n\
+         Scoring: 1 point per 4 ft (rounded down), +100 per home run\n\
+         Controls: Enter Start/Resume/Retry, Esc Pause, R Restart, M Mute, V Reduced motion",
+        snapshot.timing_label,
+        outcome,
+        snapshot.distance_feet,
+        snapshot.result_points,
+        snapshot.longest_hit_feet
+    )
 }
 
 fn timing_hint(state: RoundState) -> Option<&'static str> {
@@ -367,7 +384,9 @@ fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
 mod tests {
     use bevy::input::keyboard::KeyCode;
 
-    use super::{UiAction, action_for_key, actions_for_state, status_line, timing_hint};
+    use super::{
+        UiAction, action_for_key, actions_for_state, result_summary, status_line, timing_hint,
+    };
     use crate::app::PresentationSnapshot;
     use crate::game::state::RoundState;
 
@@ -378,6 +397,7 @@ mod tests {
             score: 700,
             home_runs: 1,
             distance_feet: 330,
+            result_points: 182,
             longest_hit_feet: 330,
             timing_label: "Ideal",
             is_home_run: true,
@@ -387,6 +407,28 @@ mod tests {
         let line = status_line(RoundState::PitchInFlight, &snapshot);
         assert!(line.contains("Swing 4/10"));
         assert!(line.contains("Score 700"));
+    }
+
+    #[test]
+    fn result_summary_explains_scoring_and_distinguishes_outcomes() {
+        let mut snapshot = PresentationSnapshot {
+            swing_number: 1,
+            timing_label: "Early",
+            distance_feet: 240,
+            ..PresentationSnapshot::default()
+        };
+        let in_play = result_summary(&snapshot);
+        assert!(in_play.contains("In play"));
+        assert!(in_play.contains("1 point per 4 ft"));
+        assert!(in_play.contains("+100 per home run"));
+
+        snapshot.is_home_run = true;
+        assert!(result_summary(&snapshot).contains("Home run"));
+        snapshot.is_home_run = false;
+        snapshot.timing_label = "Foul";
+        assert!(result_summary(&snapshot).contains("Foul"));
+        snapshot.timing_label = "Miss";
+        assert!(result_summary(&snapshot).contains("Miss"));
     }
 
     #[test]
@@ -404,6 +446,7 @@ mod tests {
             home_runs: 3,
             longest_hit_feet: 422,
             distance_feet: 411,
+            result_points: 202,
             timing_label: "Ideal",
             is_home_run: true,
             is_new_local_record: false,

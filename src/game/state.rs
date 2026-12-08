@@ -123,11 +123,7 @@ impl Round {
             self.longest_hit = result.distance();
         }
         self.last_result = Some(result);
-        self.state = if self.swings_taken == self.swing_limit {
-            RoundState::Complete
-        } else {
-            RoundState::Result
-        };
+        self.state = RoundState::Result;
         true
     }
 
@@ -157,12 +153,16 @@ impl Round {
         true
     }
 
-    pub fn prepare_next_pitch(&mut self) -> bool {
+    pub fn advance_after_result(&mut self) -> bool {
         if self.state != RoundState::Result {
             return false;
         }
 
-        self.state = RoundState::Ready;
+        self.state = if self.swings_taken == self.swing_limit {
+            RoundState::Complete
+        } else {
+            RoundState::Ready
+        };
         true
     }
 
@@ -302,11 +302,11 @@ mod tests {
     fn result_advances_to_ready_for_the_next_pitch() {
         let mut round = super::Round::new();
         round.start();
-        assert!(!round.prepare_next_pitch());
+        assert!(!round.advance_after_result());
         round.set_active_pitch(1);
         round.record_result(crate::game::swing::SwingResult::resolve(1, 0, 60, 45..=75));
 
-        assert!(round.prepare_next_pitch());
+        assert!(round.advance_after_result());
         assert_eq!(round.state(), RoundState::Ready);
         assert!(round.set_active_pitch(2));
     }

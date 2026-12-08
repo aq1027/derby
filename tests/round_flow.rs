@@ -70,6 +70,8 @@ fn round_completes_after_exactly_ten_results() {
         assert_eq!(round.swings_taken(), index - 1);
         round.set_active_pitch(u64::from(index));
         assert!(round.record_result(result(TimingClass::Ideal, 320.0, true, 100)));
+        assert_eq!(round.state(), RoundState::Result);
+        assert!(round.advance_after_result());
     }
 
     assert_eq!(round.swings_taken(), 10);
@@ -143,6 +145,7 @@ fn snapshot_reports_rule_owned_contact_result() {
     assert_eq!(snapshot.swing_number, 1);
     assert_eq!(snapshot.timing_label, "Ideal");
     assert_eq!(snapshot.score, expected.points());
+    assert_eq!(snapshot.result_points, expected.points());
     assert_eq!(snapshot.home_runs, u32::from(expected.is_home_run()));
     assert_eq!(snapshot.is_home_run, expected.is_home_run());
     assert_eq!(
@@ -204,7 +207,20 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
         assert_eq!(snapshot.timing_label, "Ideal");
     }
 
-    assert_eq!(state(&app), RoundState::Complete);
+    assert_eq!(state(&app), RoundState::Result);
+    run_fixed_steps(&mut app, 1);
+    let flight = *app.world().resource::<BallPresentation>();
+    assert!(matches!(flight, BallPresentation::Flight { .. }));
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::Paused);
+    run_fixed_steps(&mut app, 500);
+    assert_eq!(*app.world().resource::<BallPresentation>(), flight);
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    assert_eq!(state(&app), RoundState::Result);
+    run_fixed_steps(&mut app, 1);
+    assert_eq!(state(&app), RoundState::Result);
     run_fixed_steps(&mut app, 1_000);
     assert_eq!(state(&app), RoundState::Complete);
 }

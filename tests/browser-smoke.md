@@ -6,8 +6,10 @@
 - [ ] Verify the title view appears with a visible **Start Round** action.
 - [ ] Start a round and confirm the in-round status shows swing count, score, and home runs.
 - [ ] Complete exactly ten distinct swings (one outcome per pitch; no duplicate swing consumption).
+- [ ] During the final hit's flight, pause and verify the ball freezes; resume and verify the flight finishes before the results view appears.
 - [ ] Confirm the results view appears after swing 10 with score, home runs, and longest hit.
 - [ ] Confirm timing feedback text updates with the last result classification.
+- [ ] Confirm each hit is labeled **In play**, **Home run**, or **Foul**, and the scoring rule and points are visible.
 - [ ] Press **Start Round** on results and verify a fresh round starts at swing 0.
 - [ ] During a round, press **Pause** and verify the paused status appears.
 - [ ] From paused state, press **Resume** and verify play continues.
@@ -29,6 +31,7 @@ Timing is relative to the ball reaching the plate; the ideal band is ±6 fixed s
 - [ ] Before the first pitch, the Ready hint shows "Space or click to swing" and the timing guidance.
 - [ ] The hint disappears while the pitch is in flight and never blocks input.
 - [ ] Each pitch launch plays the pitch sound, and the bright ball and ground shadow are trackable to the plate.
+- [ ] Sound effects play at the reduced level (10% of the original playback amplitude), including when a previously saved sound setting is enabled.
 - [ ] After each swing, the banner label matches the table and the summary row shows the same timing label.
 - [ ] A tester can name the previous swing's classification before the next pitch begins.
 - [ ] Press **M** to mute: active sounds stop and later results are silent; the banner, flash, and score still update.
@@ -107,3 +110,15 @@ installation/relaunch is verified.
 The local release-stamping simulation used build version `11` and the test-only SHA
 `9876543210abcdef9876543210abcdef98765432`; the deployed workflow substitutes the real run number and
 commit SHA.
+
+## Follow-up Gameplay and Offline Check
+
+Recorded 2026-12-07 using the release build at a local subpath in the VS Code embedded Chromium
+150.0.7871.250 (Electron 43.8.13), Windows browser host, 1001x525 viewport at device pixel ratio 1.25,
+with keyboard input and sound muted. The final build loaded, accepted a timed swing, displayed a home run,
+score and scoring rule, and remained controlled by the subpath service worker. After stopping the server,
+the page reloaded, completed a ten-opportunity round including a home run, displayed results, retained the
+local best and mute preference, and started a new round.
+
+This does not verify audible volume subjectively, Firefox, an installed app, a live GitHub Pages deployment,
+or performance on the specified 1280x720 hardware baseline. T061, T063, and T064 remain open.

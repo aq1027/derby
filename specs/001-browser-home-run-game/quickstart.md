@@ -28,6 +28,8 @@ Verification recorded 2026-12-01: `cargo test` passed all 44 library tests and 1
 (56 total); binary and doc-test targets also passed with zero tests.
 
 `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` also passed on 2026-12-01.
+On 2026-12-07, `cargo test --locked` passed 47 library and 12 integration tests, and formatting and strict
+Clippy checks passed.
 
 ## Native Visual Smoke Test
 
@@ -75,12 +77,16 @@ browser and verify:
 2. Verify repeated input does not consume more than one swing per pitch.
 3. Pause during a pitch, resume, and confirm no pitch time or result was lost.
 4. Mute sound, resume it, and complete the round.
-5. Confirm the results summary reports score, home runs, and longest hit.
+5. Confirm the hit outcome, points, and scoring rule are shown; pause and resume the tenth hit's flight,
+   then verify the results summary appears after it finishes with score, home runs, and longest hit.
 6. Restart and confirm all round-only values reset while settings persist.
 7. Disconnect networking, reload, and repeat a short playable portion.
 
 Record browser version, operating system, viewport, graphics backend, and pass/fail evidence in the browser
 smoke-test checklist.
+
+Sound effects play at 10% of their original playback amplitude. Press **M** or use the mute button to
+silence them; the existing sound preference remains in effect.
 
 The 2026-12-01 Chrome measurements and the browser-harness limitation are recorded in
 [`tests/browser-smoke.md`](../../tests/browser-smoke.md#polish-browser-and-performance-measurements-t061-t063).
