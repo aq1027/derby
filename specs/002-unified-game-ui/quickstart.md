@@ -17,6 +17,14 @@ Trunk already gzip-compresses the release `.wasm` (`data-compression-algorithm="
 `web/index.html`; the file starts with the gzip header `1f 8b`), so its file size *is* the compressed
 download. Do not gzip it again. Note the `.wasm` file size and the test count in this file.
 
+**Recorded baseline (T001, 2026-12-10, commit b0a5a4d)**:
+
+| Measure | Value |
+|---------|-------|
+| `dist/*_bg.wasm` file size | 9,189,404 bytes |
+| SC-007 budget (5%) | 459,470 bytes |
+| `cargo test` | 64 passed (52 unit in `src/lib.rs`, 12 in `tests/round_flow.rs`), 0 failed |
+
 ## Rule and UI Tests
 
 ```sh

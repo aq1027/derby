@@ -28,9 +28,9 @@ on its own. Rules in `src/game/` are frozen for this feature (FR-020); no task e
 
 **Purpose**: Branch, baseline measurements, the Bevy feature size gate, and the new module layout.
 
-- [ ] T001 Create the `002-unified-game-ui` git branch, run the release build, and record the baseline `.wasm` file size (already gzip-compressed by Trunk; do not re-gzip) and the `cargo test` count in `specs/002-unified-game-ui/quickstart.md`
-- [ ] T002 Enable Bevy's `bevy_ui_widgets` and `ui_picking` features in `Cargo.toml`, rebuild the release, and record the `.wasm` file-size growth against the 250 KB gate with the chosen path (widgets or fallback) in `specs/002-unified-game-ui/research.md` R1
-- [ ] T003 Move `src/presentation/ui.rs` unchanged into `src/presentation/ui/mod.rs`, create empty `roles.rs`, `widgets.rs`, `input_map.rs`, `hud.rs`, `screens.rs`, and `settings.rs` under `src/presentation/ui/`, create `src/presentation/theme.rs`, and update `src/presentation/mod.rs`; confirm `cargo test` still passes
+- [X] T001 Create the `002-unified-game-ui` git branch, run the release build, and record the baseline `.wasm` file size (already gzip-compressed by Trunk; do not re-gzip) and the `cargo test` count in `specs/002-unified-game-ui/quickstart.md`
+- [X] T002 Enable Bevy's `bevy_ui_widgets` and `ui_picking` features in `Cargo.toml`, rebuild the release, and record the `.wasm` file-size growth against the 250 KB gate with the chosen path (widgets or fallback) in `specs/002-unified-game-ui/research.md` R1
+- [X] T003 Move `src/presentation/ui.rs` unchanged into `src/presentation/ui/mod.rs`, create empty `roles.rs`, `widgets.rs`, `input_map.rs`, `hud.rs`, `screens.rs`, and `settings.rs` under `src/presentation/ui/`, create `src/presentation/theme.rs`, and update `src/presentation/mod.rs`; confirm `cargo test` still passes
 
 ---
 

@@ -25,6 +25,23 @@ compressed (about half the SC-007 budget, leaving room for typefaces), fall back
 existing hit test with cursor-position hover and a hand-written focus list. Both paths expose the same
 `UiAction` messages, so screens do not change.
 
+**Gate result (T002, 2026-12-10)**: release `.wasm` file size (already gzip-compressed by Trunk),
+measured against the 9,189,404-byte baseline:
+
+| Features added | `.wasm` bytes | Growth |
+|----------------|---------------|--------|
+| none (baseline) | 9,189,404 | – |
+| `ui_picking` only | 9,443,486 | +254,082 |
+| `bevy_ui_widgets` only | 9,522,412 | +333,008 |
+| both | 9,632,680 | +443,276 |
+
+Every option exceeds the 250 KB gate, and both features together would consume almost the whole
+SC-007 budget before any typeface. **Chosen path: fallback.** `Cargo.toml` keeps the spec 001 feature
+list. `src/presentation/ui/widgets.rs` extends the spec 001 hit test: it computes hover and pressed state
+from the cursor position against each button's computed node rectangle and fires on press, as in spec
+001. A hand-written focus list (ordered by a project `FocusOrder` component) replaces `TabIndex` and
+`TabGroup`. The swing guard in `map_swing_input` still consumes the click that starts or resumes play.
+
 **Rejected**:
 - `bevy_feathers`: experimental, editor-oriented look with its own fixed token set; it would fight
   four distinct game themes and adds more code than needed.
