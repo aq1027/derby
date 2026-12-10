@@ -325,7 +325,15 @@ pub const READY_DWELL_STEPS: u64 = 90;
 pub const RESULT_LINGER_STEPS: u64 = 90;
 /// Simulated flight steps shown per rule step so long flights resolve within a short dwell.
 pub const FLIGHT_PLAYBACK_RATE: u64 = 3;
-pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(0.0, 2.0, 18.0);
+/// One scale for regulation field dimensions and rule-owned flight distances.
+pub const SCENE_UNITS_PER_FOOT: f32 = 50.0 / crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
+/// Lengthened from the regulation 60.5 feet so the pitch stays readable in the wider camera view.
+pub const PITCHING_DISTANCE_FEET: f32 = 75.0;
+pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
+    0.0,
+    2.0,
+    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * SCENE_UNITS_PER_FOOT,
+);
 pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
 
 fn new_pitch(id: u64) -> Pitch {

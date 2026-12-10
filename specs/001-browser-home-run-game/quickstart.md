@@ -49,6 +49,15 @@ trunk serve --open
 Expected: the shell resolves locally, the loading state leaves before gameplay begins, and Chromium reports
 no uncaught JavaScript or WASM initialization errors.
 
+The field uses 90-foot base paths and a 325-foot outfield fence aligned with the scoring
+distance. The pitcher stands 75 feet from home, deliberately farther than the regulation
+60 feet 6 inches, so the pitch stays readable in the camera view. The camera frames the
+infield rather than the entire stadium: the pitch travels across roughly a quarter of a
+landscape window from right to left, and the distant outfield can extend beyond the screen.
+After contact, the camera pans to keep the hit visible, including with reduced motion
+enabled (which still disables camera shake). After source changes, rebuild with Trunk;
+serving `dist/` alone does not rebuild the game.
+
 ## Release Build
 
 ```sh

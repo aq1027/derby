@@ -3,16 +3,13 @@ use bevy::prelude::*;
 
 use crate::app::{
     BallPresentation, GameAssets, GameRulesSet, Initialization, PITCH_CONTACT_POSITION,
-    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock,
+    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT,
 };
-use crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::PlayerSettings;
 use crate::presentation::stadium::StadiumPart;
 
 const SWING_FEEDBACK_STEPS: u64 = 12;
-/// Scene units per foot, chosen so the rule fence distance lands on the stadium fence.
-const SCENE_UNITS_PER_FOOT: f32 = 50.0 / DEFAULT_FENCE_DISTANCE_FEET;
 const SHADOW_HEIGHT: f32 = 0.12;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
 const RESULT_TEXT_SECONDS: f32 = 1.6;

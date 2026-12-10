@@ -4,6 +4,9 @@
 
 - [ ] Launch the game in a supported browser build (`trunk serve` or release output).
 - [ ] Verify the title view appears with a visible **Start Round** action.
+- [ ] Confirm the infield has home plate, three bases around a grass diamond, a round mound, and two foul lines.
+- [ ] Check landscape and portrait windows: the camera is close to the infield, the pitcher and batter remain visible, and the pitch travels right to left across roughly a quarter of the screen width or more. Distant outfield cropping is intentional.
+- [ ] Hit a ball: after it leaves the infield, the camera follows it into the outfield without losing it behind the HUD or screen edges; pause freezes that view, and the next pitch restores the infield framing.
 - [ ] Start a round and confirm the in-round status shows swing count, score, and home runs.
 - [ ] Complete exactly ten distinct swings (one outcome per pitch; no duplicate swing consumption).
 - [ ] During the final hit's flight, pause and verify the ball freezes; resume and verify the flight finishes before the results view appears.

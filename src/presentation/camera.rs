@@ -1,14 +1,17 @@
+use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 
-use crate::app::PresentationSnapshot;
+use crate::app::{BallPresentation, GameRulesSet, PresentationSnapshot};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::animation::ball_scene_position;
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
 const HOME_RUN_SHAKE_INTENSITY: f32 = 0.35;
 
-const CAMERA_POSITION: Vec3 = Vec3::new(-16.0, 12.0, 26.0);
-const CAMERA_LOOK_AT: Vec3 = Vec3::new(0.0, 3.0, 16.0);
+const CAMERA_POSITION: Vec3 = Vec3::new(-28.0, 21.5, -0.5);
+const CAMERA_LOOK_AT: Vec3 = Vec3::new(0.0, 5.5, 8.5);
+const FIELD_VIEW_SIZE: Vec2 = Vec2::new(38.0, 25.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct GameplayCamera;
@@ -33,9 +36,10 @@ impl Plugin for GameplayCameraPlugin {
             (
                 toggle_reduced_motion,
                 trigger_camera_shake,
-                apply_camera_shake,
+                update_gameplay_camera,
             )
-                .chain(),
+                .chain()
+                .after(GameRulesSet),
         );
     }
 }
@@ -66,21 +70,49 @@ fn trigger_camera_shake(snapshot: Res<PresentationSnapshot>, mut shake: ResMut<C
     };
 }
 
-fn apply_camera_shake(
+fn update_gameplay_camera(
     time: Res<Time>,
     settings: Res<PlayerSettings>,
     system_preference: Res<SystemMotionPreference>,
+    ball: Res<BallPresentation>,
     mut shake: ResMut<CameraShake>,
-    mut camera_query: Query<&mut Transform, With<GameplayCamera>>,
+    mut camera_query: Query<(&mut Transform, &mut Projection, &Camera), With<GameplayCamera>>,
 ) {
     shake.remaining = (shake.remaining - time.delta_secs()).max(0.0);
     let reduced_motion =
         settings.effective_reduced_motion(system_preference.prefers_reduced_motion);
 
-    if let Ok(mut transform) = camera_query.single_mut() {
-        transform.translation =
-            CAMERA_POSITION + camera_shake_offset(shake.remaining, shake.intensity, reduced_motion);
+    if let Ok((mut transform, mut projection, camera)) = camera_query.single_mut() {
+        transform.translation = CAMERA_POSITION
+            + camera_tracking_offset(*ball)
+            + camera_shake_offset(shake.remaining, shake.intensity, reduced_motion);
+        if let Projection::Orthographic(orthographic) = &*projection
+            && let Some(viewport) = camera.logical_viewport_size()
+            && viewport.min_element() > 0.0
+        {
+            let origin = camera_viewport_origin(viewport);
+            if orthographic.viewport_origin != origin
+                && let Projection::Orthographic(orthographic) = &mut *projection
+            {
+                orthographic.viewport_origin = origin;
+            }
+        }
     }
+}
+
+fn camera_tracking_offset(ball: BallPresentation) -> Vec3 {
+    if !matches!(ball, BallPresentation::Flight { .. }) {
+        return Vec3::ZERO;
+    }
+
+    let rotation = gameplay_camera_transform().rotation;
+    let position = rotation.inverse() * (ball_scene_position(ball) - CAMERA_LOOK_AT);
+    // Let contact play out in the infield before panning to keep the hit below the HUD.
+    let framed_position = position.truncate().clamp(
+        Vec2::new(-FIELD_VIEW_SIZE.x * 0.3, -FIELD_VIEW_SIZE.y * 0.4),
+        Vec2::new(FIELD_VIEW_SIZE.x * 0.3, FIELD_VIEW_SIZE.y * 0.15),
+    );
+    rotation * (position.truncate() - framed_position).extend(0.0)
 }
 
 pub fn camera_shake_offset(remaining: f32, intensity: f32, reduced_motion: bool) -> Vec3 {
@@ -97,6 +129,24 @@ pub fn gameplay_camera_transform() -> Transform {
     Transform::from_translation(CAMERA_POSITION).looking_at(CAMERA_LOOK_AT, Vec3::Y)
 }
 
+fn gameplay_camera_projection() -> OrthographicProjection {
+    OrthographicProjection {
+        scaling_mode: ScalingMode::AutoMin {
+            min_width: FIELD_VIEW_SIZE.x,
+            min_height: FIELD_VIEW_SIZE.y,
+        },
+        ..OrthographicProjection::default_3d()
+    }
+}
+
+fn camera_viewport_origin(viewport: Vec2) -> Vec2 {
+    let view_height = FIELD_VIEW_SIZE
+        .y
+        .max(FIELD_VIEW_SIZE.x * viewport.y / viewport.x);
+    // Keep the bottom of the field fixed; portrait's extra space belongs above it for the HUD.
+    Vec2::new(0.5, FIELD_VIEW_SIZE.y * 0.5 / view_height)
+}
+
 pub fn spawn_gameplay_camera(
     mut commands: Commands,
     existing: Query<Entity, With<GameplayCamera>>,
@@ -108,15 +158,25 @@ pub fn spawn_gameplay_camera(
     commands.spawn((
         GameplayCamera,
         Camera3d::default(),
+        Projection::Orthographic(gameplay_camera_projection()),
         gameplay_camera_transform(),
     ));
 }
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::Vec3;
+    use bevy::camera::CameraProjection;
+    use bevy::prelude::*;
 
-    use super::{camera_shake_offset, gameplay_camera_transform};
+    use super::{
+        camera_shake_offset, camera_tracking_offset, camera_viewport_origin,
+        gameplay_camera_projection, gameplay_camera_transform,
+    };
+    use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
+    use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
+    use crate::game::swing::SwingResult;
+    use crate::presentation::animation::flight_scene_position;
+    use crate::presentation::stadium::{StadiumPart, spawn_stadium};
 
     #[test]
     fn reduced_motion_disables_camera_shake() {
@@ -126,10 +186,103 @@ mod tests {
     }
 
     #[test]
-    fn camera_is_positioned_for_stable_full_field_view() {
-        let transform = gameplay_camera_transform();
-        assert_eq!(transform.translation.x, -16.0);
-        assert_eq!(transform.translation.y, 12.0);
-        assert_eq!(transform.translation.z, 26.0);
+    fn infield_view_keeps_players_and_bases_visible_with_a_readable_pitch() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, spawn_stadium);
+        app.update();
+
+        let world = app.world_mut();
+        let mut parts = world.query::<(&StadiumPart, &Mesh3d, &Transform)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let view_from_world = gameplay_camera_transform().to_matrix().inverse();
+
+        for (width, height, min_pitch_fraction) in [
+            (1280.0, 720.0, 0.24),
+            (1000.0, 525.0, 0.23),
+            (390.0, 844.0, 0.28),
+            (1024.0, 768.0, 0.28),
+        ] {
+            let viewport = Vec2::new(width, height);
+            let clip_from_world = viewport_projection(viewport) * view_from_world;
+            let mut min = Vec2::splat(f32::INFINITY);
+            let mut max = Vec2::splat(f32::NEG_INFINITY);
+            for (part, mesh, pose) in parts.iter(world) {
+                if matches!(
+                    part,
+                    StadiumPart::Field | StadiumPart::Fence | StadiumPart::Chalk
+                ) {
+                    continue;
+                }
+                let clip_from_local = clip_from_world * pose.to_matrix();
+                let vertices = meshes
+                    .get(&mesh.0)
+                    .unwrap()
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap();
+                for &vertex in vertices {
+                    let ndc = clip_from_local.project_point3(vertex.into()).truncate();
+                    min = min.min(ndc);
+                    max = max.max(ndc);
+                }
+            }
+            assert!(
+                min.cmpge(Vec2::splat(-0.985)).all() && max.cmple(Vec2::splat(0.985)).all(),
+                "{viewport}: infield bounds {min} to {max}"
+            );
+
+            let batter = clip_from_world.project_point3(PITCH_CONTACT_POSITION);
+            let pitcher = clip_from_world.project_point3(PITCH_RELEASE_POSITION);
+            assert!(
+                (pitcher.x - batter.x) * 0.5 >= min_pitch_fraction,
+                "{viewport}: leave enough space to see the pitch travel right to left"
+            );
+        }
+        assert_eq!(
+            camera_tracking_offset(BallPresentation::Pitch {
+                position: PITCH_CONTACT_POSITION,
+            }),
+            Vec3::ZERO
+        );
+        assert_eq!(
+            camera_tracking_offset(BallPresentation::Waiting),
+            Vec3::ZERO
+        );
+    }
+
+    #[test]
+    fn camera_tracks_a_home_run_without_losing_the_ball() {
+        let hit = SwingResult::resolve(6, 72, 72, 57..=87);
+        assert!(hit.is_home_run());
+        let (_, path) = simulate_flight(hit.launch_speed(), hit.launch_direction()).unwrap();
+
+        for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(390.0, 844.0)] {
+            let projection = viewport_projection(viewport);
+            let mut max_tracking_distance: f32 = 0.0;
+            for &point in &path {
+                let offset_feet = point - CONTACT_ORIGIN_FEET;
+                let offset = camera_tracking_offset(BallPresentation::Flight { offset_feet });
+                max_tracking_distance = max_tracking_distance.max(offset.length());
+                let mut transform = gameplay_camera_transform();
+                transform.translation += offset;
+                let clip_from_world = projection * transform.to_matrix().inverse();
+                let ndc = clip_from_world.project_point3(flight_scene_position(offset_feet));
+                assert!(ndc.x.abs() < 0.9 && ndc.y > -0.95 && ndc.y < 0.5, "{ndc}");
+            }
+            assert!(
+                max_tracking_distance > 20.0,
+                "follow the hit into the outfield"
+            );
+        }
+    }
+
+    fn viewport_projection(viewport: Vec2) -> Mat4 {
+        let mut projection = gameplay_camera_projection();
+        projection.viewport_origin = camera_viewport_origin(viewport);
+        projection.update(viewport.x, viewport.y);
+        projection.get_clip_from_view()
     }
 }
