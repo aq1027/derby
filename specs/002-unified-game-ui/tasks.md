@@ -79,13 +79,13 @@ click during a pitch is still a swing.
 
 ### Tests for User Story 1
 
-- [ ] T020 [P] [US1] Add tests that scoreboard text reads "Pitch 1 of 10" in Ready before the first pitch, advances once per result, fits four-digit scores, and that every HUD entity is marked not pickable, in `src/presentation/ui/hud.rs`
+- [X] T020 [P] [US1] Add tests that scoreboard text reads "Pitch 1 of 10" in Ready before the first pitch, advances once per result, fits four-digit scores, and that every HUD entity is marked not pickable, in `src/presentation/ui/hud.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T021 [US1] Build the scoreboard HUD in the top-left zone from `contracts/ui-screens.md` (pitch number, score, home runs on a `surface` role), shown in Ready, PitchInFlight, Result, and Paused, in `src/presentation/ui/hud.rs`
-- [ ] T022 [US1] Add the one-line controls reminder in the bottom-left zone, shown in Ready only (FR-007), in `src/presentation/ui/hud.rs`
-- [ ] T023 [US1] Remove the old top-left status, summary, and hint text stack and its systems from `src/presentation/ui/mod.rs`
+- [X] T021 [US1] Build the scoreboard HUD in the top-left zone from `contracts/ui-screens.md` (pitch number, score, home runs on a `surface` role), shown in Ready, PitchInFlight, Result, and Paused, in `src/presentation/ui/hud.rs`
+- [X] T022 [US1] Add the one-line controls reminder in the bottom-left zone, shown in Ready only (FR-007), in `src/presentation/ui/hud.rs`
+- [X] T023 [US1] Remove the old top-left status, summary, and hint text stack and its systems from `src/presentation/ui/mod.rs`
 - [ ] T024 [US1] Record a Ballpark scoreboard check (legibility over the field; no overlap with the pitch path or batter at 960x540, 1280x720, and 2560x1440; clicks still swing) in `tests/browser-smoke.md`
 
 **Checkpoint**: The in-round display is themed and correct; menus still use the old buttons.

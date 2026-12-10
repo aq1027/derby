@@ -168,3 +168,18 @@ build served from a nested local path (`/derby/`) on `127.0.0.1`. The app instal
 launched from the installed window, and played correctly, including offline relaunch from the installed
 app. Together with the subpath load, manifest scope, and service-worker results above, this completes the
 offline, install, and repository-subpath release gate. A live GitHub Pages deployment was not exercised.
+
+## Spec 002 US1: Ballpark Scoreboard (T024) - pending
+
+Not yet run: the browser was not reachable when US1 was implemented. Build with
+`trunk build --release --public-url ./ --dist dist`, serve `dist/`, and record browser, viewport,
+input method, theme (Ballpark), and size (Medium) for each check:
+
+- [ ] 1280x720: the scoreboard reads "Pitch 1 of 10" in Ready before the first pitch and advances once
+      per result through "Pitch 10 of 10"; score and HR match each result.
+- [ ] The scoreboard stays legible over grass, dirt, and sky, and the controls reminder shows only before
+      each pitch.
+- [ ] 960x540 and 2560x1440: the scoreboard and reminder never overlap the pitcher, the pitch path, or
+      the batter.
+- [ ] Every click during a pitch is still a swing, including clicks on the scoreboard.
+- [ ] Pause mid-pitch: the scoreboard stays visible under the interim Paused menu.

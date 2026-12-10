@@ -185,7 +185,12 @@ pub fn secondary_button<'a>(
     spawn_button(parent, ButtonKind::Secondary, label, action)
 }
 
-/// `◀ value ▶`: two control buttons around a value label.
+/// Stepper arrows. The built-in font is ASCII only, so these stay `<` and `>` until a bundled
+/// face with `◀` and `▶` is loaded (T042).
+const STEP_PREVIOUS_GLYPH: &str = "<";
+const STEP_NEXT_GLYPH: &str = ">";
+
+/// `< value >`: two control buttons around a value label.
 pub fn stepper<'a>(
     parent: &'a mut ChildSpawnerCommands,
     row: SettingRow,
@@ -206,7 +211,7 @@ pub fn stepper<'a>(
         spawn_button(
             controls,
             ButtonKind::Control,
-            "◀",
+            STEP_PREVIOUS_GLYPH,
             UiAction::StepSetting(row, Step::Previous),
         );
         controls.spawn((
@@ -217,7 +222,7 @@ pub fn stepper<'a>(
         spawn_button(
             controls,
             ButtonKind::Control,
-            "▶",
+            STEP_NEXT_GLYPH,
             UiAction::StepSetting(row, Step::Next),
         );
     });

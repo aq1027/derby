@@ -131,18 +131,10 @@ fn update_ui_scale(
     }
 }
 
+/// Interim menu line shown with the spec 001 buttons until the US2 panels replace both (T032).
+/// In-round information lives in the HUD (`hud.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct StatusText;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct SummaryText;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct HintText;
-
-type StatusOnly = (With<StatusText>, Without<SummaryText>, Without<HintText>);
-type SummaryOnly = (With<SummaryText>, Without<StatusText>, Without<HintText>);
-type HintOnly = (With<HintText>, Without<StatusText>, Without<SummaryText>);
+struct MenuStatusText;
 
 /// Spec 001 button row, kept until the US2 screens replace it.
 const LEGACY_ACTIONS: [UiAction; 6] = [
@@ -191,9 +183,6 @@ pub fn actions_for_state(state: RoundState) -> &'static [UiAction] {
     }
 }
 
-const TIMING_HINT: &str =
-    "Space or click to swing. Swing as the ball reaches the plate: early pulls, late slices.";
-
 pub struct GameplayUiPlugin;
 
 impl Plugin for GameplayUiPlugin {
@@ -204,7 +193,7 @@ impl Plugin for GameplayUiPlugin {
         app.init_resource::<UiFocus>();
         app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
-        app.add_systems(Startup, spawn_gameplay_ui);
+        app.add_systems(Startup, (spawn_gameplay_ui, hud::spawn_hud));
         app.add_systems(
             Update,
             (map_ui_keys, update_buttons, dispatch_ui_actions)
@@ -217,8 +206,9 @@ impl Plugin for GameplayUiPlugin {
                 close_settings_outside_menus,
                 sync_active_theme,
                 update_ui_scale,
-                synchronize_ui_snapshot,
+                synchronize_menu_status,
                 synchronize_action_buttons,
+                hud::update_hud,
                 restyle,
             )
                 .chain()
@@ -236,8 +226,8 @@ fn spawn_gameplay_ui(mut commands: Commands) {
                 width: Val::Percent(crate::presentation::theme::zones::FULL),
                 height: Val::Percent(crate::presentation::theme::zones::FULL),
                 flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::FlexStart,
-                align_items: AlignItems::FlexStart,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
                 ..default()
             },
             BackgroundColor::default(),
@@ -245,12 +235,11 @@ fn spawn_gameplay_ui(mut commands: Commands) {
         ))
         .with_children(|parent| {
             parent.spawn((
-                StatusText,
-                Text::new("Loading..."),
-                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
+                MenuStatusText,
+                Text::new(""),
+                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Heading),
+                TextLayout::justify(Justify::Center),
             ));
-            parent.spawn((SummaryText, Text::new(""), TextRole::body(TextTone::Muted)));
-            parent.spawn((HintText, Text::new(""), TextRole::body(TextTone::Accent)));
 
             widgets::panel(
                 parent,
@@ -306,32 +295,16 @@ fn synchronize_action_buttons(
     }
 }
 
-fn synchronize_ui_snapshot(
+fn synchronize_menu_status(
     initialization: Res<Initialization>,
     snapshot: Res<PresentationSnapshot>,
-    mut status_text: Query<&mut Text, StatusOnly>,
-    mut summary_text: Query<&mut Text, SummaryOnly>,
-    mut hint_text: Query<&mut Text, HintOnly>,
+    mut status_text: Query<&mut Text, With<MenuStatusText>>,
 ) {
-    let state = initialization.state();
-    let status = status_line(state, &snapshot);
-    let summary = result_summary(&snapshot);
-    let hint = timing_hint(state).unwrap_or_default();
-
+    let status = menu_status(initialization.state(), &snapshot);
     if let Ok(mut text) = status_text.single_mut()
         && text.0 != status
     {
         text.0 = status;
-    }
-    if let Ok(mut text) = summary_text.single_mut()
-        && text.0 != summary
-    {
-        text.0 = summary;
-    }
-    if let Ok(mut text) = hint_text.single_mut()
-        && text.0 != hint
-    {
-        text.0 = hint.to_owned();
     }
 }
 
@@ -355,41 +328,25 @@ pub fn outcome_text(outcome: Outcome) -> &'static str {
     }
 }
 
-fn result_summary(snapshot: &PresentationSnapshot) -> String {
-    let (timing, outcome, distance, points) = match snapshot.last_result {
-        Some(last) => (
-            timing_text(last.timing),
-            outcome_text(last.outcome),
-            last.distance_feet,
-            last.points,
-        ),
-        None => ("None", "None", 0, 0),
-    };
-    format!(
-        "Last: {timing} | {outcome} | {distance} ft | +{points} points | Longest: {} ft\n\
-         Scoring: 1 point per 4 ft (rounded down), +100 per home run\n\
-         Controls: Enter Start/Resume/Retry, Esc Pause, R Restart, M Mute, V Reduced motion",
-        snapshot.longest_hit_feet
-    )
-}
-
-fn timing_hint(state: RoundState) -> Option<&'static str> {
-    matches!(state, RoundState::Title | RoundState::Ready).then_some(TIMING_HINT)
-}
-
-fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
+fn menu_status(state: RoundState, snapshot: &PresentationSnapshot) -> String {
     match state {
-        RoundState::Loading => "Loading assets...".to_owned(),
+        RoundState::Loading
+        | RoundState::Ready
+        | RoundState::PitchInFlight
+        | RoundState::Result => String::new(),
         RoundState::LoadFailure => "Load failed. Retry to continue.".to_owned(),
-        RoundState::Title => match snapshot.local_best_score {
-            Some(best) => format!("Home Run Derby - Press Start | Best {best}"),
-            None => "Home Run Derby - Press Start".to_owned(),
-        },
-        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result => format!(
-            "Pitch {} of {} | Score {} | HR {}",
-            snapshot.pitch_number, snapshot.swing_limit, snapshot.score, snapshot.home_runs
-        ),
-        RoundState::Paused => "Paused - Resume or Restart".to_owned(),
+        RoundState::Title => {
+            let best = snapshot
+                .local_best_score
+                .map(|best| format!("\nBest {best}"))
+                .unwrap_or_default();
+            format!(
+                "Home Run Derby{best}\n\
+                 Space or click to swing as the ball reaches the plate.\n\
+                 1 point per 4 ft, +100 per home run"
+            )
+        }
+        RoundState::Paused => "Paused".to_owned(),
         RoundState::Complete => {
             let record = match (snapshot.is_new_local_record, snapshot.local_best_score) {
                 (true, _) => " | New local best!".to_owned(),
@@ -407,26 +364,13 @@ fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ReturnTo, SettingsOverlay, UiScreen, actions_for_state, result_summary, status_line,
-        timing_hint, ui_scale_for, ui_screen,
+        ReturnTo, SettingsOverlay, UiScreen, actions_for_state, menu_status, ui_scale_for,
+        ui_screen,
     };
-    use crate::app::{Outcome, PresentationSnapshot, SwingLogEntry};
+    use crate::app::PresentationSnapshot;
     use crate::game::state::RoundState;
-    use crate::game::swing::TimingClass;
     use crate::platform::persistence::UiSize;
     use crate::presentation::ui::input_map::UiAction;
-
-    fn entry(timing: TimingClass, outcome: Outcome, distance_feet: u32) -> SwingLogEntry {
-        SwingLogEntry {
-            pitch_number: 1,
-            timing,
-            outcome,
-            distance_feet,
-            points: distance_feet / 4,
-            contact_offset: 0,
-            swung: true,
-        }
-    }
 
     #[test]
     fn screen_follows_the_state_table() {
@@ -488,43 +432,26 @@ mod tests {
     }
 
     #[test]
-    fn in_round_status_line_includes_scoreboard() {
+    fn menu_status_is_empty_in_round_and_explains_scoring_on_title() {
         let snapshot = PresentationSnapshot {
             pitch_number: 4,
             score: 700,
-            home_runs: 1,
             ..PresentationSnapshot::default()
         };
-        let line = status_line(RoundState::PitchInFlight, &snapshot);
-        assert!(line.contains("Pitch 4 of 10"));
-        assert!(line.contains("Score 700"));
-    }
-
-    #[test]
-    fn result_summary_explains_scoring_and_distinguishes_outcomes() {
-        let mut snapshot = PresentationSnapshot {
-            pitch_number: 1,
-            last_result: Some(entry(TimingClass::Early, Outcome::InPlay, 240)),
-            ..PresentationSnapshot::default()
-        };
-        let in_play = result_summary(&snapshot);
-        assert!(in_play.contains("In play"));
-        assert!(in_play.contains("1 point per 4 ft"));
-        assert!(in_play.contains("+100 per home run"));
-
-        snapshot.last_result = Some(entry(TimingClass::Ideal, Outcome::HomeRun, 420));
-        assert!(result_summary(&snapshot).contains("Home run"));
-        snapshot.last_result = Some(entry(TimingClass::Foul, Outcome::Foul, 90));
-        assert!(result_summary(&snapshot).contains("Foul"));
-        snapshot.last_result = Some(entry(TimingClass::Miss, Outcome::Miss, 0));
-        assert!(result_summary(&snapshot).contains("Miss"));
-    }
-
-    #[test]
-    fn timing_hint_shows_only_before_the_pitch() {
-        assert!(timing_hint(RoundState::Ready).is_some_and(|hint| hint.contains("Space")));
-        assert!(timing_hint(RoundState::PitchInFlight).is_none());
-        assert!(timing_hint(RoundState::Complete).is_none());
+        for state in [
+            RoundState::Ready,
+            RoundState::PitchInFlight,
+            RoundState::Result,
+        ] {
+            assert!(
+                menu_status(state, &snapshot).is_empty(),
+                "the HUD owns {state:?}"
+            );
+        }
+        let title = menu_status(RoundState::Title, &snapshot);
+        assert!(title.contains("1 point per 4 ft"));
+        assert!(title.contains("+100 per home run"));
+        assert!(title.is_ascii(), "the built-in font is ASCII only");
     }
 
     #[test]
@@ -536,7 +463,7 @@ mod tests {
             longest_hit_feet: 422,
             ..PresentationSnapshot::default()
         };
-        let line = status_line(RoundState::Complete, &snapshot);
+        let line = menu_status(RoundState::Complete, &snapshot);
         assert!(line.contains("Score 2400"));
         assert!(line.contains("Longest 422"));
     }
@@ -550,18 +477,18 @@ mod tests {
             local_best_score: Some(2400),
             ..PresentationSnapshot::default()
         };
-        assert!(status_line(RoundState::Complete, &snapshot).contains("New local best!"));
-        assert!(status_line(RoundState::Title, &snapshot).contains("Best 2400"));
-        assert!(!status_line(RoundState::Result, &snapshot).contains("New local best"));
+        assert!(menu_status(RoundState::Complete, &snapshot).contains("New local best!"));
+        assert!(menu_status(RoundState::Title, &snapshot).contains("Best 2400"));
+        assert!(!menu_status(RoundState::Result, &snapshot).contains("New local best"));
 
         let not_new = PresentationSnapshot {
             is_new_local_record: false,
             ..snapshot
         };
-        let line = status_line(RoundState::Complete, &not_new);
+        let line = menu_status(RoundState::Complete, &not_new);
         assert!(!line.contains("New local best"));
         assert!(line.contains("Best 2400"));
-        assert!(!status_line(RoundState::Title, &PresentationSnapshot::default()).contains("Best"));
+        assert!(!menu_status(RoundState::Title, &PresentationSnapshot::default()).contains("Best"));
     }
 
     #[test]
