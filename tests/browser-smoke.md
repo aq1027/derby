@@ -132,3 +132,19 @@ Recorded 2026-12-09 by the project owner against the build at commit `3769d3b` (
 infield camera). The game was played in Microsoft Edge, Google Chrome, and Mozilla Firefox on desktop,
 and all three worked correctly. This closes T061. T063 (SC-003 frame rate on a 60 Hz 1280x720 baseline)
 and T064 (installing the app and relaunching it) still need separate evidence.
+
+## Release-Gate Follow-up (T063-T064)
+
+Recorded 2026-12-09 against the release output at `/derby/` in the integrated Chromium browser.
+At a 1280x720 CSS viewport, device pixel ratio 1.25, and NVIDIA GeForce RTX 3050 / Direct3D 11,
+the page reported visible and rendered the game. A 60-second `requestAnimationFrame` sample produced
+476 callbacks (7.93 callbacks/s), p50 31.3 ms, p95 999.9 ms, with 0% of intervals at or below 16.7 ms.
+The one-second callback stalls make this run unsuitable to attribute performance to the scene; the
+prior blank-page comparison in the same harness was capped near 32 FPS. T063 therefore remains open
+until measured on an unthrottled 60 Hz baseline.
+
+The subpath build resolved the manifest `start_url` and `scope` to `/derby/`, and an activated
+service worker at `/derby/service-worker.js` controlled the page with the `derby-dev` cache. The
+offline reload attempt did not return in the integrated browser, and its CDP endpoint does not
+support `Browser.installPWA`; an installed-window launch was not verified. The subpath portion passed,
+but T064 remains open for offline round completion and actual app installation/relaunch.
