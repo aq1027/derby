@@ -1,8 +1,8 @@
 use bevy::app::FixedUpdate;
 use bevy::math::Vec3;
 use derby::app::{
-    AssetsReady, BallPresentation, Initialization, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END,
-    PresentationSnapshot, READY_DWELL_STEPS, RuleClock, build_app,
+    AssetsReady, BallPresentation, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP,
+    PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock, build_app,
 };
 use derby::game::Feet;
 use derby::game::pitch::Pitch;
@@ -11,7 +11,7 @@ use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
     NormalizedDirection, PauseRequested, RestartRound, StartRound, SuspendRequested, SwingRequested,
 };
-use derby::platform::persistence::LocalBest;
+use derby::platform::persistence::{LocalBest, PlayerSettings, ThemeId, UiSize};
 
 fn pitch() -> Pitch {
     Pitch::new(
@@ -142,17 +142,19 @@ fn snapshot_reports_rule_owned_contact_result() {
 
     let snapshot = swing_and_snapshot(&mut app, launch_step + PITCH_IDEAL_CONTACT_STEP);
 
-    assert_eq!(snapshot.swing_number, 1);
-    assert_eq!(snapshot.timing_label, "Ideal");
+    let last = snapshot.last_result.expect("contact result");
+    assert_eq!(snapshot.pitch_number, 1);
+    assert_eq!(last.timing, TimingClass::Ideal);
+    assert!(last.swung);
     assert_eq!(snapshot.score, expected.points());
-    assert_eq!(snapshot.result_points, expected.points());
+    assert_eq!(last.points, expected.points());
     assert_eq!(snapshot.home_runs, u32::from(expected.is_home_run()));
-    assert_eq!(snapshot.is_home_run, expected.is_home_run());
+    assert_eq!(last.outcome == Outcome::HomeRun, expected.is_home_run());
     assert_eq!(
-        snapshot.distance_feet,
+        last.distance_feet,
         expected.distance().value().round() as u32
     );
-    assert_eq!(snapshot.longest_hit_feet, snapshot.distance_feet);
+    assert_eq!(snapshot.longest_hit_feet, last.distance_feet);
 }
 
 #[test]
@@ -161,12 +163,14 @@ fn snapshot_reports_rule_owned_miss_result() {
 
     let snapshot = swing_and_snapshot(&mut app, launch_step + 30);
 
-    assert_eq!(snapshot.swing_number, 1);
-    assert_eq!(snapshot.timing_label, "Miss");
+    let last = snapshot.last_result.expect("miss result");
+    assert_eq!(snapshot.pitch_number, 1);
+    assert_eq!(last.timing, TimingClass::Miss);
+    assert_eq!(last.outcome, Outcome::Miss);
+    assert!(last.swung, "a swing outside the window is still a swing");
     assert_eq!(snapshot.score, 0);
     assert_eq!(snapshot.home_runs, 0);
-    assert_eq!(snapshot.distance_feet, 0);
-    assert!(!snapshot.is_home_run);
+    assert_eq!(last.distance_feet, 0);
 }
 
 #[test]
@@ -179,8 +183,10 @@ fn unswung_pitch_expires_as_a_single_miss() {
 
     assert_eq!(state(&app), RoundState::Result);
     let snapshot = app.world().resource::<PresentationSnapshot>();
-    assert_eq!(snapshot.swing_number, 1);
-    assert_eq!(snapshot.timing_label, "Miss");
+    let last = snapshot.last_result.expect("expired pitch result");
+    assert_eq!(snapshot.pitch_number, 1);
+    assert_eq!(last.timing, TimingClass::Miss);
+    assert!(!last.swung);
 }
 
 #[test]
@@ -203,8 +209,11 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
         });
         app.update();
         let snapshot = app.world().resource::<PresentationSnapshot>();
-        assert_eq!(snapshot.swing_number, swing);
-        assert_eq!(snapshot.timing_label, "Ideal");
+        assert_eq!(snapshot.pitch_number, swing);
+        assert_eq!(
+            snapshot.last_result.map(|last| last.timing),
+            Some(TimingClass::Ideal)
+        );
     }
 
     assert_eq!(state(&app), RoundState::Result);
@@ -302,4 +311,101 @@ fn suspend_pauses_but_never_resumes() {
     app.world_mut().write_message(SuspendRequested);
     app.update();
     assert_eq!(state(&app), RoundState::Paused);
+}
+
+/// Contact offsets from the ideal step; `None` lets the pitch window expire.
+const SC008_SWINGS: [Option<i64>; 10] = [
+    Some(0),
+    Some(-20),
+    Some(-15),
+    Some(-9),
+    Some(-3),
+    Some(4),
+    Some(11),
+    Some(15),
+    None,
+    Some(40),
+];
+
+fn play_scripted_round(settings: PlayerSettings) -> PresentationSnapshot {
+    let mut app = build_app();
+    app.insert_resource(settings);
+    app.world_mut().write_message(AssetsReady);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+
+    for offset in SC008_SWINGS {
+        let mut guard = 0;
+        while state(&app) != RoundState::PitchInFlight {
+            run_fixed_steps(&mut app, 1);
+            guard += 1;
+            assert!(guard < 2_000, "pitch never launched");
+        }
+        match offset {
+            Some(offset) => {
+                let contact = (rule_step(&app) as i64 + PITCH_IDEAL_CONTACT_STEP as i64 + offset)
+                    .max(rule_step(&app) as i64) as u64;
+                while rule_step(&app) < contact {
+                    run_fixed_steps(&mut app, 1);
+                }
+                app.world_mut().write_message(SwingRequested {
+                    fixed_step: contact,
+                });
+                app.update();
+            }
+            None => run_fixed_steps(&mut app, PITCH_WINDOW_END + 1),
+        }
+        assert_eq!(state(&app), RoundState::Result);
+    }
+    run_until_complete(&mut app)
+}
+
+#[test]
+fn settings_never_change_results_or_scores() {
+    let baseline = play_scripted_round(PlayerSettings::default());
+    assert_eq!(baseline.swing_log.len(), 10);
+
+    let mut variants = Vec::new();
+    for theme in ThemeId::ALL {
+        variants.push(PlayerSettings {
+            theme,
+            ..PlayerSettings::default()
+        });
+    }
+    for ui_size in UiSize::ALL {
+        variants.push(PlayerSettings {
+            ui_size,
+            ..PlayerSettings::default()
+        });
+    }
+    for volume_percent in [0, 10, 100] {
+        variants.push(PlayerSettings {
+            volume_percent,
+            ..PlayerSettings::default()
+        });
+    }
+    for reduced_motion in [Some(true), Some(false)] {
+        variants.push(PlayerSettings {
+            reduced_motion,
+            ..PlayerSettings::default()
+        });
+    }
+    variants.push(PlayerSettings {
+        sound_enabled: false,
+        camera_shake: false,
+        timing_meter: false,
+        ..PlayerSettings::default()
+    });
+
+    for settings in variants {
+        let played = play_scripted_round(settings);
+        assert_eq!(played.swing_log, baseline.swing_log, "{settings:?}");
+        assert_eq!(played.score, baseline.score, "{settings:?}");
+        assert_eq!(played.home_runs, baseline.home_runs, "{settings:?}");
+        assert_eq!(
+            played.longest_hit_feet, baseline.longest_hit_feet,
+            "{settings:?}"
+        );
+    }
 }

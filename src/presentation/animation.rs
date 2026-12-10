@@ -2,9 +2,10 @@ use bevy::audio::Volume;
 use bevy::prelude::*;
 
 use crate::app::{
-    BallPresentation, GameAssets, GameRulesSet, Initialization, PITCH_CONTACT_POSITION,
-    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT,
+    BallPresentation, GameAssets, GameRulesSet, Initialization, Outcome, PITCH_CONTACT_POSITION,
+    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
+use crate::game::swing::TimingClass;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::PlayerSettings;
 use crate::presentation::stadium::StadiumPart;
@@ -36,7 +37,7 @@ struct TimingFeedback {
     flash_remaining: f32,
     banner_remaining: f32,
     color: Color,
-    previous_swing_number: u32,
+    previous_results: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +85,7 @@ struct SoundEffect;
 #[derive(Debug, Default)]
 struct SoundCueTracker {
     previous_state: Option<RoundState>,
-    previous_swing_number: u32,
+    previous_results: usize,
 }
 
 pub struct GameplayAnimationPlugin;
@@ -108,7 +109,6 @@ impl Plugin for GameplayAnimationPlugin {
         app.add_systems(
             Update,
             (
-                toggle_sound_setting,
                 emit_sound_cues,
                 silence_active_sounds_when_muted,
                 play_sound_cues,
@@ -200,13 +200,14 @@ fn trigger_timing_feedback(
     flash_query: Query<&MeshMaterial3d<StandardMaterial>, With<ContactFlash>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let has_new_result = snapshot.swing_number > feedback.previous_swing_number;
-    feedback.previous_swing_number = snapshot.swing_number;
-    if !has_new_result {
+    let results = snapshot.results_recorded();
+    let has_new_result = results > feedback.previous_results;
+    feedback.previous_results = results;
+    let Some(last) = snapshot.last_result.filter(|_| has_new_result) else {
         return;
-    }
+    };
 
-    let style = timing_feedback_style(snapshot.timing_label, snapshot.is_home_run);
+    let style = timing_feedback_style(last.timing, last.outcome);
     feedback.color = style.color;
     feedback.banner_remaining = RESULT_TEXT_SECONDS;
     feedback.flash_remaining = if style.shows_contact_flash {
@@ -216,7 +217,7 @@ fn trigger_timing_feedback(
     };
 
     if let Ok(mut text) = banner_query.single_mut() {
-        *text = Text::new(format!("{} {} ft", style.text, snapshot.distance_feet));
+        *text = Text::new(format!("{} {} ft", style.text, last.distance_feet));
     }
     if let Ok(material) = flash_query.single()
         && let Some(mut material) = materials.get_mut(&material.0)
@@ -251,14 +252,14 @@ fn animate_timing_feedback(
     }
 }
 
-pub fn timing_feedback_style(timing_label: &str, is_home_run: bool) -> TimingFeedbackStyle {
-    let (text, color, shows_contact_flash) = match (timing_label, is_home_run) {
-        (_, true) => ("HOME RUN!", Color::srgb(1.0, 0.82, 0.2), true),
-        ("Ideal", false) => ("IDEAL", Color::srgb(0.35, 0.95, 0.45), true),
-        ("Early", false) => ("EARLY", Color::srgb(0.4, 0.75, 1.0), true),
-        ("Late", false) => ("LATE", Color::srgb(1.0, 0.6, 0.25), true),
-        ("Foul", false) => ("FOUL", Color::srgb(0.85, 0.85, 0.85), true),
-        _ => ("MISS", Color::srgb(1.0, 0.3, 0.3), false),
+pub fn timing_feedback_style(timing: TimingClass, outcome: Outcome) -> TimingFeedbackStyle {
+    let (text, color, shows_contact_flash) = match (timing, outcome) {
+        (_, Outcome::HomeRun) => ("HOME RUN!", Color::srgb(1.0, 0.82, 0.2), true),
+        (TimingClass::Ideal, _) => ("IDEAL", Color::srgb(0.35, 0.95, 0.45), true),
+        (TimingClass::Early, _) => ("EARLY", Color::srgb(0.4, 0.75, 1.0), true),
+        (TimingClass::Late, _) => ("LATE", Color::srgb(1.0, 0.6, 0.25), true),
+        (TimingClass::Foul, _) => ("FOUL", Color::srgb(0.85, 0.85, 0.85), true),
+        (TimingClass::Miss, _) => ("MISS", Color::srgb(1.0, 0.3, 0.3), false),
     };
 
     TimingFeedbackStyle {
@@ -327,12 +328,6 @@ fn animate_batter_swing(
     }
 }
 
-fn toggle_sound_setting(keyboard: Res<ButtonInput<KeyCode>>, mut settings: ResMut<PlayerSettings>) {
-    if keyboard.just_pressed(KeyCode::KeyM) {
-        settings.sound_enabled = !settings.sound_enabled;
-    }
-}
-
 fn emit_sound_cues(
     initialization: Res<Initialization>,
     snapshot: Res<PresentationSnapshot>,
@@ -352,12 +347,15 @@ fn emit_sound_cues(
         sound_writer.write(PlaySound(SoundCue::Swing));
     }
 
-    if snapshot.swing_number > tracker.previous_swing_number {
-        for cue in result_sound_cues(snapshot.timing_label, snapshot.is_home_run) {
+    let results = snapshot.results_recorded();
+    if results > tracker.previous_results
+        && let Some(last) = snapshot.last_result
+    {
+        for cue in result_sound_cues(&last) {
             sound_writer.write(PlaySound(*cue));
         }
     }
-    tracker.previous_swing_number = snapshot.swing_number;
+    tracker.previous_results = results;
 }
 
 fn silence_active_sounds_when_muted(
@@ -365,7 +363,7 @@ fn silence_active_sounds_when_muted(
     settings: Res<PlayerSettings>,
     active_sounds: Query<Entity, With<SoundEffect>>,
 ) {
-    if !settings.is_changed() || settings.sound_enabled {
+    if !settings.is_changed() || settings.playback_gain() > 0.0 {
         return;
     }
 
@@ -380,8 +378,9 @@ fn play_sound_cues(
     assets: Option<Res<GameAssets>>,
     mut sound_events: MessageReader<PlaySound>,
 ) {
-    // Muted or asset-less apps drain cues so audio never affects gameplay.
-    let Some(assets) = assets.filter(|_| settings.sound_enabled) else {
+    // Muted, silent, or asset-less apps drain cues so audio never affects gameplay.
+    let gain = settings.playback_gain();
+    let Some(assets) = assets.filter(|_| gain > 0.0) else {
         sound_events.clear();
         return;
     };
@@ -391,18 +390,18 @@ fn play_sound_cues(
             commands.spawn((
                 SoundEffect,
                 AudioPlayer::new(handle),
-                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(0.1)),
+                PlaybackSettings::DESPAWN.with_volume(Volume::Linear(gain)),
             ));
         }
     }
 }
 
-pub fn result_sound_cues(timing_label: &str, is_home_run: bool) -> &'static [SoundCue] {
-    match (timing_label, is_home_run) {
-        ("Miss" | "None", _) => &[],
-        ("Foul", _) => &[SoundCue::Foul],
-        (_, true) => &[SoundCue::Contact, SoundCue::HomeRun],
-        (_, false) => &[SoundCue::Contact],
+pub fn result_sound_cues(result: &SwingLogEntry) -> &'static [SoundCue] {
+    match result.outcome {
+        Outcome::Miss => &[],
+        Outcome::Foul => &[SoundCue::Foul],
+        Outcome::HomeRun => &[SoundCue::Contact, SoundCue::HomeRun],
+        Outcome::InPlay => &[SoundCue::Contact],
     }
 }
 
@@ -417,9 +416,11 @@ mod tests {
         result_sound_cues, timing_feedback_style,
     };
     use crate::app::{
-        AssetsReady, BallPresentation, GameAssets, GameRulesSet, PITCH_CONTACT_POSITION,
-        PITCH_IDEAL_CONTACT_STEP, PITCH_RELEASE_POSITION, READY_DWELL_STEPS, RuleClock, build_app,
+        AssetsReady, BallPresentation, GameAssets, GameRulesSet, Outcome, PITCH_CONTACT_POSITION,
+        PITCH_IDEAL_CONTACT_STEP, PITCH_RELEASE_POSITION, READY_DWELL_STEPS, RuleClock,
+        SwingLogEntry, build_app,
     };
+    use crate::game::swing::TimingClass;
     use crate::game::{StartRound, SwingRequested};
     use crate::platform::persistence::PlayerSettings;
 
@@ -471,39 +472,81 @@ mod tests {
         let mut query = app.world_mut().query::<&PlaybackSettings>();
         let settings: Vec<_> = query.iter(app.world()).collect();
         assert_eq!(settings.len(), 1);
-        assert!(settings[0].volume.to_linear() <= 0.1);
+        assert!(
+            (settings[0].volume.to_linear() - 0.1).abs() < 1e-6,
+            "50% is spec 001's 0.1"
+        );
+
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .volume_percent = 100;
+        app.world_mut().write_message(PlaySound(SoundCue::Pitch));
+        app.update();
+        let loudest = query
+            .iter(app.world())
+            .map(|playback| playback.volume.to_linear())
+            .fold(0.0_f32, f32::max);
+        assert!((loudest - 0.2).abs() < 1e-6, "volume follows the setting");
 
         app.world_mut()
             .resource_mut::<PlayerSettings>()
             .sound_enabled = false;
         app.world_mut().write_message(PlaySound(SoundCue::Pitch));
         app.update();
-        assert_eq!(query.iter(app.world()).count(), 1);
+        assert_eq!(query.iter(app.world()).count(), 2, "muted cues are dropped");
+
+        let mut silent = app.world_mut().resource_mut::<PlayerSettings>();
+        silent.sound_enabled = true;
+        silent.volume_percent = 0;
+        app.world_mut().write_message(PlaySound(SoundCue::Pitch));
+        app.update();
+        assert_eq!(query.iter(app.world()).count(), 2, "0% plays nothing");
     }
 
     #[test]
     fn each_timing_class_has_distinct_feedback_text() {
-        let labels = ["Early", "Ideal", "Late", "Foul", "Miss"];
-        let mut texts: Vec<_> = labels
+        let classes = [
+            (TimingClass::Early, Outcome::InPlay),
+            (TimingClass::Ideal, Outcome::InPlay),
+            (TimingClass::Late, Outcome::InPlay),
+            (TimingClass::Foul, Outcome::Foul),
+            (TimingClass::Miss, Outcome::Miss),
+        ];
+        let mut texts: Vec<_> = classes
             .iter()
-            .map(|label| timing_feedback_style(label, false).text)
+            .map(|(timing, outcome)| timing_feedback_style(*timing, *outcome).text)
             .collect();
-        texts.push(timing_feedback_style("Ideal", true).text);
+        texts.push(timing_feedback_style(TimingClass::Ideal, Outcome::HomeRun).text);
         texts.sort_unstable();
         texts.dedup();
 
-        assert_eq!(texts.len(), labels.len() + 1);
-        assert!(!timing_feedback_style("Miss", false).shows_contact_flash);
-        assert!(timing_feedback_style("Late", false).shows_contact_flash);
+        assert_eq!(texts.len(), classes.len() + 1);
+        assert!(!timing_feedback_style(TimingClass::Miss, Outcome::Miss).shows_contact_flash);
+        assert!(timing_feedback_style(TimingClass::Late, Outcome::InPlay).shows_contact_flash);
     }
 
     #[test]
     fn result_sounds_distinguish_contact_foul_home_run_and_miss() {
-        assert!(result_sound_cues("Miss", false).is_empty());
-        assert_eq!(result_sound_cues("Foul", false), &[SoundCue::Foul]);
-        assert_eq!(result_sound_cues("Late", false), &[SoundCue::Contact]);
+        let entry = |timing, outcome| SwingLogEntry {
+            pitch_number: 1,
+            timing,
+            outcome,
+            distance_feet: 0,
+            points: 0,
+            contact_offset: 0,
+            swung: true,
+        };
+        assert!(result_sound_cues(&entry(TimingClass::Miss, Outcome::Miss)).is_empty());
         assert_eq!(
-            result_sound_cues("Ideal", true),
+            result_sound_cues(&entry(TimingClass::Foul, Outcome::Foul)),
+            &[SoundCue::Foul]
+        );
+        assert_eq!(
+            result_sound_cues(&entry(TimingClass::Late, Outcome::InPlay)),
+            &[SoundCue::Contact]
+        );
+        assert_eq!(
+            result_sound_cues(&entry(TimingClass::Ideal, Outcome::HomeRun)),
             &[SoundCue::Contact, SoundCue::HomeRun]
         );
     }

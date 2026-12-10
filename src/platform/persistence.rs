@@ -1,15 +1,130 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 1;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 2;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
+/// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
+const MAX_PLAYBACK_GAIN: f32 = 0.2;
+const DEFAULT_VOLUME_PERCENT: u8 = 50;
+const VOLUME_STEP_PERCENT: u8 = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize, Deserialize)]
+/// Interface theme; serialized as lowercase strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeId {
+    #[default]
+    Ballpark,
+    Broadcast,
+    Minimal,
+    Arcade,
+}
+
+impl ThemeId {
+    /// Stepper order; Left/Right wrap around.
+    pub const ALL: [ThemeId; 4] = [
+        ThemeId::Ballpark,
+        ThemeId::Broadcast,
+        ThemeId::Minimal,
+        ThemeId::Arcade,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            ThemeId::Ballpark => "Ballpark Scoreboard",
+            ThemeId::Broadcast => "TV Broadcast",
+            ThemeId::Minimal => "Clean Minimal",
+            ThemeId::Arcade => "Retro Arcade",
+        }
+    }
+
+    pub fn storage_name(self) -> &'static str {
+        match self {
+            ThemeId::Ballpark => "ballpark",
+            ThemeId::Broadcast => "broadcast",
+            ThemeId::Minimal => "minimal",
+            ThemeId::Arcade => "arcade",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|theme| theme.storage_name() == name)
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+}
+
+/// Interface size multiplier on top of the viewport-derived `UiScale`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl UiSize {
+    pub const ALL: [UiSize; 3] = [UiSize::Small, UiSize::Medium, UiSize::Large];
+
+    pub fn factor(self) -> f32 {
+        match self {
+            UiSize::Small => 0.85,
+            UiSize::Medium => 1.0,
+            UiSize::Large => 1.2,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            UiSize::Small => "Small",
+            UiSize::Medium => "Medium",
+            UiSize::Large => "Large",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "small" => Some(UiSize::Small),
+            "medium" => Some(UiSize::Medium),
+            "large" => Some(UiSize::Large),
+            _ => None,
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+}
+
+fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) -> T {
+    let len = values.len() as i32;
+    let index = values
+        .iter()
+        .position(|value| *value == current)
+        .unwrap_or(0) as i32;
+    values[(index + direction.signum()).rem_euclid(len) as usize]
+}
+
+/// Player settings, schema version 2 (see `contracts/settings-storage.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
+    /// `false` means muted; kept from version 1.
     pub sound_enabled: bool,
     /// `None` follows the system reduced-motion preference; `Some` is the player's override.
     pub reduced_motion: Option<bool>,
+    pub theme: ThemeId,
+    /// 0-100 in steps of 10.
+    pub volume_percent: u8,
+    pub ui_size: UiSize,
+    /// Ignored (treated as off) while reduced motion is effective.
+    pub camera_shake: bool,
+    /// Hides the post-swing timing meter only; the callout label stays.
+    pub timing_meter: bool,
 }
 
 impl Default for PlayerSettings {
@@ -18,24 +133,140 @@ impl Default for PlayerSettings {
             schema_version: SETTINGS_SCHEMA_VERSION,
             sound_enabled: true,
             reduced_motion: None,
+            theme: ThemeId::Ballpark,
+            volume_percent: DEFAULT_VOLUME_PERCENT,
+            ui_size: UiSize::Medium,
+            camera_shake: true,
+            timing_meter: true,
         }
     }
 }
 
 impl PlayerSettings {
+    /// Reads version 1 or 2; unknown versions and malformed JSON give defaults, and a single
+    /// invalid version 2 field falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
-        raw.and_then(|value| serde_json::from_str::<Self>(value).ok())
-            .filter(|settings| settings.schema_version == SETTINGS_SCHEMA_VERSION)
-            .unwrap_or_default()
+        let defaults = Self::default();
+        let Some(value) = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        else {
+            return defaults;
+        };
+        let Some(fields) = value.as_object() else {
+            return defaults;
+        };
+        let version = fields
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64);
+        if !matches!(version, Some(1 | 2)) {
+            return defaults;
+        }
+
+        let bool_field = |name: &str, default: bool| {
+            fields
+                .get(name)
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(default)
+        };
+        let mut settings = Self {
+            sound_enabled: bool_field("sound_enabled", defaults.sound_enabled),
+            reduced_motion: fields
+                .get("reduced_motion")
+                .and_then(serde_json::Value::as_bool),
+            ..defaults
+        };
+        if version == Some(2) {
+            let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
+            settings.theme = text_field("theme")
+                .and_then(ThemeId::from_storage_name)
+                .unwrap_or(defaults.theme);
+            settings.ui_size = text_field("ui_size")
+                .and_then(UiSize::from_storage_name)
+                .unwrap_or(defaults.ui_size);
+            settings.volume_percent = fields
+                .get("volume_percent")
+                .and_then(serde_json::Value::as_f64)
+                .map_or(defaults.volume_percent, normalize_volume);
+            settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
+            settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
+        }
+        settings
     }
 
     pub fn to_storage_value(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        serde_json::to_string(&Self {
+            schema_version: SETTINGS_SCHEMA_VERSION,
+            ..*self
+        })
+        .unwrap_or_default()
     }
 
     pub fn effective_reduced_motion(&self, system_prefers_reduced_motion: bool) -> bool {
         self.reduced_motion.unwrap_or(system_prefers_reduced_motion)
     }
+
+    pub fn effective_camera_shake(&self, system_prefers_reduced_motion: bool) -> bool {
+        self.camera_shake && !self.effective_reduced_motion(system_prefers_reduced_motion)
+    }
+
+    pub fn is_muted(&self) -> bool {
+        !self.sound_enabled
+    }
+
+    /// Linear playback gain; zero when muted.
+    pub fn playback_gain(&self) -> f32 {
+        if self.sound_enabled {
+            MAX_PLAYBACK_GAIN * f32::from(self.volume_percent) / 100.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn toggle_mute(&mut self) {
+        if self.is_muted() || self.volume_percent == 0 {
+            self.sound_enabled = true;
+            if self.volume_percent == 0 {
+                self.volume_percent = DEFAULT_VOLUME_PERCENT;
+            }
+        } else {
+            self.sound_enabled = false;
+        }
+    }
+
+    /// Steps volume by one 10% increment, clamped to 0-100 (no wrap-around).
+    pub fn step_volume(&mut self, direction: i32) {
+        let stepped =
+            i32::from(self.volume_percent) + direction.signum() * i32::from(VOLUME_STEP_PERCENT);
+        self.volume_percent = stepped.clamp(0, 100) as u8;
+    }
+
+    /// Flips reduced motion relative to its effective value (the V shortcut).
+    pub fn toggle_reduced_motion(&mut self, system_prefers_reduced_motion: bool) {
+        self.reduced_motion = Some(!self.effective_reduced_motion(system_prefers_reduced_motion));
+    }
+
+    /// Cycles Follow system, On, Off with wrap-around.
+    pub fn step_reduced_motion(&mut self, direction: i32) {
+        self.reduced_motion = step_wrapping(
+            &[None, Some(true), Some(false)],
+            self.reduced_motion,
+            direction,
+        );
+    }
+
+    pub fn restore_defaults(&mut self) {
+        *self = Self {
+            schema_version: self.schema_version,
+            ..Self::default()
+        };
+    }
+}
+
+fn normalize_volume(raw: f64) -> u8 {
+    if !raw.is_finite() {
+        return DEFAULT_VOLUME_PERCENT;
+    }
+    let step = f64::from(VOLUME_STEP_PERCENT);
+    ((raw / step).round() * step).clamp(0.0, 100.0) as u8
 }
 
 pub const RECORD_SCHEMA_VERSION: u32 = 1;
@@ -192,6 +423,7 @@ mod storage {
 mod tests {
     use super::{
         LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION,
+        ThemeId, UiSize,
     };
 
     fn record(score: u32, home_runs: u32, longest_hit: f32) -> LocalRecord {
@@ -267,6 +499,11 @@ mod tests {
             schema_version: SETTINGS_SCHEMA_VERSION,
             sound_enabled: false,
             reduced_motion: Some(true),
+            theme: ThemeId::Arcade,
+            volume_percent: 70,
+            ui_size: UiSize::Large,
+            camera_shake: false,
+            timing_meter: false,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -284,5 +521,219 @@ mod tests {
 
         assert!(follows_system.effective_reduced_motion(true));
         assert!(!forced_off.effective_reduced_motion(true));
+    }
+
+    fn stored(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":2,{fields}}}"#)))
+    }
+
+    #[test]
+    fn version_two_is_written_with_every_field() {
+        let value: serde_json::Value =
+            serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "schema_version": 2,
+                "sound_enabled": true,
+                "reduced_motion": null,
+                "theme": "ballpark",
+                "volume_percent": 50,
+                "ui_size": "medium",
+                "camera_shake": true,
+                "timing_meter": true
+            })
+        );
+    }
+
+    #[test]
+    fn spec_001_settings_migrate_and_keep_mute_and_reduced_motion() {
+        let migrated = PlayerSettings::from_storage_value(Some(
+            r#"{"schema_version":1,"sound_enabled":false,"reduced_motion":true}"#,
+        ));
+        assert_eq!(
+            migrated,
+            PlayerSettings {
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                ..PlayerSettings::default()
+            }
+        );
+        assert_eq!(migrated.schema_version, 2, "always held and written as 2");
+
+        let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
+            r#"{"schema_version":1,"sound_enabled":true,"reduced_motion":null,"theme":"arcade"}"#,
+        ));
+        assert_eq!(ignores_new_fields_in_v1.theme, ThemeId::Ballpark);
+    }
+
+    #[test]
+    fn each_invalid_version_two_field_falls_back_on_its_own() {
+        assert_eq!(
+            stored(r#""theme":"neon","ui_size":"large""#).theme,
+            ThemeId::Ballpark
+        );
+        assert_eq!(
+            stored(r#""theme":"neon","ui_size":"large""#).ui_size,
+            UiSize::Large
+        );
+        assert_eq!(
+            stored(r#""theme":"minimal","ui_size":"huge""#).ui_size,
+            UiSize::Medium
+        );
+        assert_eq!(
+            stored(r#""theme":"minimal","ui_size":"huge""#).theme,
+            ThemeId::Minimal
+        );
+        assert_eq!(stored(r#""theme":7"#).theme, ThemeId::Ballpark);
+        assert!(stored(r#""camera_shake":"no""#).camera_shake);
+        assert!(!stored(r#""camera_shake":false,"timing_meter":"x""#).camera_shake);
+        assert!(stored(r#""camera_shake":false,"timing_meter":"x""#).timing_meter);
+        assert!(stored(r#""sound_enabled":1"#).sound_enabled);
+        assert_eq!(stored(r#""reduced_motion":"yes""#).reduced_motion, None);
+    }
+
+    #[test]
+    fn volume_rounds_to_the_nearest_step_and_clamps() {
+        for (raw, expected) in [
+            ("0", 0),
+            ("44", 40),
+            ("45", 50),
+            ("67.5", 70),
+            ("100", 100),
+            ("130", 100),
+            ("-20", 0),
+            ("\"loud\"", 50),
+        ] {
+            assert_eq!(
+                stored(&format!(r#""volume_percent":{raw}"#)).volume_percent,
+                expected,
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
+    fn future_zero_missing_or_malformed_versions_use_defaults() {
+        for raw in [
+            None,
+            Some("not json"),
+            Some("[]"),
+            Some("{}"),
+            Some(r#"{"schema_version":0,"sound_enabled":false}"#),
+            Some(r#"{"schema_version":3,"sound_enabled":false,"theme":"arcade"}"#),
+            Some(r#"{"schema_version":"2","sound_enabled":false}"#),
+        ] {
+            assert_eq!(
+                PlayerSettings::from_storage_value(raw),
+                PlayerSettings::default(),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mute_toggle_restores_audible_volume() {
+        let mut settings = PlayerSettings::default();
+        settings.toggle_mute();
+        assert!(settings.is_muted());
+        assert_eq!(settings.playback_gain(), 0.0);
+        settings.toggle_mute();
+        assert!(!settings.is_muted());
+        assert_eq!(settings.volume_percent, 50);
+
+        settings.volume_percent = 0;
+        settings.toggle_mute();
+        assert!(!settings.is_muted(), "0% counts as muted, so M unmutes");
+        assert_eq!(settings.volume_percent, 50);
+
+        settings.volume_percent = 0;
+        settings.sound_enabled = false;
+        settings.toggle_mute();
+        assert!(!settings.is_muted());
+        assert_eq!(settings.volume_percent, 50);
+    }
+
+    #[test]
+    fn playback_gain_matches_spec_001_at_the_default_volume() {
+        let mut settings = PlayerSettings::default();
+        assert!((settings.playback_gain() - 0.1).abs() < f32::EPSILON);
+        settings.volume_percent = 100;
+        assert!((settings.playback_gain() - 0.2).abs() < f32::EPSILON);
+        settings.volume_percent = 0;
+        assert_eq!(settings.playback_gain(), 0.0);
+    }
+
+    #[test]
+    fn volume_steps_clamp_without_wrapping() {
+        let mut settings = PlayerSettings {
+            volume_percent: 90,
+            ..PlayerSettings::default()
+        };
+        settings.step_volume(1);
+        settings.step_volume(1);
+        assert_eq!(settings.volume_percent, 100);
+        settings.volume_percent = 10;
+        settings.step_volume(-1);
+        settings.step_volume(-1);
+        assert_eq!(settings.volume_percent, 0);
+    }
+
+    #[test]
+    fn steppers_wrap_around() {
+        assert_eq!(ThemeId::Arcade.stepped(1), ThemeId::Ballpark);
+        assert_eq!(ThemeId::Ballpark.stepped(-1), ThemeId::Arcade);
+        assert_eq!(UiSize::Large.stepped(1), UiSize::Small);
+        let mut settings = PlayerSettings::default();
+        settings.step_reduced_motion(1);
+        assert_eq!(settings.reduced_motion, Some(true));
+        settings.step_reduced_motion(1);
+        assert_eq!(settings.reduced_motion, Some(false));
+        settings.step_reduced_motion(1);
+        assert_eq!(settings.reduced_motion, None);
+        settings.step_reduced_motion(-1);
+        assert_eq!(settings.reduced_motion, Some(false));
+    }
+
+    #[test]
+    fn restore_defaults_resets_every_field() {
+        let mut settings = PlayerSettings {
+            sound_enabled: false,
+            reduced_motion: Some(true),
+            theme: ThemeId::Minimal,
+            volume_percent: 10,
+            ui_size: UiSize::Small,
+            camera_shake: false,
+            timing_meter: false,
+            ..PlayerSettings::default()
+        };
+        settings.restore_defaults();
+        assert_eq!(settings, PlayerSettings::default());
+    }
+
+    #[test]
+    fn camera_shake_is_off_whenever_reduced_motion_is_effective() {
+        let on = PlayerSettings::default();
+        assert!(on.effective_camera_shake(false));
+        assert!(!on.effective_camera_shake(true));
+        let forced_on = PlayerSettings {
+            reduced_motion: Some(false),
+            ..on
+        };
+        assert!(forced_on.effective_camera_shake(true));
+        let shake_off = PlayerSettings {
+            camera_shake: false,
+            ..on
+        };
+        assert!(!shake_off.effective_camera_shake(false));
+    }
+
+    #[test]
+    fn v_shortcut_flips_the_effective_reduced_motion() {
+        let mut settings = PlayerSettings::default();
+        settings.toggle_reduced_motion(true);
+        assert_eq!(settings.reduced_motion, Some(false));
+        settings.toggle_reduced_motion(true);
+        assert_eq!(settings.reduced_motion, Some(true));
     }
 }

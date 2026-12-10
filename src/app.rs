@@ -40,16 +40,67 @@ impl Initialization {
     }
 }
 
+/// What a resolved pitch amounted to; derived from `SwingResult`, never stored by the rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Outcome {
+    InPlay,
+    HomeRun,
+    Foul,
+    Miss,
+}
+
+impl Outcome {
+    pub fn of(result: &SwingResult) -> Self {
+        if result.is_home_run() {
+            Outcome::HomeRun
+        } else {
+            match result.timing_class() {
+                TimingClass::Foul => Outcome::Foul,
+                TimingClass::Miss => Outcome::Miss,
+                TimingClass::Early | TimingClass::Ideal | TimingClass::Late => Outcome::InPlay,
+            }
+        }
+    }
+}
+
+/// One resolved pitch of the current round, as shown in the results table and timing meter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwingLogEntry {
+    pub pitch_number: u32,
+    pub timing: TimingClass,
+    pub outcome: Outcome,
+    pub distance_feet: u32,
+    pub points: u32,
+    pub contact_offset: i64,
+    /// `false` when the pitch window expired without a swing.
+    pub swung: bool,
+}
+
+impl SwingLogEntry {
+    fn new(pitch_number: u32, result: &SwingResult, swung: bool) -> Self {
+        Self {
+            pitch_number,
+            timing: result.timing_class(),
+            outcome: Outcome::of(result),
+            distance_feet: result.distance().value().round() as u32,
+            points: result.points(),
+            contact_offset: result.contact_offset(),
+            swung,
+        }
+    }
+}
+
+/// Rule-owned values for presentation; UI code never recalculates them.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct PresentationSnapshot {
-    pub swing_number: u32,
+    /// The pitch being played or just played (1-10); 0 outside a round.
+    pub pitch_number: u32,
+    pub swing_limit: u32,
     pub score: u32,
     pub home_runs: u32,
-    pub distance_feet: u32,
-    pub result_points: u32,
     pub longest_hit_feet: u32,
-    pub timing_label: &'static str,
-    pub is_home_run: bool,
+    pub last_result: Option<SwingLogEntry>,
+    pub swing_log: Vec<SwingLogEntry>,
     pub is_new_local_record: bool,
     pub local_best_score: Option<u32>,
 }
@@ -57,17 +108,39 @@ pub struct PresentationSnapshot {
 impl Default for PresentationSnapshot {
     fn default() -> Self {
         Self {
-            swing_number: 0,
+            pitch_number: 0,
+            swing_limit: Round::SWING_LIMIT,
             score: 0,
             home_runs: 0,
-            distance_feet: 0,
-            result_points: 0,
             longest_hit_feet: 0,
-            timing_label: "None",
-            is_home_run: false,
+            last_result: None,
+            swing_log: Vec::new(),
             is_new_local_record: false,
             local_best_score: None,
         }
+    }
+}
+
+impl PresentationSnapshot {
+    /// Results recorded this round; increases by one per resolved pitch.
+    pub fn results_recorded(&self) -> usize {
+        self.swing_log.len()
+    }
+}
+
+/// Pitch shown to the player: the upcoming or in-flight pitch before a result, the resolved pitch
+/// after it, and whichever applied when the round was paused.
+pub fn pitch_number(state: RoundState, paused_from: Option<RoundState>, swings_taken: u32) -> u32 {
+    match state {
+        RoundState::Ready | RoundState::PitchInFlight => swings_taken + 1,
+        RoundState::Result | RoundState::Complete => swings_taken,
+        RoundState::Paused => match paused_from {
+            Some(previous) if previous != RoundState::Paused => {
+                pitch_number(previous, None, swings_taken)
+            }
+            _ => swings_taken,
+        },
+        RoundState::Loading | RoundState::Title | RoundState::LoadFailure => 0,
     }
 }
 
@@ -109,6 +182,8 @@ struct GameplaySession {
     result_dwell_steps: u64,
     flight_path: Vec<Vec3>,
     flight_elapsed_steps: u64,
+    /// Invariant: one entry per result recorded in `round`; cleared whenever the round resets.
+    swing_log: Vec<SwingLogEntry>,
 }
 
 impl Default for GameplaySession {
@@ -123,6 +198,7 @@ impl Default for GameplaySession {
             result_dwell_steps: 0,
             flight_path: Vec::new(),
             flight_elapsed_steps: 0,
+            swing_log: Vec::new(),
         }
     }
 }
@@ -404,6 +480,7 @@ fn advance_rules(
                     &mut ball,
                     &mut pitch_resolved,
                     miss,
+                    false,
                     step,
                 );
             }
@@ -432,6 +509,7 @@ fn record_result(
     ball: &mut BallPresentation,
     pitch_resolved: &mut MessageWriter<PitchResolved>,
     result: SwingResult,
+    swung: bool,
     step: u64,
 ) -> bool {
     let Some(pitch_id) = session.round.active_pitch() else {
@@ -443,6 +521,10 @@ fn record_result(
     if !session.round.record_result(result) {
         return false;
     }
+    let pitch_number = session.round.swings_taken();
+    session
+        .swing_log
+        .push(SwingLogEntry::new(pitch_number, &result, swung));
 
     session.pitch = None;
     session.result_dwell_steps =
@@ -484,6 +566,7 @@ fn apply_asset_loading_result(
     if assets_ready.read().next().is_some() {
         initialization.state = RoundState::Title;
         session.round.abandon();
+        session.swing_log.clear();
     }
 }
 
@@ -503,6 +586,7 @@ fn apply_start_round_requests(
         RoundState::Title | RoundState::Complete
     ) && session.round.start()
     {
+        session.swing_log.clear();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -544,6 +628,7 @@ fn apply_restart_requests(
     }
 
     if session.round.restart() {
+        session.swing_log.clear();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -565,6 +650,7 @@ fn apply_return_to_title_requests(
         RoundState::Paused | RoundState::Complete
     ) && session.round.abandon()
     {
+        session.swing_log.clear();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -606,6 +692,7 @@ fn resolve_swing_requests(
             &mut ball,
             &mut pitch_resolved,
             result,
+            true,
             clock.step,
         ) {
             break;
@@ -619,22 +706,19 @@ fn synchronize_snapshot(
     mut session: ResMut<GameplaySession>,
     mut local_best: ResMut<LocalBest>,
 ) {
-    snapshot.swing_number = session.round.swings_taken();
+    snapshot.pitch_number = pitch_number(
+        session.round.state(),
+        session.round.paused_from(),
+        session.round.swings_taken(),
+    );
+    snapshot.swing_limit = session.round.swing_limit();
     snapshot.score = session.round.score();
     snapshot.home_runs = session.round.home_runs();
     snapshot.longest_hit_feet = session.round.longest_hit().value().round() as u32;
-
-    if let Some(last_result) = session.round.last_result() {
-        snapshot.distance_feet = last_result.distance().value().round() as u32;
-        snapshot.result_points = last_result.points();
-        snapshot.timing_label = timing_label(last_result.timing_class());
-        snapshot.is_home_run = last_result.is_home_run();
-    } else {
-        snapshot.distance_feet = 0;
-        snapshot.result_points = 0;
-        snapshot.timing_label = "None";
-        snapshot.is_home_run = false;
+    if snapshot.swing_log != session.swing_log {
+        snapshot.swing_log.clone_from(&session.swing_log);
     }
+    snapshot.last_result = session.swing_log.last().copied();
 
     let is_complete = matches!(session.round.state(), RoundState::Complete);
     // Only a completed round is eligible, and it is judged exactly once.
@@ -656,25 +740,178 @@ fn synchronize_snapshot(
     }
 }
 
-fn timing_label(class: TimingClass) -> &'static str {
-    match class {
-        TimingClass::Early => "Early",
-        TimingClass::Ideal => "Ideal",
-        TimingClass::Late => "Late",
-        TimingClass::Foul => "Foul",
-        TimingClass::Miss => "Miss",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bevy::asset::RecursiveDependencyLoadState;
 
+    use bevy::app::{App, FixedUpdate};
+
     use super::{
-        AssetLoadOutcome, AssetsFailed, AssetsReady, Initialization, RetryLoading, StartRound,
-        build_app, combine_load_states,
+        AssetLoadOutcome, AssetsFailed, AssetsReady, GameplaySession, Initialization,
+        PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot, RetryLoading, RuleClock,
+        StartRound, build_app, combine_load_states, pitch_number,
     };
     use crate::game::state::RoundState;
+    use crate::game::swing::TimingClass;
+    use crate::game::{PauseRequested, RestartRound, ReturnToTitle, SwingRequested};
+
+    fn state(app: &App) -> RoundState {
+        app.world().resource::<Initialization>().state()
+    }
+
+    fn snapshot(app: &App) -> PresentationSnapshot {
+        app.world().resource::<PresentationSnapshot>().clone()
+    }
+
+    fn run_fixed_until(app: &mut App, target: RoundState) {
+        let mut guard = 0;
+        while state(app) != target {
+            app.world_mut().run_schedule(FixedUpdate);
+            guard += 1;
+            assert!(guard < 5_000, "never reached {target:?}");
+        }
+    }
+
+    fn started_app() -> App {
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    /// Plays one pitch: swings at the ideal step, or lets the window expire.
+    fn play_pitch(app: &mut App, swing: bool) {
+        run_fixed_until(app, RoundState::PitchInFlight);
+        if swing {
+            let contact = app.world().resource::<RuleClock>().step() + PITCH_IDEAL_CONTACT_STEP;
+            while app.world().resource::<RuleClock>().step() < contact {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            app.world_mut().write_message(SwingRequested {
+                fixed_step: contact,
+            });
+            app.update();
+        } else {
+            for _ in 0..=PITCH_WINDOW_END {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+        }
+        assert_eq!(state(app), RoundState::Result);
+    }
+
+    fn assert_log_invariant(app: &App) {
+        let session = app.world().resource::<GameplaySession>();
+        assert_eq!(session.swing_log.len() as u32, session.round.swings_taken());
+        assert!(session.swing_log.len() <= 10);
+        assert_eq!(snapshot(app).swing_log, session.swing_log);
+    }
+
+    #[test]
+    fn pitch_number_follows_each_state() {
+        assert_eq!(pitch_number(RoundState::Title, None, 0), 0);
+        assert_eq!(pitch_number(RoundState::Loading, None, 0), 0);
+        assert_eq!(pitch_number(RoundState::LoadFailure, None, 0), 0);
+        assert_eq!(pitch_number(RoundState::Ready, None, 0), 1);
+        assert_eq!(pitch_number(RoundState::PitchInFlight, None, 0), 1);
+        assert_eq!(pitch_number(RoundState::Result, None, 1), 1);
+        assert_eq!(pitch_number(RoundState::Ready, None, 1), 2);
+        assert_eq!(pitch_number(RoundState::Complete, None, 10), 10);
+        assert_eq!(
+            pitch_number(RoundState::Paused, Some(RoundState::PitchInFlight), 3),
+            4
+        );
+        assert_eq!(
+            pitch_number(RoundState::Paused, Some(RoundState::Ready), 3),
+            4
+        );
+        assert_eq!(
+            pitch_number(RoundState::Paused, Some(RoundState::Result), 3),
+            3
+        );
+    }
+
+    #[test]
+    fn snapshot_reads_pitch_one_of_ten_before_the_first_pitch() {
+        let mut app = started_app();
+        assert_eq!(state(&app), RoundState::Ready);
+        let ready = snapshot(&app);
+        assert_eq!((ready.pitch_number, ready.swing_limit), (1, 10));
+        assert_eq!(ready.last_result, None);
+
+        play_pitch(&mut app, true);
+        assert_eq!(snapshot(&app).pitch_number, 1);
+        run_fixed_until(&mut app, RoundState::Ready);
+        assert_eq!(snapshot(&app).pitch_number, 2);
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        assert_eq!(snapshot(&app).pitch_number, 2);
+    }
+
+    #[test]
+    fn swing_log_matches_swings_taken_and_records_swung() {
+        let mut app = started_app();
+        assert_log_invariant(&app);
+
+        play_pitch(&mut app, true);
+        assert_log_invariant(&app);
+        let swung = snapshot(&app).last_result.expect("first result");
+        assert!(swung.swung);
+        assert_eq!(swung.pitch_number, 1);
+        assert_eq!(swung.timing, TimingClass::Ideal);
+
+        play_pitch(&mut app, false);
+        assert_log_invariant(&app);
+        let taken = snapshot(&app).last_result.expect("second result");
+        assert!(!taken.swung, "an expired window is not a swing");
+        assert_eq!(taken.timing, TimingClass::Miss);
+        assert_eq!(taken.pitch_number, 2);
+
+        for _ in 2..10 {
+            play_pitch(&mut app, false);
+            assert_log_invariant(&app);
+        }
+        run_fixed_until(&mut app, RoundState::Complete);
+        assert_log_invariant(&app);
+        assert_eq!(snapshot(&app).swing_log.len(), 10);
+        let numbers: Vec<_> = snapshot(&app)
+            .swing_log
+            .iter()
+            .map(|entry| entry.pitch_number)
+            .collect();
+        assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn swing_log_clears_on_restart_title_and_start() {
+        let mut app = started_app();
+        play_pitch(&mut app, true);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_eq!(state(&app), RoundState::Ready);
+        assert!(snapshot(&app).swing_log.is_empty());
+        assert_eq!(snapshot(&app).last_result, None);
+        assert_log_invariant(&app);
+
+        play_pitch(&mut app, true);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        assert_eq!(state(&app), RoundState::Title);
+        assert!(snapshot(&app).swing_log.is_empty());
+        assert_eq!(snapshot(&app).pitch_number, 0);
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert!(snapshot(&app).swing_log.is_empty());
+        assert_eq!(snapshot(&app).pitch_number, 1);
+    }
 
     #[test]
     fn successful_load_enters_title_once() {

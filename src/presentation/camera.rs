@@ -1,7 +1,7 @@
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 
-use crate::app::{BallPresentation, GameRulesSet, PresentationSnapshot};
+use crate::app::{BallPresentation, GameRulesSet, Outcome, PresentationSnapshot};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::ball_scene_position;
 
@@ -20,7 +20,7 @@ pub struct GameplayCamera;
 struct CameraShake {
     remaining: f32,
     intensity: f32,
-    previous_swing_number: u32,
+    previous_results: usize,
 }
 
 pub struct GameplayCameraPlugin;
@@ -33,37 +33,26 @@ impl Plugin for GameplayCameraPlugin {
         app.add_systems(Startup, spawn_gameplay_camera);
         app.add_systems(
             Update,
-            (
-                toggle_reduced_motion,
-                trigger_camera_shake,
-                update_gameplay_camera,
-            )
+            (trigger_camera_shake, update_gameplay_camera)
                 .chain()
                 .after(GameRulesSet),
         );
     }
 }
 
-fn toggle_reduced_motion(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    system_preference: Res<SystemMotionPreference>,
-    mut settings: ResMut<PlayerSettings>,
-) {
-    if keyboard.just_pressed(KeyCode::KeyV) {
-        let effective = settings.effective_reduced_motion(system_preference.prefers_reduced_motion);
-        settings.reduced_motion = Some(!effective);
-    }
-}
-
 fn trigger_camera_shake(snapshot: Res<PresentationSnapshot>, mut shake: ResMut<CameraShake>) {
-    let has_new_result = snapshot.swing_number > shake.previous_swing_number;
-    shake.previous_swing_number = snapshot.swing_number;
-    if !has_new_result || matches!(snapshot.timing_label, "Miss" | "None") {
+    let results = snapshot.results_recorded();
+    let has_new_result = results > shake.previous_results;
+    shake.previous_results = results;
+    let Some(last) = snapshot
+        .last_result
+        .filter(|last| has_new_result && last.outcome != Outcome::Miss)
+    else {
         return;
-    }
+    };
 
     shake.remaining = CONTACT_SHAKE_SECONDS;
-    shake.intensity = if snapshot.is_home_run {
+    shake.intensity = if last.outcome == Outcome::HomeRun {
         HOME_RUN_SHAKE_INTENSITY
     } else {
         CONTACT_SHAKE_INTENSITY
@@ -79,13 +68,12 @@ fn update_gameplay_camera(
     mut camera_query: Query<(&mut Transform, &mut Projection, &Camera), With<GameplayCamera>>,
 ) {
     shake.remaining = (shake.remaining - time.delta_secs()).max(0.0);
-    let reduced_motion =
-        settings.effective_reduced_motion(system_preference.prefers_reduced_motion);
+    let shake_disabled = !settings.effective_camera_shake(system_preference.prefers_reduced_motion);
 
     if let Ok((mut transform, mut projection, camera)) = camera_query.single_mut() {
         transform.translation = CAMERA_POSITION
             + camera_tracking_offset(*ball)
-            + camera_shake_offset(shake.remaining, shake.intensity, reduced_motion);
+            + camera_shake_offset(shake.remaining, shake.intensity, shake_disabled);
         if let Projection::Orthographic(orthographic) = &*projection
             && let Some(viewport) = camera.logical_viewport_size()
             && viewport.min_element() > 0.0
@@ -115,8 +103,10 @@ fn camera_tracking_offset(ball: BallPresentation) -> Vec3 {
     rotation * (position.truncate() - framed_position).extend(0.0)
 }
 
-pub fn camera_shake_offset(remaining: f32, intensity: f32, reduced_motion: bool) -> Vec3 {
-    if reduced_motion || remaining <= 0.0 {
+/// Shake offset; `disabled` is true when the camera shake setting is off or reduced motion is
+/// effective.
+pub fn camera_shake_offset(remaining: f32, intensity: f32, disabled: bool) -> Vec3 {
+    if disabled || remaining <= 0.0 {
         return Vec3::ZERO;
     }
 

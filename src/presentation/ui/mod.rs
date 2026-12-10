@@ -5,12 +5,131 @@ pub mod screens;
 pub mod settings;
 pub mod widgets;
 
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
-use crate::app::{GameRulesSet, Initialization, PresentationSnapshot, RetryLoading};
-use crate::game::{PauseRequested, RestartRound, ReturnToTitle, StartRound, state::RoundState};
-use crate::platform::persistence::PlayerSettings;
+use crate::app::{GameRulesSet, Initialization, Outcome, PresentationSnapshot};
+use crate::game::state::RoundState;
+use crate::game::swing::TimingClass;
+use crate::platform::persistence::{PlayerSettings, UiSize};
+use crate::presentation::theme::{
+    ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT, TypeSize,
+    sync_active_theme,
+};
+use input_map::{UiAction, UiActionRequested, dispatch_ui_actions, map_ui_keys};
+use roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone, restyle};
+use settings::SettingRow;
+use widgets::{UiButton, UiFocus, update_buttons};
+
+/// The screen the player sees, derived each frame from `RoundState` and [`SettingsOverlay`]
+/// (`contracts/ui-screens.md` state table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiScreen {
+    Loading,
+    LoadFailure,
+    Title,
+    Settings,
+    /// Ready, PitchInFlight, and Result.
+    InRound,
+    Paused,
+    Results,
+}
+
+/// Where Back or Escape returns from Settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ReturnTo {
+    #[default]
+    Title,
+    Paused,
+}
+
+/// UI-only settings overlay; never a `RoundState`, so a paused round stays frozen beneath it.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsOverlay {
+    pub open: bool,
+    pub return_to: ReturnTo,
+    /// Focused position in the Settings focus order; restored when reopened this session.
+    pub focused_row: usize,
+}
+
+impl SettingsOverlay {
+    /// Opens from Title or Paused; returns whether it opened.
+    pub fn open_from(&mut self, screen: UiScreen) -> bool {
+        let return_to = match screen {
+            UiScreen::Title => ReturnTo::Title,
+            UiScreen::Paused => ReturnTo::Paused,
+            _ => return false,
+        };
+        self.open = true;
+        self.return_to = return_to;
+        true
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    /// The Settings row under keyboard focus, if focus is on a row rather than an action.
+    pub fn focused_setting(&self) -> Option<SettingRow> {
+        if self.open {
+            SettingRow::ALL.get(self.focused_row).copied()
+        } else {
+            None
+        }
+    }
+}
+
+pub fn ui_screen(state: RoundState, overlay: &SettingsOverlay) -> UiScreen {
+    let can_show_settings = matches!(
+        (state, overlay.return_to),
+        (RoundState::Title, ReturnTo::Title) | (RoundState::Paused, ReturnTo::Paused)
+    );
+    if overlay.open && can_show_settings {
+        return UiScreen::Settings;
+    }
+    match state {
+        RoundState::Loading => UiScreen::Loading,
+        RoundState::LoadFailure => UiScreen::LoadFailure,
+        RoundState::Title => UiScreen::Title,
+        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result => UiScreen::InRound,
+        RoundState::Paused => UiScreen::Paused,
+        RoundState::Complete => UiScreen::Results,
+    }
+}
+
+/// Closes Settings if the round left the screen it was opened from (for example, a load retry).
+fn close_settings_outside_menus(
+    initialization: Res<Initialization>,
+    mut overlay: ResMut<SettingsOverlay>,
+) {
+    if overlay.open && ui_screen(initialization.state(), &overlay) != UiScreen::Settings {
+        overlay.close();
+    }
+}
+
+/// `UiScale` for a logical window height and interface size (research R7).
+pub fn ui_scale_for(window_logical_height: f32, size: UiSize) -> f32 {
+    let viewport =
+        (window_logical_height / REFERENCE_HEIGHT).clamp(MIN_VIEWPORT_SCALE, MAX_VIEWPORT_SCALE);
+    viewport * size.factor()
+}
+
+fn update_ui_scale(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    settings: Res<PlayerSettings>,
+    mut ui_scale: ResMut<UiScale>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    if window.height() <= 0.0 {
+        return;
+    }
+    let scale = ui_scale_for(window.height(), settings.ui_size);
+    if (ui_scale.0 - scale).abs() > f32::EPSILON {
+        ui_scale.0 = scale;
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 struct StatusText;
@@ -25,36 +144,26 @@ type StatusOnly = (With<StatusText>, Without<SummaryText>, Without<HintText>);
 type SummaryOnly = (With<SummaryText>, Without<StatusText>, Without<HintText>);
 type HintOnly = (With<HintText>, Without<StatusText>, Without<SummaryText>);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum UiAction {
-    Start,
-    Resume,
-    Restart,
-    Title,
-    Mute,
-    Retry,
-}
+/// Spec 001 button row, kept until the US2 screens replace it.
+const LEGACY_ACTIONS: [UiAction; 6] = [
+    UiAction::Start,
+    UiAction::Resume,
+    UiAction::Restart,
+    UiAction::Title,
+    UiAction::Mute,
+    UiAction::Retry,
+];
 
-impl UiAction {
-    const ALL: [UiAction; 6] = [
-        UiAction::Start,
-        UiAction::Resume,
-        UiAction::Restart,
-        UiAction::Title,
-        UiAction::Mute,
-        UiAction::Retry,
-    ];
-
-    fn label(self, sound_enabled: bool) -> &'static str {
-        match self {
-            UiAction::Start => "Start",
-            UiAction::Resume => "Resume",
-            UiAction::Restart => "Restart",
-            UiAction::Title => "Title",
-            UiAction::Mute if sound_enabled => "Mute",
-            UiAction::Mute => "Unmute",
-            UiAction::Retry => "Retry",
-        }
+fn legacy_label(action: UiAction, muted: bool) -> &'static str {
+    match action {
+        UiAction::Start => "Start",
+        UiAction::Resume => "Resume",
+        UiAction::Restart => "Restart",
+        UiAction::Title => "Title",
+        UiAction::Mute if muted => "Unmute",
+        UiAction::Mute => "Mute",
+        UiAction::Retry => "Retry",
+        _ => "",
     }
 }
 
@@ -82,45 +191,38 @@ pub fn actions_for_state(state: RoundState) -> &'static [UiAction] {
     }
 }
 
-/// Keyboard shortcuts: Enter starts/resumes/retries, Escape toggles pause, R restarts.
-pub fn action_for_key(state: RoundState, key: KeyCode) -> Option<UiAction> {
-    match (key, state) {
-        (KeyCode::Enter, RoundState::Title | RoundState::Complete) => Some(UiAction::Start),
-        (KeyCode::Enter, RoundState::Paused) => Some(UiAction::Resume),
-        (KeyCode::Enter, RoundState::LoadFailure) => Some(UiAction::Retry),
-        (KeyCode::KeyR, RoundState::Paused | RoundState::Complete) => Some(UiAction::Restart),
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct ActionButton(UiAction);
-
 const TIMING_HINT: &str =
     "Space or click to swing. Swing as the ball reaches the plate: early pulls, late slices.";
-
-#[derive(Debug, Clone, Copy, Message)]
-struct UiActionRequested(UiAction);
 
 pub struct GameplayUiPlugin;
 
 impl Plugin for GameplayUiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_gameplay_ui);
+        app.init_resource::<SettingsOverlay>();
+        app.init_resource::<ActiveTheme>();
+        app.init_resource::<GameFonts>();
+        app.init_resource::<UiFocus>();
+        app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
+        app.add_systems(Startup, spawn_gameplay_ui);
         app.add_systems(
             Update,
-            (
-                handle_ui_action_keys,
-                handle_action_button_clicks,
-                dispatch_ui_actions,
-            )
+            (map_ui_keys, update_buttons, dispatch_ui_actions)
                 .chain()
                 .before(GameRulesSet),
         );
         app.add_systems(
             Update,
-            (synchronize_ui_snapshot, synchronize_action_buttons).after(GameRulesSet),
+            (
+                close_settings_outside_menus,
+                sync_active_theme,
+                update_ui_scale,
+                synchronize_ui_snapshot,
+                synchronize_action_buttons,
+                restyle,
+            )
+                .chain()
+                .after(GameRulesSet),
         );
     }
 }
@@ -128,174 +230,64 @@ impl Plugin for GameplayUiPlugin {
 fn spawn_gameplay_ui(mut commands: Commands) {
     commands
         .spawn((
+            SurfaceRole::Clear,
+            SpacingRole::padded(SpaceSize::Lg, SpaceSize::Sm),
             Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
+                width: Val::Percent(crate::presentation::theme::zones::FULL),
+                height: Val::Percent(crate::presentation::theme::zones::FULL),
                 flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::FlexStart,
-                padding: UiRect::all(Val::Px(16.0)),
-                row_gap: Val::Px(8.0),
                 ..default()
             },
-            BackgroundColor(Color::NONE),
+            BackgroundColor::default(),
+            BorderColor::default(),
         ))
         .with_children(|parent| {
             parent.spawn((
                 StatusText,
                 Text::new("Loading..."),
-                TextFont {
-                    font_size: 28.0.into(),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
+                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
             ));
+            parent.spawn((SummaryText, Text::new(""), TextRole::body(TextTone::Muted)));
+            parent.spawn((HintText, Text::new(""), TextRole::body(TextTone::Accent)));
 
-            parent.spawn((
-                SummaryText,
-                Text::new(""),
-                TextFont {
-                    font_size: 20.0.into(),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.85, 0.91, 1.0)),
-            ));
-
-            parent.spawn((
-                HintText,
-                Text::new(""),
-                TextFont {
-                    font_size: 18.0.into(),
-                    ..default()
-                },
-                TextColor(Color::srgb(1.0, 0.93, 0.6)),
-            ));
-
-            parent
-                .spawn(Node {
+            widgets::panel(
+                parent,
+                SurfaceRole::Clear,
+                SpacingRole::gap(SpaceSize::Md),
+                Node {
                     flex_direction: FlexDirection::Row,
-                    column_gap: Val::Px(12.0),
-                    margin: UiRect::top(Val::Px(8.0)),
                     ..default()
-                })
-                .with_children(|row| {
-                    for action in UiAction::ALL {
-                        row.spawn((
-                            ActionButton(action),
-                            Node {
-                                padding: UiRect::axes(Val::Px(18.0), Val::Px(10.0)),
-                                display: Display::None,
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.12, 0.32, 0.72)),
-                        ))
-                        .with_child((
-                            Text::new(action.label(true)),
-                            TextFont {
-                                font_size: 22.0.into(),
-                                ..default()
-                            },
-                            TextColor(Color::WHITE),
-                        ));
-                    }
-                });
+                },
+            )
+            .with_children(|row| {
+                for action in LEGACY_ACTIONS {
+                    let mut button = if action == UiAction::Mute {
+                        widgets::secondary_button(row, legacy_label(action, false), action)
+                    } else {
+                        widgets::primary_button(row, legacy_label(action, false), action)
+                    };
+                    button.entry::<Node>().and_modify(|mut node| {
+                        node.display = Display::None;
+                    });
+                }
+            });
         });
-}
-
-fn handle_ui_action_keys(
-    initialization: Res<Initialization>,
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mut action_writer: MessageWriter<UiActionRequested>,
-    mut pause_writer: MessageWriter<PauseRequested>,
-) {
-    let state = initialization.state();
-    for key in [KeyCode::Enter, KeyCode::KeyR] {
-        if keyboard.just_pressed(key)
-            && let Some(action) = action_for_key(state, key)
-        {
-            action_writer.write(UiActionRequested(action));
-        }
-    }
-
-    if keyboard.just_pressed(KeyCode::Escape) {
-        pause_writer.write(PauseRequested);
-    }
-}
-
-fn handle_action_button_clicks(
-    mouse: Res<ButtonInput<MouseButton>>,
-    windows: Query<&Window>,
-    buttons: Query<(&ActionButton, &Node, &ComputedNode, &UiGlobalTransform)>,
-    mut action_writer: MessageWriter<UiActionRequested>,
-) {
-    if !mouse.just_pressed(MouseButton::Left) {
-        return;
-    }
-    let Some(cursor) = windows
-        .iter()
-        .find_map(|window| window.physical_cursor_position())
-    else {
-        return;
-    };
-
-    for (button, node, computed, transform) in &buttons {
-        if node.display != Display::None && computed.contains_point(*transform, cursor) {
-            action_writer.write(UiActionRequested(button.0));
-            break;
-        }
-    }
-}
-
-#[derive(SystemParam)]
-struct ActionWriters<'w> {
-    start: MessageWriter<'w, StartRound>,
-    pause: MessageWriter<'w, PauseRequested>,
-    restart: MessageWriter<'w, RestartRound>,
-    title: MessageWriter<'w, ReturnToTitle>,
-    retry: MessageWriter<'w, RetryLoading>,
-}
-
-fn dispatch_ui_actions(
-    initialization: Res<Initialization>,
-    mut settings: ResMut<PlayerSettings>,
-    mut actions: MessageReader<UiActionRequested>,
-    mut writers: ActionWriters,
-) {
-    let state = initialization.state();
-    for UiActionRequested(action) in actions.read() {
-        if !actions_for_state(state).contains(action) {
-            continue;
-        }
-        match action {
-            UiAction::Start => {
-                writers.start.write(StartRound);
-            }
-            UiAction::Resume => {
-                writers.pause.write(PauseRequested);
-            }
-            UiAction::Restart => {
-                writers.restart.write(RestartRound);
-            }
-            UiAction::Title => {
-                writers.title.write(ReturnToTitle);
-            }
-            UiAction::Mute => settings.sound_enabled = !settings.sound_enabled,
-            UiAction::Retry => {
-                writers.retry.write(RetryLoading);
-            }
-        }
-    }
 }
 
 fn synchronize_action_buttons(
     initialization: Res<Initialization>,
     settings: Res<PlayerSettings>,
-    mut buttons: Query<(&ActionButton, &mut Node, &Children)>,
+    mut buttons: Query<(&UiButton, &mut Node, &Children)>,
     mut labels: Query<&mut Text>,
 ) {
     let visible = actions_for_state(initialization.state());
     for (button, mut node, children) in &mut buttons {
-        let display = if visible.contains(&button.0) {
+        if !LEGACY_ACTIONS.contains(&button.action) {
+            continue;
+        }
+        let display = if visible.contains(&button.action) {
             Display::Flex
         } else {
             Display::None
@@ -305,7 +297,7 @@ fn synchronize_action_buttons(
         }
         for child in children.iter() {
             if let Ok(mut text) = labels.get_mut(child) {
-                let label = button.0.label(settings.sound_enabled);
+                let label = legacy_label(button.action, settings.is_muted());
                 if text.0 != label {
                     text.0 = label.to_owned();
                 }
@@ -324,34 +316,59 @@ fn synchronize_ui_snapshot(
     let state = initialization.state();
     let status = status_line(state, &snapshot);
     let summary = result_summary(&snapshot);
+    let hint = timing_hint(state).unwrap_or_default();
 
-    if let Ok(mut text) = status_text.single_mut() {
-        *text = Text::new(status);
+    if let Ok(mut text) = status_text.single_mut()
+        && text.0 != status
+    {
+        text.0 = status;
     }
-    if let Ok(mut text) = summary_text.single_mut() {
-        *text = Text::new(summary);
+    if let Ok(mut text) = summary_text.single_mut()
+        && text.0 != summary
+    {
+        text.0 = summary;
     }
-    if let Ok(mut text) = hint_text.single_mut() {
-        *text = Text::new(timing_hint(state).unwrap_or_default());
+    if let Ok(mut text) = hint_text.single_mut()
+        && text.0 != hint
+    {
+        text.0 = hint.to_owned();
+    }
+}
+
+/// Player-facing timing label.
+pub fn timing_text(timing: TimingClass) -> &'static str {
+    match timing {
+        TimingClass::Early => "Early",
+        TimingClass::Ideal => "Ideal",
+        TimingClass::Late => "Late",
+        TimingClass::Foul => "Foul",
+        TimingClass::Miss => "Miss",
+    }
+}
+
+pub fn outcome_text(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::InPlay => "In play",
+        Outcome::HomeRun => "Home run",
+        Outcome::Foul => "Foul",
+        Outcome::Miss => "Miss",
     }
 }
 
 fn result_summary(snapshot: &PresentationSnapshot) -> String {
-    let outcome = match (snapshot.timing_label, snapshot.is_home_run) {
-        ("None", _) => "None",
-        ("Miss", _) => "Miss",
-        ("Foul", _) => "Foul",
-        (_, true) => "Home run",
-        _ => "In play",
+    let (timing, outcome, distance, points) = match snapshot.last_result {
+        Some(last) => (
+            timing_text(last.timing),
+            outcome_text(last.outcome),
+            last.distance_feet,
+            last.points,
+        ),
+        None => ("None", "None", 0, 0),
     };
     format!(
-        "Last: {} | {} | {} ft | +{} points | Longest: {} ft\n\
+        "Last: {timing} | {outcome} | {distance} ft | +{points} points | Longest: {} ft\n\
          Scoring: 1 point per 4 ft (rounded down), +100 per home run\n\
          Controls: Enter Start/Resume/Retry, Esc Pause, R Restart, M Mute, V Reduced motion",
-        snapshot.timing_label,
-        outcome,
-        snapshot.distance_feet,
-        snapshot.result_points,
         snapshot.longest_hit_feet
     )
 }
@@ -365,12 +382,12 @@ fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
         RoundState::Loading => "Loading assets...".to_owned(),
         RoundState::LoadFailure => "Load failed. Retry to continue.".to_owned(),
         RoundState::Title => match snapshot.local_best_score {
-            Some(best) => format!("Browser Home Run Derby - Press Start | Best {best}"),
-            None => "Browser Home Run Derby - Press Start".to_owned(),
+            Some(best) => format!("Home Run Derby - Press Start | Best {best}"),
+            None => "Home Run Derby - Press Start".to_owned(),
         },
         RoundState::Ready | RoundState::PitchInFlight | RoundState::Result => format!(
-            "Swing {}/10 | Score {} | HR {}",
-            snapshot.swing_number, snapshot.score, snapshot.home_runs
+            "Pitch {} of {} | Score {} | HR {}",
+            snapshot.pitch_number, snapshot.swing_limit, snapshot.score, snapshot.home_runs
         ),
         RoundState::Paused => "Paused - Resume or Restart".to_owned(),
         RoundState::Complete => {
@@ -389,39 +406,105 @@ fn status_line(state: RoundState, snapshot: &PresentationSnapshot) -> String {
 
 #[cfg(test)]
 mod tests {
-    use bevy::input::keyboard::KeyCode;
-
     use super::{
-        UiAction, action_for_key, actions_for_state, result_summary, status_line, timing_hint,
+        ReturnTo, SettingsOverlay, UiScreen, actions_for_state, result_summary, status_line,
+        timing_hint, ui_scale_for, ui_screen,
     };
-    use crate::app::PresentationSnapshot;
+    use crate::app::{Outcome, PresentationSnapshot, SwingLogEntry};
     use crate::game::state::RoundState;
+    use crate::game::swing::TimingClass;
+    use crate::platform::persistence::UiSize;
+    use crate::presentation::ui::input_map::UiAction;
+
+    fn entry(timing: TimingClass, outcome: Outcome, distance_feet: u32) -> SwingLogEntry {
+        SwingLogEntry {
+            pitch_number: 1,
+            timing,
+            outcome,
+            distance_feet,
+            points: distance_feet / 4,
+            contact_offset: 0,
+            swung: true,
+        }
+    }
+
+    #[test]
+    fn screen_follows_the_state_table() {
+        let closed = SettingsOverlay::default();
+        for (state, screen) in [
+            (RoundState::Loading, UiScreen::Loading),
+            (RoundState::LoadFailure, UiScreen::LoadFailure),
+            (RoundState::Title, UiScreen::Title),
+            (RoundState::Ready, UiScreen::InRound),
+            (RoundState::PitchInFlight, UiScreen::InRound),
+            (RoundState::Result, UiScreen::InRound),
+            (RoundState::Paused, UiScreen::Paused),
+            (RoundState::Complete, UiScreen::Results),
+        ] {
+            assert_eq!(ui_screen(state, &closed), screen, "{state:?}");
+        }
+
+        let mut overlay = SettingsOverlay::default();
+        assert!(overlay.open_from(UiScreen::Title));
+        assert_eq!(ui_screen(RoundState::Title, &overlay), UiScreen::Settings);
+        assert!(overlay.open_from(UiScreen::Paused));
+        assert_eq!(overlay.return_to, ReturnTo::Paused);
+        assert_eq!(ui_screen(RoundState::Paused, &overlay), UiScreen::Settings);
+        // Settings never shows outside the screen it was opened from.
+        for state in [
+            RoundState::Ready,
+            RoundState::PitchInFlight,
+            RoundState::Result,
+            RoundState::Complete,
+            RoundState::LoadFailure,
+            RoundState::Title,
+        ] {
+            assert_ne!(ui_screen(state, &overlay), UiScreen::Settings, "{state:?}");
+        }
+
+        let mut refused = SettingsOverlay::default();
+        for screen in [UiScreen::InRound, UiScreen::Results, UiScreen::LoadFailure] {
+            assert!(!refused.open_from(screen));
+        }
+        assert!(!refused.open);
+    }
+
+    #[test]
+    fn ui_scale_tracks_height_and_size() {
+        assert!((ui_scale_for(720.0, UiSize::Medium) - 1.0).abs() < 1e-6);
+        assert!((ui_scale_for(1440.0, UiSize::Medium) - 2.0).abs() < 1e-6);
+        assert!((ui_scale_for(540.0, UiSize::Medium) - 0.75).abs() < 1e-6);
+        assert!(
+            (ui_scale_for(300.0, UiSize::Medium) - 0.75).abs() < 1e-6,
+            "clamped low"
+        );
+        assert!(
+            (ui_scale_for(4000.0, UiSize::Medium) - 2.0).abs() < 1e-6,
+            "clamped high"
+        );
+        assert!((ui_scale_for(720.0, UiSize::Small) - 0.85).abs() < 1e-6);
+        assert!((ui_scale_for(720.0, UiSize::Large) - 1.2).abs() < 1e-6);
+        assert!((ui_scale_for(1080.0, UiSize::Large) - 1.8).abs() < 1e-6);
+    }
 
     #[test]
     fn in_round_status_line_includes_scoreboard() {
         let snapshot = PresentationSnapshot {
-            swing_number: 4,
+            pitch_number: 4,
             score: 700,
             home_runs: 1,
-            distance_feet: 330,
-            result_points: 182,
-            longest_hit_feet: 330,
-            timing_label: "Ideal",
-            is_home_run: true,
-            is_new_local_record: false,
-            local_best_score: None,
+            ..PresentationSnapshot::default()
         };
         let line = status_line(RoundState::PitchInFlight, &snapshot);
-        assert!(line.contains("Swing 4/10"));
+        assert!(line.contains("Pitch 4 of 10"));
         assert!(line.contains("Score 700"));
     }
 
     #[test]
     fn result_summary_explains_scoring_and_distinguishes_outcomes() {
         let mut snapshot = PresentationSnapshot {
-            swing_number: 1,
-            timing_label: "Early",
-            distance_feet: 240,
+            pitch_number: 1,
+            last_result: Some(entry(TimingClass::Early, Outcome::InPlay, 240)),
             ..PresentationSnapshot::default()
         };
         let in_play = result_summary(&snapshot);
@@ -429,12 +512,11 @@ mod tests {
         assert!(in_play.contains("1 point per 4 ft"));
         assert!(in_play.contains("+100 per home run"));
 
-        snapshot.is_home_run = true;
+        snapshot.last_result = Some(entry(TimingClass::Ideal, Outcome::HomeRun, 420));
         assert!(result_summary(&snapshot).contains("Home run"));
-        snapshot.is_home_run = false;
-        snapshot.timing_label = "Foul";
+        snapshot.last_result = Some(entry(TimingClass::Foul, Outcome::Foul, 90));
         assert!(result_summary(&snapshot).contains("Foul"));
-        snapshot.timing_label = "Miss";
+        snapshot.last_result = Some(entry(TimingClass::Miss, Outcome::Miss, 0));
         assert!(result_summary(&snapshot).contains("Miss"));
     }
 
@@ -448,16 +530,11 @@ mod tests {
     #[test]
     fn complete_state_status_includes_results() {
         let snapshot = PresentationSnapshot {
-            swing_number: 10,
+            pitch_number: 10,
             score: 2400,
             home_runs: 3,
             longest_hit_feet: 422,
-            distance_feet: 411,
-            result_points: 202,
-            timing_label: "Ideal",
-            is_home_run: true,
-            is_new_local_record: false,
-            local_best_score: None,
+            ..PresentationSnapshot::default()
         };
         let line = status_line(RoundState::Complete, &snapshot);
         assert!(line.contains("Score 2400"));
@@ -467,7 +544,7 @@ mod tests {
     #[test]
     fn local_best_shows_on_title_and_new_best_only_on_completion() {
         let snapshot = PresentationSnapshot {
-            swing_number: 10,
+            pitch_number: 10,
             score: 2400,
             is_new_local_record: true,
             local_best_score: Some(2400),
@@ -498,24 +575,5 @@ mod tests {
             assert!(actions_for_state(state).contains(&UiAction::Mute));
         }
         assert!(actions_for_state(RoundState::PitchInFlight).is_empty());
-    }
-
-    #[test]
-    fn enter_never_pauses_an_active_round() {
-        for state in [
-            RoundState::Ready,
-            RoundState::PitchInFlight,
-            RoundState::Result,
-        ] {
-            assert_eq!(action_for_key(state, KeyCode::Enter), None);
-        }
-        assert_eq!(
-            action_for_key(RoundState::Paused, KeyCode::Enter),
-            Some(UiAction::Resume)
-        );
-        assert_eq!(
-            action_for_key(RoundState::LoadFailure, KeyCode::Enter),
-            Some(UiAction::Retry)
-        );
     }
 }
