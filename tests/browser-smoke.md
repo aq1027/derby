@@ -148,3 +148,23 @@ service worker at `/derby/service-worker.js` controlled the page with the `derby
 offline reload attempt did not return in the integrated browser, and its CDP endpoint does not
 support `Browser.installPWA`; an installed-window launch was not verified. The subpath portion passed,
 but T064 remains open for offline round completion and actual app installation/relaunch.
+
+## Frame-Rate Measurement on a 240 Hz Display (T063)
+
+Recorded 2026-12-10 by the project owner. The release build was served from WSL and opened over the LAN
+in Google Chrome (exact version not recorded) on a separate desktop PC with a 240 Hz monitor. A
+60-second `requestAnimationFrame` sample was taken while playing a full round at `/derby/`:
+239.95 FPS, p50 4.2 ms, p95 4.3 ms, 100% of frames at or below 16.7 ms.
+
+This meets SC-003 (60 FPS at 1280x720 or larger) with large margin; no further scene tuning is needed.
+The earlier 32 FPS readings were a Remote Desktop cap: a blank page in that session measured the same
+(32.05 FPS, p50 31.2 ms). The window size, GPU, and exact Chrome version were not recorded for this run.
+T063 is closed. T064 (installed-app relaunch) remains open.
+
+## Install and Offline Relaunch (T064)
+
+Recorded 2026-12-10 by the project owner using Microsoft Edge (version not recorded) with the release
+build served from a nested local path (`/derby/`) on `127.0.0.1`. The app installed from the browser,
+launched from the installed window, and played correctly, including offline relaunch from the installed
+app. Together with the subpath load, manifest scope, and service-worker results above, this completes the
+offline, install, and repository-subpath release gate. A live GitHub Pages deployment was not exercised.
