@@ -125,3 +125,10 @@ local best and mute preference, and started a new round.
 
 This does not verify audible volume subjectively, Firefox, an installed app, a live GitHub Pages deployment,
 or performance on the specified 1280x720 hardware baseline. T061, T063, and T064 remain open.
+
+## Cross-Browser Smoke (T061)
+
+Recorded 2026-12-09 by the project owner against the build at commit `3769d3b` (field layout and
+infield camera). The game was played in Microsoft Edge, Google Chrome, and Mozilla Firefox on desktop,
+and all three worked correctly. This closes T061. T063 (SC-003 frame rate on a 60 Hz 1280x720 baseline)
+and T064 (installing the app and relaunching it) still need separate evidence.

@@ -142,7 +142,7 @@
 - [X] T058 [P] Document asset provenance and licenses in `assets/README.md`
 - [X] T059 Run formatting and lint checks with `cargo fmt --check` and `cargo clippy` against `src/` and `tests/`
 - [X] T060 Run the full deterministic test suite and capture the result in `specs/001-browser-home-run-game/quickstart.md`
-- [ ] T061 Run Chrome and Firefox browser smoke tests and record evidence in `tests/browser-smoke.md`
+- [X] T061 Run Chrome and Firefox browser smoke tests and record evidence in `tests/browser-smoke.md`
 - [X] T062 Measure input latency, frame-time distribution, initial load, and cached load against `specs/001-browser-home-run-game/spec.md`
 - [ ] T063 Tune scene complexity or assets to meet the measured baseline and update `src/presentation/stadium.rs`
 - [ ] T064 Run the offline, install, and repository-subpath release gate from `specs/001-browser-home-run-game/quickstart.md`
