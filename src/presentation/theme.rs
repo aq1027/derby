@@ -327,7 +327,6 @@ impl Theme {
 pub mod zones {
     pub const FULL: f32 = 100.0;
     pub const SCOREBOARD_MAX_WIDTH: f32 = 30.0;
-    pub const SCOREBOARD_MAX_HEIGHT: f32 = 14.0;
     pub const CALLOUT_TOP: f32 = 6.0;
     pub const CALLOUT_BOTTOM: f32 = 22.0;
     pub const METER_TOP: f32 = 84.0;
@@ -347,9 +346,6 @@ pub mod zones {
     pub const RESULTS_TABLE_WIDTH: f32 = 68.0;
     /// Results table columns (`# | Timing | Result | Distance | Points`), as shares of a row.
     pub const RESULTS_COLUMNS: [f32; 5] = [10.0, 22.0, 28.0, 22.0, 18.0];
-    /// Settings rows column and live preview column, as shares of the panel's content row.
-    pub const SETTINGS_ROWS_WIDTH: f32 = 60.0;
-    pub const SETTINGS_PREVIEW_WIDTH: f32 = 40.0;
     /// Room for the longest stepper value ("Ballpark Scoreboard") so arrows never jump.
     pub const SETTING_VALUE_MIN_WIDTH_PX: f32 = 210.0;
 }

@@ -290,9 +290,11 @@ pub fn stepper<'a>(
         );
         controls.spawn((
             Text::new(value),
-            TextLayout::justify(Justify::Center),
+            TextLayout::new(Justify::Center, LineBreak::NoWrap),
             Node {
                 min_width: Val::Px(zones::SETTING_VALUE_MIN_WIDTH_PX),
+                // Fills a stretched stepper so the arrows sit at its edges.
+                flex_grow: 1.0,
                 ..default()
             },
             TextRole::body(TextTone::Primary),
@@ -325,6 +327,7 @@ pub fn toggle<'a>(
     ));
     button.with_child((
         Text::new(value),
+        TextLayout::no_wrap(),
         ButtonLabel {
             size: TypeSize::Body,
         },

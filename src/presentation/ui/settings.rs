@@ -158,7 +158,7 @@ pub fn lit_volume_segments(settings: &PlayerSettings) -> usize {
 // ---------------------------------------------------------------------------------------------
 // Building
 
-/// One segment of the volume bar; lit segments use the accent surface.
+/// One segment of the volume bar; lit segments use the accent surface, unlit ones the flat track.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeSegment(pub usize);
 
@@ -190,6 +190,7 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
         SpacingRole::gap(SpaceSize::Xs),
         Node {
             flex_direction: FlexDirection::Row,
+            justify_content: JustifyContent::Center,
             ..default()
         },
     )
@@ -197,7 +198,7 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
         for index in 0..VOLUME_SEGMENTS {
             bar.spawn((
                 VolumeSegment(index),
-                SurfaceRole::Raised,
+                SurfaceRole::Track,
                 SizeRole {
                     width: Some(SpaceSize::Sm),
                     height: Some(SpaceSize::Md),
@@ -210,31 +211,21 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-fn setting_row(parent: &mut ChildSpawnerCommands, row: SettingRow) {
-    widgets::panel(
-        parent,
-        SurfaceRole::Clear,
-        SpacingRole::gap(SpaceSize::Md),
-        Node {
-            flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::SpaceBetween,
-            align_items: AlignItems::Center,
-            width: Val::Percent(zones::FULL),
-            ..default()
-        },
-    )
-    .with_children(|line| {
-        widgets::text(line, row_label(row), TextRole::body(TextTone::Primary));
-        column(line, SpaceSize::Xs, AlignItems::Center).with_children(|control| {
-            if row.is_stepper() {
-                widgets::stepper(control, row, "");
-            } else {
-                widgets::toggle(control, row, "");
-            }
-            if row == SettingRow::Volume {
-                volume_bar(control);
-            }
-        });
+/// One row's label and control, placed straight into the rows grid so every label shares the
+/// first column and every control shares the second: toggles stretch to the stepper width and
+/// line up with the arrows above them.
+fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
+    widgets::text(grid, row_label(row), TextRole::body(TextTone::Primary))
+        .insert(TextLayout::no_wrap());
+    column(grid, SpaceSize::Xs, AlignItems::Stretch).with_children(|control| {
+        if row.is_stepper() {
+            widgets::stepper(control, row, "");
+        } else {
+            widgets::toggle(control, row, "");
+        }
+        if row == SettingRow::Volume {
+            volume_bar(control);
+        }
     });
 }
 
@@ -256,7 +247,9 @@ fn preview(parent: &mut ChildSpawnerCommands) {
         Node {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Stretch,
-            width: Val::Percent(zones::SETTINGS_PREVIEW_WIDTH),
+            // The preview takes whatever width the rows leave.
+            flex_grow: 1.0,
+            min_width: Val::ZERO,
             ..default()
         },
     )
@@ -357,10 +350,14 @@ pub fn spawn_settings(mut commands: Commands) {
                 widgets::panel(
                     content,
                     SurfaceRole::Clear,
-                    SpacingRole::gap(SpaceSize::Sm),
+                    SpacingRole::gap(SpaceSize::Md),
+                    // Labels | controls. The grid is as wide as its longest label and widest
+                    // control, so no label or value wraps.
                     Node {
-                        flex_direction: FlexDirection::Column,
-                        width: Val::Percent(zones::SETTINGS_ROWS_WIDTH),
+                        display: Display::Grid,
+                        grid_template_columns: vec![GridTrack::flex(1.0), GridTrack::max_content()],
+                        align_items: AlignItems::Center,
+                        flex_shrink: 0.0,
                         ..default()
                     },
                 )
@@ -404,7 +401,7 @@ pub fn update_settings_panel(
         let next = if segment.0 < lit {
             SurfaceRole::Accent
         } else {
-            SurfaceRole::Raised
+            SurfaceRole::Track
         };
         if *role != next {
             *role = next;
