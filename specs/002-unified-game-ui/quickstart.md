@@ -36,6 +36,15 @@ cargo clippy --all-targets -- -D warnings
 Expected: every spec 001 rule test passes unchanged (SC-008), plus new tests for theme completeness and
 contrast, settings migration, timing readings, pitch numbering, swing log, and the keyboard map.
 
+**Recorded (T059, 2026-12-11, commit a211561)**:
+
+| Check | Result |
+|-------|--------|
+| `cargo fmt --check` | clean |
+| `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test` | 145 passed (132 unit in `src/lib.rs`, 13 in `tests/round_flow.rs`), 0 failed |
+| Rule code (`src/game/`) since baseline b0a5a4d | unchanged; `tests/round_flow.rs` reads the typed snapshot instead of the old label strings and adds one test |
+
 ## Theme Audit (SC-001)
 
 ```sh
@@ -50,6 +59,8 @@ Expected: no output. All interface code lives under `src/presentation/ui/` and r
 roles; literals live only in `src/presentation/theme.rs`. 3D scene materials (`stadium.rs`, the ball in
 `animation.rs`) are not interface and are out of scope.
 
+**Recorded (T058, 2026-12-11, commit a211561)**: no output; nothing to fix.
+
 ## Size Budget (SC-007)
 
 After the release build:
@@ -61,6 +72,16 @@ du -cb dist/assets/fonts/*.ttf | tail -1
 
 Expected: growth in the `.wasm` file size plus total font bytes is at most 5% of the baseline `.wasm`
 file size.
+
+**Recorded (T060, 2026-12-11, commit a211561, `trunk build --release`)**:
+
+| Measure | Bytes |
+|---------|-------|
+| `dist/*_bg.wasm` (gzip header `1f 8b`, not re-gzipped) | 9,276,194 |
+| `.wasm` growth over the 9,189,404 baseline | 86,790 |
+| Bundled font subsets (`dist/assets/fonts/*.ttf`, three faces) | 33,180 |
+| Total growth | 119,970 (1.31% of baseline) |
+| SC-007 budget (5%) | 459,470: **pass**, 26% of the budget used |
 
 ## Native Visual Smoke
 
