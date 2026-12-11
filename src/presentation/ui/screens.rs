@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 use super::roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
-use super::widgets::{self, TableCell};
+use super::widgets::{self, FocusOrder, FocusScope, Focusable, TableCell};
 use super::{SettingsOverlay, UiScreen, input_map::UiAction, outcome_text, timing_text, ui_screen};
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
 use crate::platform::persistence::StorageStatus;
@@ -497,6 +497,29 @@ pub fn spawn_screens(mut commands: Commands) {
     spawn_paused(&mut commands);
     spawn_results(&mut commands);
     spawn_load_failure(&mut commands);
+}
+
+/// Numbers every focus stop of every menu panel in visual order and tags it with its menu.
+///
+/// Panels lay out as columns of rows, so a depth-first walk of each panel's children is top to
+/// bottom, then left to right (`contracts/ui-screens.md`); the first stop is the primary action
+/// or first setting, which takes focus when the screen opens. Runs after every panel is spawned.
+pub fn assign_focus_order(
+    mut commands: Commands,
+    roots: Query<(Entity, &MenuScreen)>,
+    children: Query<&Children>,
+    stops: Query<(), With<Focusable>>,
+) {
+    for (root, screen) in &roots {
+        let ordered = children
+            .iter_descendants_depth_first(root)
+            .filter(|entity| stops.contains(*entity));
+        for (index, entity) in (0_u32..).zip(ordered) {
+            commands
+                .entity(entity)
+                .insert((FocusOrder(index), FocusScope(screen.0)));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

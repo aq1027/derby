@@ -16,9 +16,8 @@ use crate::presentation::theme::{
     ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT,
     sync_active_theme,
 };
-use input_map::{UiActionRequested, dispatch_ui_actions, map_ui_keys};
+use input_map::{UiActionRequested, dispatch_ui_actions, map_ui_keys, navigate_focus};
 use roles::restyle;
-use settings::SettingRow;
 use widgets::{UiFocus, update_buttons};
 
 /// The screen the player sees, derived each frame from `RoundState` and [`SettingsOverlay`]
@@ -67,15 +66,6 @@ impl SettingsOverlay {
 
     pub fn close(&mut self) {
         self.open = false;
-    }
-
-    /// The Settings row under keyboard focus, if focus is on a row rather than an action.
-    pub fn focused_setting(&self) -> Option<SettingRow> {
-        if self.open {
-            SettingRow::ALL.get(self.focused_row).copied()
-        } else {
-            None
-        }
     }
 }
 
@@ -149,11 +139,18 @@ impl Plugin for GameplayUiPlugin {
                 hud::spawn_result_feedback,
                 screens::spawn_screens,
                 settings::spawn_settings,
-            ),
+                screens::assign_focus_order,
+            )
+                .chain(),
         );
         app.add_systems(
             Update,
-            (map_ui_keys, update_buttons, dispatch_ui_actions)
+            (
+                navigate_focus,
+                map_ui_keys,
+                update_buttons,
+                dispatch_ui_actions,
+            )
                 .chain()
                 .before(GameRulesSet),
         );
@@ -169,6 +166,7 @@ impl Plugin for GameplayUiPlugin {
                 screens::update_screens,
                 screens::update_results_table,
                 settings::update_settings_panel,
+                widgets::update_focus_ring,
                 restyle,
             )
                 .chain()

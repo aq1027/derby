@@ -89,6 +89,8 @@ opens (keyboard focus ring is visible only after a key press, per `InputFocusVis
 | V | reduced-motion toggle | reduced-motion toggle | reduced-motion toggle | reduced-motion toggle | reduced-motion toggle | – |
 
 - "activate focused (default X)": with no focused action, Enter runs X, preserving spec 001 behavior.
+- A stepper row is one focus stop (its ◀ and ▶ are not separate stops); Enter or Space on it steps
+  it forward, like ▶. Toggles flip on Enter or Space and ignore Left/Right.
 - Escape in Settings never also toggles pause in the same frame.
 - A click or key that starts or resumes play is consumed and never becomes a swing in the same frame
   (spec 001 guard in `map_swing_input` is kept).

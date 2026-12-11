@@ -2,12 +2,16 @@
 //!
 //! Keys and pointer buttons both become [`UiActionRequested`] messages, and only
 //! [`dispatch_ui_actions`] turns them into round requests or settings changes, so menus always
-//! show the state the shortcuts set. Swing input stays in `presentation/input.rs`.
+//! show the state the shortcuts set. [`navigate_focus`] moves keyboard focus between a menu's
+//! stops; Enter and Space activate the focused stop. Swing input stays in `presentation/input.rs`,
+//! which reads the round state before any request here applies, so a key or click that starts or
+//! resumes play never also swings.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::settings::{SettingRow, Step, apply_step, apply_toggle};
+use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus};
 use super::{SettingsOverlay, UiScreen, ui_screen};
 use crate::app::{Initialization, RetryLoading};
 use crate::game::{PauseRequested, RestartRound, ReturnToTitle, StartRound};
@@ -34,9 +38,10 @@ pub enum UiAction {
 pub struct UiActionRequested(pub UiAction);
 
 /// Keys this map reads each frame.
-pub const MAPPED_KEYS: [KeyCode; 8] = [
+pub const MAPPED_KEYS: [KeyCode; 9] = [
     KeyCode::Enter,
     KeyCode::NumpadEnter,
+    KeyCode::Space,
     KeyCode::Escape,
     KeyCode::KeyR,
     KeyCode::KeyM,
@@ -45,22 +50,41 @@ pub const MAPPED_KEYS: [KeyCode; 8] = [
     KeyCode::ArrowRight,
 ];
 
-/// The action a key performs on a screen (`contracts/ui-screens.md` keyboard map). Enter gives
-/// the screen's default action; activating a focused control is handled by focus navigation.
-/// `focused_setting` is the Settings row that has focus, if any.
+/// Menu screens, where Enter and Space activate the focused stop.
+fn menu_screen(screen: UiScreen) -> bool {
+    matches!(
+        screen,
+        UiScreen::Title
+            | UiScreen::Settings
+            | UiScreen::Paused
+            | UiScreen::Results
+            | UiScreen::LoadFailure
+    )
+}
+
+/// The action a key performs on a screen (`contracts/ui-screens.md` keyboard map). Enter and
+/// Space activate `focused`, the stop that has keyboard focus; with nothing focused, Enter runs
+/// the screen's default action, as in spec 001. Left/Right step `focused` only when it is a
+/// Settings stepper.
 pub fn action_for_key(
     screen: UiScreen,
     key: KeyCode,
-    focused_setting: Option<SettingRow>,
+    focused: Option<Focusable>,
 ) -> Option<UiAction> {
     use UiScreen as S;
     match key {
-        KeyCode::Enter | KeyCode::NumpadEnter => match screen {
-            S::Title | S::Results => Some(UiAction::Start),
-            S::Paused => Some(UiAction::Resume),
-            S::LoadFailure => Some(UiAction::Retry),
-            S::Settings | S::InRound | S::Loading => None,
-        },
+        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
+            if let Some(stop) = focused.filter(|_| menu_screen(screen)) {
+                return Some(stop.action);
+            }
+            let enter = key != KeyCode::Space;
+            match screen {
+                S::Title | S::Results if enter => Some(UiAction::Start),
+                S::Paused if enter => Some(UiAction::Resume),
+                S::LoadFailure => Some(UiAction::Retry),
+                _ => None,
+            }
+        }
         KeyCode::Escape => match screen {
             S::Settings => Some(UiAction::CloseSettings),
             S::InRound => Some(UiAction::Pause),
@@ -71,7 +95,7 @@ pub fn action_for_key(
         KeyCode::KeyM => shortcut_screen(screen).then_some(UiAction::Mute),
         KeyCode::KeyV => shortcut_screen(screen).then_some(UiAction::ToggleReducedMotion),
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
-            let row = focused_setting.filter(|row| row.is_stepper())?;
+            let row = focused?.setting.filter(|row| row.is_stepper())?;
             (screen == S::Settings).then_some(())?;
             let step = if key == KeyCode::ArrowLeft {
                 Step::Previous
@@ -81,6 +105,118 @@ pub fn action_for_key(
             Some(UiAction::StepSetting(row, step))
         }
         _ => None,
+    }
+}
+
+/// Screens whose focus can move (the "move focus" row of the keyboard map).
+fn focus_moves_on(screen: UiScreen) -> bool {
+    matches!(
+        screen,
+        UiScreen::Title | UiScreen::Settings | UiScreen::Paused | UiScreen::Results
+    )
+}
+
+/// Tab and Down move focus forward; Shift+Tab and Up move it back.
+pub fn focus_step(key: KeyCode, shift: bool) -> Option<Step> {
+    match key {
+        KeyCode::Tab if shift => Some(Step::Previous),
+        KeyCode::Tab | KeyCode::ArrowDown => Some(Step::Next),
+        KeyCode::ArrowUp => Some(Step::Previous),
+        _ => None,
+    }
+}
+
+/// The stop after (or before) `current` in `order`, wrapping at either end. With no current
+/// stop, or one not in `order`, focus goes to the first stop.
+pub fn moved_focus(order: &[Entity], current: Option<Entity>, step: Step) -> Option<Entity> {
+    let last = order.len().checked_sub(1)?;
+    let Some(index) = current.and_then(|entity| order.iter().position(|stop| *stop == entity))
+    else {
+        return order.first().copied();
+    };
+    let next = match step {
+        Step::Next if index == last => 0,
+        Step::Next => index + 1,
+        Step::Previous if index == 0 => last,
+        Step::Previous => index - 1,
+    };
+    Some(order[next])
+}
+
+/// The focus stops of `screen`, in focus order.
+pub fn focus_order(
+    screen: UiScreen,
+    stops: impl IntoIterator<Item = (Entity, FocusScope, FocusOrder)>,
+) -> Vec<Entity> {
+    let mut found: Vec<(FocusOrder, Entity)> = stops
+        .into_iter()
+        .filter(|(_, scope, _)| scope.0 == screen)
+        .map(|(entity, _, order)| (order, entity))
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, entity)| entity).collect()
+}
+
+const FOCUS_KEYS: [KeyCode; 3] = [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown];
+
+/// Keeps [`UiFocus`] on the current screen: its first stop when the screen opens (Settings
+/// restores its last row this session), the next or previous stop on Tab, Shift+Tab, Up, or
+/// Down. Navigation keys show the focus ring; a mouse press hides it.
+pub fn navigate_focus(
+    initialization: Res<Initialization>,
+    mut overlay: ResMut<SettingsOverlay>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut focus: ResMut<UiFocus>,
+    stops: Query<(Entity, &FocusScope, &FocusOrder)>,
+) {
+    let screen = ui_screen(initialization.state(), &overlay);
+    let order = focus_order(
+        screen,
+        stops
+            .iter()
+            .map(|(entity, scope, order)| (entity, *scope, *order)),
+    );
+    if focus.screen != Some(screen) {
+        let restored = if screen == UiScreen::Settings {
+            order.get(overlay.focused_row)
+        } else {
+            None
+        };
+        focus.focused = restored.or(order.first()).copied();
+        focus.screen = Some(screen);
+    } else if focus.focused.is_some_and(|entity| !order.contains(&entity)) {
+        focus.focused = order.first().copied();
+    }
+
+    if mouse.just_pressed(MouseButton::Left) && focus.visible {
+        focus.visible = false;
+    }
+    if focus_moves_on(screen) {
+        let shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        for key in FOCUS_KEYS {
+            if keyboard.just_pressed(key)
+                && let Some(step) = focus_step(key, shift)
+            {
+                focus.focused = moved_focus(&order, focus.focused, step);
+                focus.visible = true;
+            }
+        }
+        if screen == UiScreen::Settings
+            && keyboard.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight])
+            && !focus.visible
+        {
+            focus.visible = true;
+        }
+    }
+
+    if screen == UiScreen::Settings
+        && let Some(index) = focus
+            .focused
+            .and_then(|entity| order.iter().position(|stop| *stop == entity))
+        && overlay.focused_row != index
+    {
+        overlay.focused_row = index;
     }
 }
 
@@ -118,12 +254,18 @@ pub fn map_ui_keys(
     initialization: Res<Initialization>,
     overlay: Res<SettingsOverlay>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    focus: Res<UiFocus>,
+    stops: Query<&Focusable>,
     mut actions: MessageWriter<UiActionRequested>,
 ) {
     let screen = ui_screen(initialization.state(), &overlay);
+    let focused = focus
+        .focused
+        .and_then(|entity| stops.get(entity).ok())
+        .copied();
     for key in MAPPED_KEYS {
         if keyboard.just_pressed(key)
-            && let Some(action) = action_for_key(screen, key, overlay.focused_setting())
+            && let Some(action) = action_for_key(screen, key, focused)
         {
             actions.write(UiActionRequested(action));
         }
@@ -208,13 +350,33 @@ mod tests {
     use bevy::input::keyboard::KeyCode;
     use bevy::prelude::*;
 
-    use super::{UiAction, UiActionRequested, action_allowed, action_for_key, dispatch_ui_actions};
-    use crate::app::{AssetsReady, Initialization, build_app};
+    use super::{
+        UiAction, UiActionRequested, action_allowed, action_for_key, dispatch_ui_actions,
+        focus_order, focus_step, map_ui_keys, moved_focus, navigate_focus,
+    };
+    use crate::app::{AssetsReady, GameRulesSet, Initialization, build_app};
     use crate::game::state::RoundState;
-    use crate::game::{PauseRequested, StartRound};
+    use crate::game::{PauseRequested, StartRound, SwingRequested};
     use crate::platform::persistence::PlayerSettings;
-    use crate::presentation::ui::settings::{SettingRow, Step};
+    use crate::presentation::input::GameplayInputPlugin;
+    use crate::presentation::ui::screens::{assign_focus_order, spawn_screens};
+    use crate::presentation::ui::settings::{SettingRow, Step, spawn_settings};
+    use crate::presentation::ui::widgets::{FocusOrder, FocusScope, Focusable, UiFocus};
     use crate::presentation::ui::{ReturnTo, SettingsOverlay, UiScreen};
+
+    fn stepper(row: SettingRow) -> Focusable {
+        Focusable {
+            action: UiAction::StepSetting(row, Step::Next),
+            setting: Some(row),
+        }
+    }
+
+    fn toggle(row: SettingRow) -> Focusable {
+        Focusable {
+            action: UiAction::ToggleSetting(row),
+            setting: Some(row),
+        }
+    }
 
     const ALL_SCREENS: [UiScreen; 7] = [
         UiScreen::Loading,
@@ -310,10 +472,21 @@ mod tests {
 
     #[test]
     fn every_mapped_key_action_is_allowed_on_its_screen() {
+        let mut app = focus_app();
         for screen in ALL_SCREENS {
+            // Nothing focused, or any of the screen's own stops.
+            let mut stops = vec![None];
+            let world = app.world_mut();
+            stops.extend(
+                world
+                    .query::<(&FocusScope, &Focusable)>()
+                    .iter(world)
+                    .filter(|(scope, _)| scope.0 == screen)
+                    .map(|(_, stop)| Some(*stop)),
+            );
             for mapped in super::MAPPED_KEYS {
-                for row in [None, Some(SettingRow::Theme)] {
-                    if let Some(action) = action_for_key(screen, mapped, row) {
+                for focused in &stops {
+                    if let Some(action) = action_for_key(screen, mapped, *focused) {
                         assert!(action_allowed(screen, action), "{screen:?} {mapped:?}");
                     }
                 }
@@ -416,5 +589,370 @@ mod tests {
             app.world().resource::<Initialization>().state(),
             RoundState::Title
         );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Focus (US5)
+
+    #[test]
+    fn enter_and_space_activate_the_focused_stop() {
+        let settings = Focusable::action(UiAction::OpenSettings);
+        for key_code in [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space] {
+            for screen in [UiScreen::Title, UiScreen::Paused] {
+                assert_eq!(
+                    action_for_key(screen, key_code, Some(settings)),
+                    Some(UiAction::OpenSettings),
+                    "{screen:?} {key_code:?}"
+                );
+            }
+            assert_eq!(
+                action_for_key(
+                    UiScreen::Settings,
+                    key_code,
+                    Some(toggle(SettingRow::TimingMeter))
+                ),
+                Some(UiAction::ToggleSetting(SettingRow::TimingMeter))
+            );
+            assert_eq!(
+                action_for_key(
+                    UiScreen::Settings,
+                    key_code,
+                    Some(stepper(SettingRow::Volume))
+                ),
+                Some(UiAction::StepSetting(SettingRow::Volume, Step::Next)),
+                "activating a stepper steps it forward"
+            );
+            assert_eq!(
+                action_for_key(UiScreen::InRound, key_code, Some(settings)),
+                None,
+                "a stale focus never acts during play"
+            );
+        }
+    }
+
+    #[test]
+    fn enter_with_nothing_focused_runs_the_default_but_space_does_not() {
+        assert_eq!(key(UiScreen::Title, KeyCode::Enter), Some(UiAction::Start));
+        assert_eq!(
+            key(UiScreen::Paused, KeyCode::Enter),
+            Some(UiAction::Resume)
+        );
+        assert_eq!(
+            key(UiScreen::Results, KeyCode::Enter),
+            Some(UiAction::Start)
+        );
+        for screen in [
+            UiScreen::Title,
+            UiScreen::Settings,
+            UiScreen::InRound,
+            UiScreen::Paused,
+            UiScreen::Results,
+            UiScreen::Loading,
+        ] {
+            assert_eq!(key(screen, KeyCode::Space), None, "{screen:?}");
+        }
+        assert_eq!(
+            key(UiScreen::LoadFailure, KeyCode::Space),
+            Some(UiAction::Retry)
+        );
+    }
+
+    #[test]
+    fn left_and_right_step_only_a_focused_stepper_in_settings() {
+        for row in SettingRow::ALL.into_iter().filter(|row| row.is_stepper()) {
+            assert_eq!(
+                action_for_key(UiScreen::Settings, KeyCode::ArrowLeft, Some(stepper(row))),
+                Some(UiAction::StepSetting(row, Step::Previous))
+            );
+            assert_eq!(
+                action_for_key(UiScreen::Settings, KeyCode::ArrowRight, Some(stepper(row))),
+                Some(UiAction::StepSetting(row, Step::Next))
+            );
+        }
+        for arrow in [KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            assert_eq!(key(UiScreen::Settings, arrow), None, "nothing focused");
+            assert_eq!(
+                action_for_key(
+                    UiScreen::Settings,
+                    arrow,
+                    Some(toggle(SettingRow::CameraShake))
+                ),
+                None,
+                "toggles flip on activate only"
+            );
+            assert_eq!(
+                action_for_key(
+                    UiScreen::Settings,
+                    arrow,
+                    Some(Focusable::action(UiAction::RestoreDefaults))
+                ),
+                None
+            );
+            for screen in [UiScreen::Title, UiScreen::Paused, UiScreen::InRound] {
+                assert_eq!(
+                    action_for_key(screen, arrow, Some(stepper(SettingRow::Theme))),
+                    None,
+                    "{screen:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tab_down_move_forward_and_shift_tab_up_move_back_with_wrap() {
+        assert_eq!(focus_step(KeyCode::Tab, false), Some(Step::Next));
+        assert_eq!(focus_step(KeyCode::ArrowDown, false), Some(Step::Next));
+        assert_eq!(focus_step(KeyCode::Tab, true), Some(Step::Previous));
+        assert_eq!(focus_step(KeyCode::ArrowUp, false), Some(Step::Previous));
+        assert_eq!(focus_step(KeyCode::ArrowLeft, false), None);
+
+        let order: Vec<Entity> = (1..=3)
+            .map(Entity::from_raw_u32)
+            .map(Option::unwrap)
+            .collect();
+        assert_eq!(
+            moved_focus(&order, Some(order[0]), Step::Next),
+            Some(order[1])
+        );
+        assert_eq!(
+            moved_focus(&order, Some(order[2]), Step::Next),
+            Some(order[0])
+        );
+        assert_eq!(
+            moved_focus(&order, Some(order[0]), Step::Previous),
+            Some(order[2])
+        );
+        assert_eq!(moved_focus(&order, None, Step::Previous), Some(order[0]));
+        assert_eq!(moved_focus(&[], None, Step::Next), None);
+    }
+
+    fn focus_app() -> App {
+        let mut app = build_app();
+        app.init_resource::<PlayerSettings>()
+            .init_resource::<SettingsOverlay>()
+            .init_resource::<UiFocus>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<SwingCount>()
+            .add_message::<UiActionRequested>()
+            .add_plugins(GameplayInputPlugin)
+            .add_systems(
+                Startup,
+                (spawn_screens, spawn_settings, assign_focus_order).chain(),
+            )
+            .add_systems(
+                Update,
+                (navigate_focus, map_ui_keys, dispatch_ui_actions)
+                    .chain()
+                    .before(GameRulesSet),
+            )
+            .add_systems(Update, count_swings.after(GameRulesSet));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app
+    }
+
+    #[derive(Resource, Default)]
+    struct SwingCount(usize);
+
+    fn count_swings(mut swings: MessageReader<SwingRequested>, mut count: ResMut<SwingCount>) {
+        count.0 += swings.read().count();
+    }
+
+    fn swings(app: &App) -> usize {
+        app.world().resource::<SwingCount>().0
+    }
+
+    fn state(app: &App) -> RoundState {
+        app.world().resource::<Initialization>().state()
+    }
+
+    fn tap(app: &mut App, keys: &[KeyCode]) {
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        for key in keys {
+            input.press(*key);
+        }
+        app.update();
+        let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        input.release_all();
+        input.clear();
+    }
+
+    /// A click on a menu button: the press `update_buttons` turns into the button's action.
+    fn click(app: &mut App, action: UiAction) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut().write_message(UiActionRequested(action));
+        app.update();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release_all();
+        mouse.clear();
+    }
+
+    fn focused_action(app: &mut App) -> Option<UiAction> {
+        let focused = app.world().resource::<UiFocus>().focused?;
+        app.world()
+            .get::<Focusable>(focused)
+            .map(|stop| stop.action)
+    }
+
+    fn screen_actions(app: &mut App, screen: UiScreen) -> Vec<UiAction> {
+        let world = app.world_mut();
+        let stops: Vec<_> = world
+            .query::<(Entity, &FocusScope, &FocusOrder)>()
+            .iter(world)
+            .map(|(entity, scope, order)| (entity, *scope, *order))
+            .collect();
+        focus_order(screen, stops)
+            .into_iter()
+            .map(|entity| world.get::<Focusable>(entity).unwrap().action)
+            .collect()
+    }
+
+    #[test]
+    fn each_menus_focus_order_matches_the_contract() {
+        let mut app = focus_app();
+        assert_eq!(
+            screen_actions(&mut app, UiScreen::Title),
+            [UiAction::Start, UiAction::OpenSettings]
+        );
+        assert_eq!(
+            screen_actions(&mut app, UiScreen::Paused),
+            [
+                UiAction::Resume,
+                UiAction::Restart,
+                UiAction::OpenSettings,
+                UiAction::Title
+            ]
+        );
+        assert_eq!(
+            screen_actions(&mut app, UiScreen::Results),
+            [UiAction::Start, UiAction::Title]
+        );
+        assert_eq!(
+            screen_actions(&mut app, UiScreen::LoadFailure),
+            [UiAction::Retry]
+        );
+        let mut settings: Vec<UiAction> = SettingRow::ALL
+            .into_iter()
+            .map(|row| {
+                if row.is_stepper() {
+                    stepper(row).action
+                } else {
+                    toggle(row).action
+                }
+            })
+            .collect();
+        settings.extend([UiAction::CloseSettings, UiAction::RestoreDefaults]);
+        assert_eq!(screen_actions(&mut app, UiScreen::Settings), settings);
+    }
+
+    #[test]
+    fn the_primary_action_gets_focus_and_keys_move_it() {
+        let mut app = focus_app();
+        app.update();
+        assert_eq!(focused_action(&mut app), Some(UiAction::Start));
+        assert!(
+            !app.world().resource::<UiFocus>().visible,
+            "no ring before a key press"
+        );
+
+        tap(&mut app, &[KeyCode::Tab]);
+        assert_eq!(focused_action(&mut app), Some(UiAction::OpenSettings));
+        assert!(app.world().resource::<UiFocus>().visible);
+        tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Tab]);
+        assert_eq!(focused_action(&mut app), Some(UiAction::Start));
+        tap(&mut app, &[KeyCode::ArrowUp]);
+        assert_eq!(
+            focused_action(&mut app),
+            Some(UiAction::OpenSettings),
+            "wraps"
+        );
+
+        // Enter activates Settings, whose first row takes focus; Down then Right steps Volume.
+        tap(&mut app, &[KeyCode::Enter]);
+        assert!(app.world().resource::<SettingsOverlay>().open);
+        app.update();
+        assert_eq!(
+            focused_action(&mut app),
+            Some(stepper(SettingRow::Theme).action)
+        );
+        tap(&mut app, &[KeyCode::ArrowDown]);
+        tap(&mut app, &[KeyCode::ArrowRight]);
+        assert_eq!(app.world().resource::<PlayerSettings>().volume_percent, 60);
+        assert_eq!(state(&app), RoundState::Title);
+
+        // Escape returns to Title on its primary action; reopening restores the Volume row.
+        tap(&mut app, &[KeyCode::Escape]);
+        app.update();
+        assert_eq!(focused_action(&mut app), Some(UiAction::Start));
+        click(&mut app, UiAction::OpenSettings);
+        app.update();
+        assert_eq!(
+            focused_action(&mut app),
+            Some(stepper(SettingRow::Volume).action)
+        );
+        assert!(
+            !app.world().resource::<UiFocus>().visible,
+            "a click hides the ring"
+        );
+    }
+
+    fn run_fixed_until(app: &mut App, target: RoundState) {
+        let mut guard = 0;
+        while state(app) != target {
+            app.world_mut().run_schedule(FixedUpdate);
+            guard += 1;
+            assert!(guard < 100_000, "never reached {target:?}");
+        }
+    }
+
+    fn pause_in_flight(app: &mut App) {
+        run_fixed_until(app, RoundState::PitchInFlight);
+        tap(app, &[KeyCode::Escape]);
+        assert_eq!(state(app), RoundState::Paused);
+    }
+
+    #[test]
+    fn starting_or_resuming_by_click_or_space_never_swings() {
+        let mut app = focus_app();
+
+        // Start by Space (focused Start), then Resume by Space and by click mid-pitch.
+        tap(&mut app, &[KeyCode::Space]);
+        assert_eq!(state(&app), RoundState::Ready);
+        pause_in_flight(&mut app);
+        tap(&mut app, &[KeyCode::Space]);
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+        pause_in_flight(&mut app);
+        click(&mut app, UiAction::Resume);
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+        assert_eq!(swings(&app), 0);
+
+        // The counter does see a real swing.
+        tap(&mut app, &[KeyCode::Space]);
+        assert_eq!(swings(&app), 1);
+
+        // Play again by Space and by click from Results.
+        for play_again_by_click in [false, true] {
+            run_fixed_until(&mut app, RoundState::Complete);
+            let before = swings(&app);
+            if play_again_by_click {
+                click(&mut app, UiAction::Start);
+            } else {
+                tap(&mut app, &[KeyCode::Space]);
+            }
+            assert_ne!(state(&app), RoundState::Complete, "play again ran");
+            assert_eq!(swings(&app), before);
+        }
+
+        // Start by click from Title.
+        tap(&mut app, &[KeyCode::Escape]);
+        click(&mut app, UiAction::Title);
+        assert_eq!(state(&app), RoundState::Title);
+        let before = swings(&app);
+        click(&mut app, UiAction::Start);
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(swings(&app), before);
     }
 }

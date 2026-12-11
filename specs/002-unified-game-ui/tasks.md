@@ -187,13 +187,13 @@ then confirm hover and pressed states with the mouse.
 
 ### Tests for User Story 5
 
-- [ ] T053 [P] [US5] Add tests for the remaining `contracts/ui-screens.md` keyboard rows (Tab/Shift+Tab, Up/Down, Left/Right, Space): each menu's focus order matches the contract, the primary action gets initial focus, Left/Right step only a focused stepper, and Enter with nothing focused runs the screen's default action; plus a regression test that activating Resume, Start, or Play again by click (the widget fires on release) or by Space produces zero swings, in `src/presentation/ui/input_map.rs`
+- [X] T053 [P] [US5] Add tests for the remaining `contracts/ui-screens.md` keyboard rows (Tab/Shift+Tab, Up/Down, Left/Right, Space): each menu's focus order matches the contract, the primary action gets initial focus, Left/Right step only a focused stepper, and Enter with nothing focused runs the screen's default action; plus a regression test that activating Resume, Start, or Play again by click (the widget fires on release) or by Space produces zero swings, in `src/presentation/ui/input_map.rs`
 
 ### Implementation for User Story 5
 
-- [ ] T054 [US5] Give every menu panel a `TabGroup`, every action and setting a `TabIndex` in visual order, and initial focus on the primary action, in `src/presentation/ui/screens.rs` and `src/presentation/ui/settings.rs`
-- [ ] T055 [US5] Show the `focus_ring` outline only while `InputFocusVisible` is set, in `src/presentation/ui/widgets.rs`
-- [ ] T056 [US5] Map Up/Down to focus movement and Left/Right to stepping the focused stepper, and make Enter and Space activate the focused action without also producing a swing, in `src/presentation/ui/input_map.rs`
+- [X] T054 [US5] Give every menu panel a `TabGroup`, every action and setting a `TabIndex` in visual order, and initial focus on the primary action, in `src/presentation/ui/screens.rs` and `src/presentation/ui/settings.rs`
+- [X] T055 [US5] Show the `focus_ring` outline only while `InputFocusVisible` is set, in `src/presentation/ui/widgets.rs`
+- [X] T056 [US5] Map Up/Down to focus movement and Left/Right to stepping the focused stepper, and make Enter and Space activate the focused action without also producing a swing, in `src/presentation/ui/input_map.rs`
 - [ ] T057 [US5] Record a keyboard-only walkthrough and a mouse hover and pressed check in every theme in `tests/browser-smoke.md`
 
 **Checkpoint**: All five stories are complete.
