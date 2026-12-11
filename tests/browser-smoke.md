@@ -215,3 +215,27 @@ EARLY (left) to LATE (right); the darker middle band is the ideal zone.
       `derby.settings`): the callout still shows, the meter does not.
 - [ ] Reduced motion on (V): the callout appears at once, with no scale-in.
 - [ ] The callout and meter do not cover the pitch path or the batter at 960x540 and 2560x1440.
+
+## Spec 002 US4: Settings and Themes (T052) - pending
+
+Record browser, version, viewport, and input method. Bundled typefaces are not in yet (T042), so
+every theme uses the built-in face for now.
+
+- [ ] Title and Paused each show a Settings button; it opens the Settings panel, and Back or Esc
+      returns to the screen it came from.
+- [ ] Each of the four themes (Ballpark Scoreboard, TV Broadcast, Clean Minimal, Retro Arcade) looks
+      right on Title, Settings, the in-round HUD, Paused, Results, and the loading page. Broadcast
+      shows a blue left strip on panels and HUD boxes; Arcade shows a hard magenta offset shadow.
+- [ ] The preview (sample scoreboard and IDEAL meter) changes at once with theme and size.
+- [ ] Each interface size (Small, Medium, Large) fits the Settings panel at 960x540 and 1280x720.
+- [ ] Volume steps by 10% with the 10-segment bar, plays the contact sound at the new level, and
+      reads "Muted" when muted (M).
+- [ ] Reduced motion steps Follow system (On/Off), On, Off; Camera shake reads
+      "Off (reduced motion)" while reduced motion is on.
+- [ ] Timing meter Off hides the post-swing meter; the callout stays.
+- [ ] Restore defaults resets every row.
+- [ ] Reload restores every setting; an offline relaunch restores them too.
+- [ ] A spec 001 value (`{"schema_version":1,"sound_enabled":false,"reduced_motion":true}` in
+      `derby.settings`) loads as muted with reduced motion on.
+- [ ] Pause mid-flight, change the theme in Settings, go Back and resume: the pitch number, score,
+      and pitch continue unchanged.

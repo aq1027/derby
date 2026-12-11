@@ -44,8 +44,9 @@
       })();
     </script>
     <style>
-      /* Ballpark Scoreboard tokens, mirrored from src/presentation/theme.rs (parity-tested).
-         Defined on :root so a theme without its own variables falls back to Ballpark. */
+      /* Theme tokens, mirrored from src/presentation/theme.rs (parity-tested). Ballpark is also
+         defined on :root so an unknown theme falls back to it. --page-background, the font stacks,
+         and nothing else here are shell-only. */
       :root,
       [data-theme="ballpark"] {
         --backdrop-dim: #050a1a9e;
@@ -58,17 +59,81 @@
         --focus-ring: #73e0ff;
         --danger: #ff7a73;
         --border-color: #cc9e33;
-        --heading-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --edge-highlight: #cc9e33;
         --radius: 4px;
         --border-width: 2px;
+        --strip-width: 0px;
+        --shadow-offset: 0px;
+        --page-background: #0e1a33;
+        --heading-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      [data-theme="broadcast"] {
+        --backdrop-dim: #0000058c;
+        --surface: #1c1f24e0;
+        --surface-raised: #30333beb;
+        --surface-text: #ffffff;
+        --muted-text: #c7ccd6;
+        --accent: #6bbdff;
+        --accent-text: #0a0f1f;
+        --focus-ring: #ffdb3d;
+        --danger: #ff7373;
+        --border-color: #6b7080;
+        --edge-highlight: #6bbdff;
+        --radius: 0px;
+        --border-width: 1px;
+        --strip-width: 6px;
+        --shadow-offset: 0px;
+        --page-background: #111318;
+        --heading-font: "Arial Narrow", "Roboto Condensed", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      [data-theme="minimal"] {
+        --backdrop-dim: #f5f2eb8c;
+        --surface: #f5f2eb;
+        --surface-raised: #e6e3db;
+        --surface-text: #1a1c1f;
+        --muted-text: #525457;
+        --accent: #1c6b3d;
+        --accent-text: #ffffff;
+        --focus-ring: #0d38b8;
+        --danger: #b31a1f;
+        --border-color: #bdbab3;
+        --edge-highlight: #bdbab3;
+        --radius: 12px;
+        --border-width: 1px;
+        --strip-width: 0px;
+        --shadow-offset: 0px;
+        --page-background: #f5f2eb;
+        --heading-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      [data-theme="arcade"] {
+        --backdrop-dim: #000008b3;
+        --surface: #0a0814;
+        --surface-raised: #1c1430;
+        --surface-text: #ffffff;
+        --muted-text: #c2bde0;
+        --accent: #ff40bf;
+        --accent-text: #0d0014;
+        --focus-ring: #ffff4d;
+        --danger: #ff5959;
+        --border-color: #33f2ff;
+        --edge-highlight: #ff40bf;
+        --radius: 0px;
+        --border-width: 3px;
+        --strip-width: 0px;
+        --shadow-offset: 4px;
+        --page-background: #0a0814;
+        --heading-font: ui-monospace, "Courier New", monospace;
+        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       html,
       body {
         margin: 0;
         width: 100%;
         height: 100%;
-        background: var(--surface);
+        background: var(--page-background);
         color: var(--surface-text);
         font-family: var(--body-font);
       }
@@ -96,6 +161,10 @@
         background: var(--surface-raised);
         border: var(--border-width) solid var(--border-color);
         border-radius: var(--radius);
+        /* Broadcast's left strip and Arcade's hard offset shadow; both are 0 elsewhere. */
+        box-shadow:
+          inset var(--strip-width) 0 0 var(--edge-highlight),
+          var(--shadow-offset) var(--shadow-offset) 0 var(--edge-highlight);
       }
       #loading-heading {
         margin: 0;

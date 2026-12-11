@@ -206,6 +206,45 @@ fn surface_colors(theme: &Theme, role: SurfaceRole) -> (Color, Color) {
     }
 }
 
+/// Theme edge treatments a surface gets: Broadcast's colored left strip and Arcade's hard
+/// offset shadow. Only main surfaces (panels and HUD boxes) carry them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeTreatment {
+    pub strip: f32,
+    pub shadow_offset: f32,
+}
+
+impl EdgeTreatment {
+    /// The shadow to draw; empty when the theme has none, so switching themes clears it.
+    fn shadow(self, theme: &Theme) -> BoxShadow {
+        if self.shadow_offset <= 0.0 {
+            return BoxShadow::default();
+        }
+        let offset = Val::Px(self.shadow_offset);
+        BoxShadow::new(
+            theme.edges.edge_highlight,
+            offset,
+            offset,
+            Val::ZERO,
+            Val::ZERO,
+        )
+    }
+}
+
+pub fn edge_treatment(theme: &Theme, role: SurfaceRole) -> EdgeTreatment {
+    if role == SurfaceRole::Surface {
+        EdgeTreatment {
+            strip: theme.edges.strip_width,
+            shadow_offset: theme.edges.shadow_offset,
+        }
+    } else {
+        EdgeTreatment {
+            strip: 0.0,
+            shadow_offset: 0.0,
+        }
+    }
+}
+
 fn set_if_changed<T: PartialEq>(target: &mut Mut<T>, value: T) {
     if **target != value {
         **target = value;
@@ -216,6 +255,7 @@ type SurfaceQuery<'w, 's> = Query<
     'w,
     's,
     (
+        Entity,
         Ref<'static, SurfaceRole>,
         Option<Ref<'static, SpacingRole>>,
         Option<Ref<'static, SizeRole>>,
@@ -299,6 +339,7 @@ pub struct RoleQueries<'w, 's> {
 /// Applies theme tokens to role-tagged entities when the theme, fonts, or `UiScale` change,
 /// when a role is added or changed, or when a button's state changes.
 pub fn restyle(
+    mut commands: Commands,
     active: Res<ActiveTheme>,
     fonts: Res<GameFonts>,
     ui_scale: Option<Res<UiScale>>,
@@ -328,7 +369,9 @@ pub fn restyle(
         }
     };
 
-    for (role, spacing_role, size_role, mut node, mut background, mut border) in &mut surfaces {
+    for (entity, role, spacing_role, size_role, mut node, mut background, mut border) in
+        &mut surfaces
+    {
         let spacing_changed = spacing_role.as_ref().is_some_and(|role| role.is_changed());
         let size_changed = size_role.as_ref().is_some_and(|role| role.is_changed());
         if !(force || role.is_changed() || spacing_changed || size_changed) {
@@ -346,8 +389,13 @@ pub fn restyle(
             }
         }
         let (fill, edge) = surface_colors(theme, *role);
+        let edges = edge_treatment(theme, *role);
         set_if_changed(&mut background, BackgroundColor(fill));
-        set_if_changed(&mut border, BorderColor::all(edge));
+        let mut border_color = BorderColor::all(edge);
+        if edges.strip > 0.0 {
+            border_color.left = theme.edges.edge_highlight;
+        }
+        set_if_changed(&mut border, border_color);
         let framed = matches!(*role, SurfaceRole::Surface | SurfaceRole::Raised);
         let width = if framed {
             theme.edges.border_width
@@ -360,7 +408,11 @@ pub fn restyle(
             theme.edges.radius
         };
         node.border = UiRect::all(px(width));
+        if edges.strip > 0.0 {
+            node.border.left = px(edges.strip);
+        }
         node.border_radius = BorderRadius::all(px(radius));
+        commands.entity(entity).try_insert(edges.shadow(theme));
     }
 
     for (role, mut node) in &mut spacing {
@@ -522,6 +574,65 @@ mod tests {
         assert_eq!(
             app.world().get::<TextColor>(label).unwrap().0,
             BALLPARK.primary_button.get(ButtonState::Hover).text
+        );
+    }
+
+    #[test]
+    fn broadcast_strip_and_arcade_shadow_follow_the_theme() {
+        let mut app = app();
+        let panel = app
+            .world_mut()
+            .spawn((
+                SurfaceRole::Surface,
+                Node::default(),
+                BackgroundColor::default(),
+                BorderColor::default(),
+            ))
+            .id();
+        let raised = app
+            .world_mut()
+            .spawn((
+                SurfaceRole::Raised,
+                Node::default(),
+                BackgroundColor::default(),
+                BorderColor::default(),
+            ))
+            .id();
+        let shadow = |app: &App, entity| app.world().get::<BoxShadow>(entity).cloned();
+
+        app.world_mut().resource_mut::<ActiveTheme>().0 = ThemeId::Broadcast;
+        app.update();
+        let broadcast = ActiveTheme(ThemeId::Broadcast).tokens();
+        let node = app.world().get::<Node>(panel).unwrap();
+        assert_eq!(node.border.left, Val::Px(broadcast.edges.strip_width));
+        assert_eq!(node.border.right, Val::Px(broadcast.edges.border_width));
+        assert_eq!(
+            app.world().get::<BorderColor>(panel).unwrap().left,
+            broadcast.edges.edge_highlight
+        );
+        assert_eq!(
+            app.world().get::<Node>(raised).unwrap().border.left,
+            Val::Px(broadcast.edges.border_width),
+            "only main surfaces get the strip"
+        );
+        assert!(shadow(&app, panel).unwrap().is_empty());
+
+        app.world_mut().resource_mut::<ActiveTheme>().0 = ThemeId::Arcade;
+        app.update();
+        let arcade = ActiveTheme(ThemeId::Arcade).tokens();
+        let drawn = shadow(&app, panel).unwrap();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].x_offset, Val::Px(arcade.edges.shadow_offset));
+        assert_eq!(drawn[0].blur_radius, Val::ZERO, "a hard shadow");
+        assert_eq!(drawn[0].color, arcade.edges.edge_highlight);
+        assert!(shadow(&app, raised).unwrap().is_empty());
+
+        app.world_mut().resource_mut::<ActiveTheme>().0 = ThemeId::Ballpark;
+        app.update();
+        assert!(shadow(&app, panel).unwrap().is_empty(), "cleared on switch");
+        assert_eq!(
+            app.world().get::<Node>(panel).unwrap().border.left,
+            Val::Px(BALLPARK.edges.border_width)
         );
     }
 

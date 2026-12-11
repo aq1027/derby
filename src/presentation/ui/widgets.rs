@@ -13,7 +13,7 @@ use super::roles::{
     ButtonLabel, ButtonRole, FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone,
 };
 use super::settings::{SettingRow, Step};
-use crate::presentation::theme::{ButtonKind, ButtonState, TypeSize};
+use crate::presentation::theme::{ButtonKind, ButtonState, TypeSize, zones};
 
 /// A pointer- and keyboard-activated control.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,6 +216,11 @@ pub fn stepper<'a>(
         );
         controls.spawn((
             Text::new(value),
+            TextLayout::justify(Justify::Center),
+            Node {
+                min_width: Val::Px(zones::SETTING_VALUE_MIN_WIDTH_PX),
+                ..default()
+            },
             TextRole::body(TextTone::Primary),
             SettingValue(row),
         ));
@@ -276,7 +281,7 @@ pub fn table_row<'a, B: Bundle>(
         SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
         Node {
             flex_direction: FlexDirection::Row,
-            width: Val::Percent(crate::presentation::theme::zones::FULL),
+            width: Val::Percent(zones::FULL),
             ..default()
         },
     );

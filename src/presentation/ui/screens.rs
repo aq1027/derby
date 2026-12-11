@@ -186,7 +186,7 @@ fn cell_tone(column: usize, timing: Option<TimingKind>) -> TextTone {
 
 /// The shared menu frame: a full-screen `backdrop_dim` holding a centered panel with a heading.
 /// `body` fills the panel below the heading; finish it with [`action_row`].
-fn menu_frame(
+pub(super) fn menu_frame(
     commands: &mut Commands,
     screen: UiScreen,
     heading: &str,
@@ -236,7 +236,7 @@ fn menu_frame(
 }
 
 /// A row of buttons; the first action is primary, the rest secondary.
-fn action_row(parent: &mut ChildSpawnerCommands, actions: &[(&str, UiAction)]) {
+pub(super) fn action_row(parent: &mut ChildSpawnerCommands, actions: &[(&str, UiAction)]) {
     widgets::panel(
         parent,
         SurfaceRole::Clear,
@@ -308,7 +308,13 @@ fn spawn_title(commands: &mut Commands) {
             );
             controls_list(panel, UiScreen::Title);
             widgets::text(panel, SCORING_RULE, TextRole::body(TextTone::Muted));
-            action_row(panel, &[("Start", UiAction::Start)]);
+            action_row(
+                panel,
+                &[
+                    ("Start", UiAction::Start),
+                    ("Settings", UiAction::OpenSettings),
+                ],
+            );
         },
     );
 }
@@ -332,6 +338,7 @@ fn spawn_paused(commands: &mut Commands) {
                 &[
                     ("Resume", UiAction::Resume),
                     ("Restart", UiAction::Restart),
+                    ("Settings", UiAction::OpenSettings),
                     ("Title", UiAction::Title),
                 ],
             );
@@ -790,6 +797,14 @@ mod tests {
         ] {
             assert!(actions.contains(&action), "{action:?}");
         }
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| **action == UiAction::OpenSettings)
+                .count(),
+            2,
+            "Settings on Title and Paused"
+        );
         let cells = world.query::<&ResultsCell>().iter(world).count();
         assert_eq!(cells, RESULTS_ROWS * 5);
     }

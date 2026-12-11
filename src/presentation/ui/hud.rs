@@ -425,6 +425,63 @@ fn spawn_callout(commands: &mut Commands) {
         });
 }
 
+/// The meter track: a raised bar with the ideal band and one marker, which starts centered in
+/// the band. `tag` goes on every entity and `marker` on the marker only, so the Settings preview
+/// can draw the same meter without the HUD's live components.
+pub fn meter_track<T: Bundle + Clone>(
+    parent: &mut ChildSpawnerCommands,
+    tag: T,
+    marker: impl Bundle,
+) {
+    widgets::panel(
+        parent,
+        SurfaceRole::Raised,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            width: Val::Percent(zones::FULL),
+            ..default()
+        },
+    )
+    .insert((
+        tag.clone(),
+        SizeRole {
+            width: None,
+            height: Some(SpaceSize::Sm),
+        },
+    ))
+    .with_children(|track| {
+        widgets::panel(
+            track,
+            SurfaceRole::Surface,
+            SpacingRole::gap(SpaceSize::Xs),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(zones::HALF * (1.0 - IDEAL_BAND)),
+                width: Val::Percent(zones::FULL * IDEAL_BAND),
+                height: Val::Percent(zones::FULL),
+                ..default()
+            },
+        )
+        .insert(tag.clone());
+        track.spawn((
+            tag,
+            marker,
+            MarkerRole {
+                kind: TimingKind::Ideal,
+                shape: MarkerShape::of(TimingKind::Ideal),
+            },
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(zones::HALF),
+                top: Val::Percent(zones::HALF),
+                ..default()
+            },
+            BackgroundColor::default(),
+            UiTransform::IDENTITY,
+        ));
+    });
+}
+
 fn spawn_meter(commands: &mut Commands) {
     commands
         .spawn((
@@ -463,53 +520,7 @@ fn spawn_meter(commands: &mut Commands) {
                 )
                 .insert(HudElement)
                 .with_children(|wrapper| {
-                    widgets::panel(
-                        wrapper,
-                        SurfaceRole::Raised,
-                        SpacingRole::gap(SpaceSize::Xs),
-                        Node {
-                            width: Val::Percent(zones::FULL),
-                            ..default()
-                        },
-                    )
-                    .insert((
-                        HudElement,
-                        SizeRole {
-                            width: None,
-                            height: Some(SpaceSize::Sm),
-                        },
-                    ))
-                    .with_children(|track| {
-                        widgets::panel(
-                            track,
-                            SurfaceRole::Surface,
-                            SpacingRole::gap(SpaceSize::Xs),
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Percent(zones::HALF * (1.0 - IDEAL_BAND)),
-                                width: Val::Percent(zones::FULL * IDEAL_BAND),
-                                height: Val::Percent(zones::FULL),
-                                ..default()
-                            },
-                        )
-                        .insert(HudElement);
-                        track.spawn((
-                            HudElement,
-                            MeterMarker,
-                            MarkerRole {
-                                kind: TimingKind::Ideal,
-                                shape: MarkerShape::of(TimingKind::Ideal),
-                            },
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: Val::Percent(zones::HALF),
-                                top: Val::Percent(zones::HALF),
-                                ..default()
-                            },
-                            BackgroundColor::default(),
-                            UiTransform::IDENTITY,
-                        ));
-                    });
+                    meter_track(wrapper, HudElement, MeterMarker);
                 });
                 widgets::panel(
                     meter,

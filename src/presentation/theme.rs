@@ -179,6 +179,8 @@ pub struct Edges {
     /// Keyboard focus outline width; at least 2 px in every theme.
     pub focus_ring_width: f32,
     pub border_color: Color,
+    /// Color of the edge strip or offset shadow; unused when both widths are 0.
+    pub edge_highlight: Color,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -258,17 +260,13 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The token set for `id`, or Ballpark for a theme whose tokens are not implemented yet, so a
-    /// saved theme always renders.
+    /// The token set for `id`. Every [`ThemeId`] has one, so a saved theme always renders.
     pub fn get(id: ThemeId) -> &'static Theme {
-        Self::lookup(id).unwrap_or(&BALLPARK)
-    }
-
-    /// The token set for `id` if that theme is implemented.
-    pub fn lookup(id: ThemeId) -> Option<&'static Theme> {
         match id {
-            ThemeId::Ballpark => Some(&BALLPARK),
-            ThemeId::Broadcast | ThemeId::Minimal | ThemeId::Arcade => None,
+            ThemeId::Ballpark => &BALLPARK,
+            ThemeId::Broadcast => &BROADCAST,
+            ThemeId::Minimal => &MINIMAL,
+            ThemeId::Arcade => &ARCADE,
         }
     }
 
@@ -305,6 +303,11 @@ pub mod zones {
     pub const RESULTS_TABLE_WIDTH: f32 = 68.0;
     /// Results table columns (`# | Timing | Result | Distance | Points`), as shares of a row.
     pub const RESULTS_COLUMNS: [f32; 5] = [10.0, 22.0, 28.0, 22.0, 18.0];
+    /// Settings rows column and live preview column, as shares of the panel's content row.
+    pub const SETTINGS_ROWS_WIDTH: f32 = 60.0;
+    pub const SETTINGS_PREVIEW_WIDTH: f32 = 40.0;
+    /// Room for the longest stepper value ("Ballpark Scoreboard") so arrows never jump.
+    pub const SETTING_VALUE_MIN_WIDTH_PX: f32 = 210.0;
 }
 
 /// `UiScale` reference height and limits (research R7).
@@ -398,6 +401,7 @@ pub const BALLPARK: Theme = Theme {
         shadow_offset: 0.0,
         focus_ring_width: 3.0,
         border_color: BALLPARK_FRAME,
+        edge_highlight: BALLPARK_FRAME,
     },
     primary_button: ButtonStates {
         default: ButtonColors {
@@ -424,6 +428,351 @@ pub const BALLPARK: Theme = Theme {
     },
     secondary_button: BALLPARK_CONTROL,
     control: BALLPARK_CONTROL,
+};
+
+const BROADCAST_BAR: Color = Color::srgba(0.11, 0.12, 0.14, 0.88);
+const BROADCAST_BAR_RAISED: Color = Color::srgba(0.19, 0.20, 0.23, 0.92);
+const BROADCAST_TEXT: Color = Color::srgb(1.0, 1.0, 1.0);
+const BROADCAST_MUTED: Color = Color::srgb(0.78, 0.80, 0.84);
+const BROADCAST_BLUE: Color = Color::srgb(0.42, 0.74, 1.0);
+const BROADCAST_INK: Color = Color::srgb(0.04, 0.06, 0.12);
+const BROADCAST_RED: Color = Color::srgb(0.86, 0.16, 0.20);
+const BROADCAST_FOCUS: Color = Color::srgb(1.0, 0.86, 0.24);
+const BROADCAST_EDGE: Color = Color::srgb(0.42, 0.44, 0.50);
+const BROADCAST_DISABLED: ButtonColors = ButtonColors {
+    background: Color::srgb(0.24, 0.25, 0.28),
+    text: Color::srgb(0.74, 0.75, 0.78),
+    border: Color::srgb(0.32, 0.33, 0.36),
+};
+const BROADCAST_CONTROL: ButtonStates = ButtonStates {
+    default: ButtonColors {
+        background: Color::srgb(0.17, 0.18, 0.21),
+        text: BROADCAST_TEXT,
+        border: BROADCAST_EDGE,
+    },
+    hover: ButtonColors {
+        background: Color::srgb(0.25, 0.27, 0.31),
+        text: BROADCAST_TEXT,
+        border: BROADCAST_BLUE,
+    },
+    pressed: ButtonColors {
+        background: Color::srgb(0.08, 0.09, 0.11),
+        text: BROADCAST_TEXT,
+        border: BROADCAST_BLUE,
+    },
+    focused: ButtonColors {
+        background: Color::srgb(0.17, 0.18, 0.21),
+        text: BROADCAST_TEXT,
+        border: BROADCAST_FOCUS,
+    },
+    disabled: BROADCAST_DISABLED,
+};
+
+/// TV Broadcast: translucent charcoal bars, white text, a blue left strip, square corners.
+pub const BROADCAST: Theme = Theme {
+    id: ThemeId::Broadcast,
+    palette: Palette {
+        backdrop_dim: Color::srgba(0.0, 0.0, 0.02, 0.55),
+        surface: BROADCAST_BAR,
+        surface_raised: BROADCAST_BAR_RAISED,
+        surface_text: BROADCAST_TEXT,
+        muted_text: BROADCAST_MUTED,
+        accent: BROADCAST_BLUE,
+        accent_text: BROADCAST_INK,
+        focus_ring: BROADCAST_FOCUS,
+        danger: Color::srgb(1.0, 0.45, 0.45),
+        timing: TimingColors {
+            early: Color::srgb(0.50, 0.80, 1.0),
+            ideal: Color::srgb(0.45, 0.95, 0.55),
+            late: Color::srgb(1.0, 0.70, 0.35),
+            foul: Color::srgb(0.84, 0.84, 0.86),
+            miss: Color::srgb(1.0, 0.60, 0.65),
+            home_run: Color::srgb(1.0, 0.90, 0.35),
+        },
+    },
+    type_tokens: TypeTokens {
+        heading_font: FontFace::Condensed,
+        body_font: FontFace::Default,
+        numeral_font: FontFace::Condensed,
+        sizes: TypeScale {
+            display: 68.0,
+            heading: 42.0,
+            title: 28.0,
+            body: 20.0,
+            caption: 15.0,
+        },
+    },
+    space: Space {
+        xs: 4.0,
+        sm: 8.0,
+        md: 12.0,
+        lg: 18.0,
+        xl: 28.0,
+    },
+    edges: Edges {
+        radius: 0.0,
+        border_width: 1.0,
+        strip_width: 6.0,
+        shadow_offset: 0.0,
+        focus_ring_width: 3.0,
+        border_color: BROADCAST_EDGE,
+        edge_highlight: BROADCAST_BLUE,
+    },
+    primary_button: ButtonStates {
+        default: ButtonColors {
+            background: BROADCAST_RED,
+            text: BROADCAST_TEXT,
+            border: BROADCAST_RED,
+        },
+        hover: ButtonColors {
+            background: Color::srgb(0.72, 0.10, 0.14),
+            text: BROADCAST_TEXT,
+            border: Color::srgb(1.0, 0.55, 0.55),
+        },
+        pressed: ButtonColors {
+            background: Color::srgb(0.54, 0.06, 0.10),
+            text: BROADCAST_TEXT,
+            border: Color::srgb(0.40, 0.04, 0.06),
+        },
+        focused: ButtonColors {
+            background: BROADCAST_RED,
+            text: BROADCAST_TEXT,
+            border: BROADCAST_FOCUS,
+        },
+        disabled: BROADCAST_DISABLED,
+    },
+    secondary_button: BROADCAST_CONTROL,
+    control: BROADCAST_CONTROL,
+};
+
+const MINIMAL_CARD: Color = Color::srgb(0.96, 0.95, 0.92);
+const MINIMAL_CARD_RAISED: Color = Color::srgb(0.90, 0.89, 0.86);
+const MINIMAL_TEXT: Color = Color::srgb(0.10, 0.11, 0.12);
+const MINIMAL_MUTED: Color = Color::srgb(0.32, 0.33, 0.34);
+const MINIMAL_GREEN: Color = Color::srgb(0.11, 0.42, 0.24);
+const MINIMAL_ON_GREEN: Color = Color::srgb(1.0, 1.0, 1.0);
+const MINIMAL_FOCUS: Color = Color::srgb(0.05, 0.22, 0.72);
+const MINIMAL_HAIRLINE: Color = Color::srgb(0.74, 0.73, 0.70);
+const MINIMAL_DISABLED: ButtonColors = ButtonColors {
+    background: Color::srgb(0.86, 0.86, 0.85),
+    text: Color::srgb(0.34, 0.34, 0.34),
+    border: Color::srgb(0.80, 0.80, 0.79),
+};
+const MINIMAL_CONTROL: ButtonStates = ButtonStates {
+    default: ButtonColors {
+        background: Color::srgb(1.0, 1.0, 1.0),
+        text: MINIMAL_TEXT,
+        border: MINIMAL_HAIRLINE,
+    },
+    hover: ButtonColors {
+        background: Color::srgb(0.93, 0.95, 0.93),
+        text: MINIMAL_TEXT,
+        border: MINIMAL_GREEN,
+    },
+    pressed: ButtonColors {
+        background: Color::srgb(0.84, 0.89, 0.85),
+        text: MINIMAL_TEXT,
+        border: MINIMAL_GREEN,
+    },
+    focused: ButtonColors {
+        background: Color::srgb(1.0, 1.0, 1.0),
+        text: MINIMAL_TEXT,
+        border: MINIMAL_FOCUS,
+    },
+    disabled: MINIMAL_DISABLED,
+};
+
+/// Clean Minimal: light warm-grey cards, near-black text, field-green accent, rounded corners,
+/// and the built-in face.
+pub const MINIMAL: Theme = Theme {
+    id: ThemeId::Minimal,
+    palette: Palette {
+        backdrop_dim: Color::srgba(0.96, 0.95, 0.92, 0.55),
+        surface: MINIMAL_CARD,
+        surface_raised: MINIMAL_CARD_RAISED,
+        surface_text: MINIMAL_TEXT,
+        muted_text: MINIMAL_MUTED,
+        accent: MINIMAL_GREEN,
+        accent_text: MINIMAL_ON_GREEN,
+        focus_ring: MINIMAL_FOCUS,
+        danger: Color::srgb(0.70, 0.10, 0.12),
+        timing: TimingColors {
+            early: Color::srgb(0.10, 0.33, 0.68),
+            ideal: Color::srgb(0.08, 0.42, 0.20),
+            late: Color::srgb(0.62, 0.26, 0.0),
+            foul: Color::srgb(0.36, 0.36, 0.38),
+            miss: Color::srgb(0.70, 0.10, 0.15),
+            home_run: Color::srgb(0.50, 0.33, 0.0),
+        },
+    },
+    type_tokens: TypeTokens {
+        heading_font: FontFace::Default,
+        body_font: FontFace::Default,
+        numeral_font: FontFace::Default,
+        sizes: TypeScale {
+            display: 60.0,
+            heading: 38.0,
+            title: 26.0,
+            body: 20.0,
+            caption: 15.0,
+        },
+    },
+    space: Space {
+        xs: 4.0,
+        sm: 8.0,
+        md: 14.0,
+        lg: 22.0,
+        xl: 34.0,
+    },
+    edges: Edges {
+        radius: 12.0,
+        border_width: 1.0,
+        strip_width: 0.0,
+        shadow_offset: 0.0,
+        focus_ring_width: 2.0,
+        border_color: MINIMAL_HAIRLINE,
+        edge_highlight: MINIMAL_HAIRLINE,
+    },
+    primary_button: ButtonStates {
+        default: ButtonColors {
+            background: MINIMAL_GREEN,
+            text: MINIMAL_ON_GREEN,
+            border: MINIMAL_GREEN,
+        },
+        hover: ButtonColors {
+            background: Color::srgb(0.08, 0.34, 0.19),
+            text: MINIMAL_ON_GREEN,
+            border: Color::srgb(0.06, 0.28, 0.15),
+        },
+        pressed: ButtonColors {
+            background: Color::srgb(0.05, 0.25, 0.13),
+            text: MINIMAL_ON_GREEN,
+            border: Color::srgb(0.04, 0.18, 0.10),
+        },
+        focused: ButtonColors {
+            background: MINIMAL_GREEN,
+            text: MINIMAL_ON_GREEN,
+            border: MINIMAL_FOCUS,
+        },
+        disabled: MINIMAL_DISABLED,
+    },
+    secondary_button: MINIMAL_CONTROL,
+    control: MINIMAL_CONTROL,
+};
+
+const ARCADE_PANEL: Color = Color::srgb(0.04, 0.03, 0.08);
+const ARCADE_PANEL_RAISED: Color = Color::srgb(0.11, 0.08, 0.19);
+const ARCADE_TEXT: Color = Color::srgb(1.0, 1.0, 1.0);
+const ARCADE_MUTED: Color = Color::srgb(0.76, 0.74, 0.88);
+const ARCADE_MAGENTA: Color = Color::srgb(1.0, 0.25, 0.75);
+const ARCADE_CYAN: Color = Color::srgb(0.20, 0.95, 1.0);
+const ARCADE_INK: Color = Color::srgb(0.05, 0.0, 0.08);
+const ARCADE_FOCUS: Color = Color::srgb(1.0, 1.0, 0.30);
+const ARCADE_DISABLED: ButtonColors = ButtonColors {
+    background: Color::srgb(0.18, 0.16, 0.24),
+    text: Color::srgb(0.70, 0.68, 0.78),
+    border: Color::srgb(0.30, 0.28, 0.38),
+};
+const ARCADE_CONTROL: ButtonStates = ButtonStates {
+    default: ButtonColors {
+        background: ARCADE_PANEL_RAISED,
+        text: ARCADE_TEXT,
+        border: ARCADE_CYAN,
+    },
+    hover: ButtonColors {
+        background: Color::srgb(0.18, 0.12, 0.32),
+        text: ARCADE_TEXT,
+        border: ARCADE_MAGENTA,
+    },
+    pressed: ButtonColors {
+        background: ARCADE_PANEL,
+        text: ARCADE_CYAN,
+        border: ARCADE_MAGENTA,
+    },
+    focused: ButtonColors {
+        background: ARCADE_PANEL_RAISED,
+        text: ARCADE_TEXT,
+        border: ARCADE_FOCUS,
+    },
+    disabled: ARCADE_DISABLED,
+};
+
+/// Retro Arcade: near-black panels with a hard offset shadow, neon magenta and cyan, square
+/// borders, and a pixel face.
+pub const ARCADE: Theme = Theme {
+    id: ThemeId::Arcade,
+    palette: Palette {
+        backdrop_dim: Color::srgba(0.0, 0.0, 0.03, 0.70),
+        surface: ARCADE_PANEL,
+        surface_raised: ARCADE_PANEL_RAISED,
+        surface_text: ARCADE_TEXT,
+        muted_text: ARCADE_MUTED,
+        accent: ARCADE_MAGENTA,
+        accent_text: ARCADE_INK,
+        focus_ring: ARCADE_FOCUS,
+        danger: Color::srgb(1.0, 0.35, 0.35),
+        timing: TimingColors {
+            early: ARCADE_CYAN,
+            ideal: Color::srgb(0.30, 1.0, 0.40),
+            late: Color::srgb(1.0, 0.60, 0.15),
+            foul: Color::srgb(0.80, 0.78, 0.90),
+            miss: Color::srgb(1.0, 0.40, 0.50),
+            home_run: Color::srgb(1.0, 0.95, 0.20),
+        },
+    },
+    type_tokens: TypeTokens {
+        heading_font: FontFace::Pixel,
+        body_font: FontFace::Default,
+        numeral_font: FontFace::Pixel,
+        sizes: TypeScale {
+            display: 56.0,
+            heading: 34.0,
+            title: 24.0,
+            body: 19.0,
+            caption: 14.0,
+        },
+    },
+    space: Space {
+        xs: 4.0,
+        sm: 8.0,
+        md: 12.0,
+        lg: 20.0,
+        xl: 30.0,
+    },
+    edges: Edges {
+        radius: 0.0,
+        border_width: 3.0,
+        strip_width: 0.0,
+        shadow_offset: 4.0,
+        focus_ring_width: 3.0,
+        border_color: ARCADE_CYAN,
+        edge_highlight: ARCADE_MAGENTA,
+    },
+    primary_button: ButtonStates {
+        default: ButtonColors {
+            background: ARCADE_MAGENTA,
+            text: ARCADE_INK,
+            border: ARCADE_MAGENTA,
+        },
+        hover: ButtonColors {
+            background: Color::srgb(1.0, 0.48, 0.85),
+            text: ARCADE_INK,
+            border: ARCADE_CYAN,
+        },
+        pressed: ButtonColors {
+            background: Color::srgb(0.55, 0.05, 0.40),
+            text: ARCADE_TEXT,
+            border: ARCADE_MAGENTA,
+        },
+        focused: ButtonColors {
+            background: ARCADE_MAGENTA,
+            text: ARCADE_INK,
+            border: ARCADE_FOCUS,
+        },
+        disabled: ARCADE_DISABLED,
+    },
+    secondary_button: ARCADE_CONTROL,
+    control: ARCADE_CONTROL,
 };
 
 /// The theme the interface is drawn with; kept in sync with `PlayerSettings.theme`.
@@ -473,6 +822,14 @@ pub fn css_variables(theme: &Theme) -> Vec<(&'static str, String)> {
         ("--focus-ring", css_hex(palette.focus_ring)),
         ("--danger", css_hex(palette.danger)),
         ("--border-color", css_hex(theme.edges.border_color)),
+        ("--edge-highlight", css_hex(theme.edges.edge_highlight)),
+        ("--radius", format!("{}px", theme.edges.radius)),
+        ("--border-width", format!("{}px", theme.edges.border_width)),
+        ("--strip-width", format!("{}px", theme.edges.strip_width)),
+        (
+            "--shadow-offset",
+            format!("{}px", theme.edges.shadow_offset),
+        ),
     ]
 }
 
@@ -534,9 +891,8 @@ mod tests {
     const NORMAL_TEXT: f32 = 4.5;
     const LARGE_TEXT_OR_SHAPE: f32 = 3.0;
 
-    /// Themes with their own tokens; T044 extends this to all four.
     fn implemented_themes() -> Vec<&'static Theme> {
-        ThemeId::ALL.into_iter().filter_map(Theme::lookup).collect()
+        ThemeId::ALL.into_iter().map(Theme::get).collect()
     }
 
     /// The custom properties declared in the first CSS rule whose selector list contains
@@ -563,11 +919,17 @@ mod tests {
     }
 
     #[test]
-    fn web_shell_ballpark_variables_match_the_tokens() {
+    fn web_shell_variables_match_the_tokens_for_every_theme() {
         let html = include_str!("../../web/index.html");
-        for selector in [":root", "[data-theme=\"ballpark\"]"] {
+        let mut rules = vec![(":root".to_owned(), &BALLPARK)];
+        for theme in implemented_themes() {
+            let selector = format!("[data-theme=\"{}\"]", theme.id.storage_name());
+            rules.push((selector, theme));
+        }
+        for (selector, theme) in rules {
+            let selector = selector.as_str();
             let declared = css_rule(html, selector);
-            for (name, value) in css_variables(&BALLPARK) {
+            for (name, value) in css_variables(theme) {
                 let found = declared
                     .iter()
                     .find(|(declared_name, _)| declared_name == name)
@@ -594,13 +956,21 @@ mod tests {
     }
 
     #[test]
-    fn unimplemented_themes_fall_back_to_ballpark() {
-        for id in ThemeId::ALL {
-            match Theme::lookup(id) {
-                Some(theme) => assert_eq!(Theme::get(id), theme),
-                None => assert_eq!(Theme::get(id).id, ThemeId::Ballpark, "{id:?}"),
+    fn all_four_themes_are_implemented_and_distinct() {
+        let themes = implemented_themes();
+        assert_eq!(themes.len(), 4);
+        for (index, theme) in themes.iter().enumerate() {
+            assert_eq!(theme.id, ThemeId::ALL[index]);
+            for other in &themes[index + 1..] {
+                assert_ne!(theme.palette, other.palette, "{:?}", theme.id);
             }
         }
+        assert_eq!(
+            Theme::get(ThemeId::Minimal).type_tokens.heading_font,
+            FontFace::Default
+        );
+        assert!(Theme::get(ThemeId::Broadcast).edges.strip_width > 0.0);
+        assert!(Theme::get(ThemeId::Arcade).edges.shadow_offset > 0.0);
     }
 
     #[test]
@@ -660,6 +1030,8 @@ mod tests {
                 for (name, text) in [
                     ("surface_text", palette.surface_text),
                     ("muted_text", palette.muted_text),
+                    // Accent is also text: the controls list keys and scoreboard numerals.
+                    ("accent", palette.accent),
                 ] {
                     let ratio = min_contrast_on(theme, text, surface);
                     assert!(ratio >= NORMAL_TEXT, "{:?} {name}: {ratio:.2}", theme.id);

@@ -98,6 +98,7 @@ impl Plugin for GameplayAnimationPlugin {
             Update,
             (
                 emit_sound_cues,
+                preview_volume_change,
                 silence_active_sounds_when_muted,
                 play_sound_cues,
             )
@@ -311,6 +312,20 @@ pub(crate) fn emit_sound_cues(
     tracker.previous_results = results;
 }
 
+/// Plays the contact cue at the new level whenever volume changes, so the player hears the step
+/// they chose. Muted or 0% plays nothing, because `play_sound_cues` drops silent cues.
+pub(crate) fn preview_volume_change(
+    settings: Res<PlayerSettings>,
+    mut previous: Local<Option<u8>>,
+    mut sound_writer: MessageWriter<PlaySound>,
+) {
+    let volume = settings.volume_percent;
+    if previous.is_some_and(|before| before != volume) {
+        sound_writer.write(PlaySound(SoundCue::Contact));
+    }
+    *previous = Some(volume);
+}
+
 fn silence_active_sounds_when_muted(
     mut commands: Commands,
     settings: Res<PlayerSettings>,
@@ -454,6 +469,48 @@ mod tests {
         app.world_mut().write_message(PlaySound(SoundCue::Pitch));
         app.update();
         assert_eq!(query.iter(app.world()).count(), 2, "0% plays nothing");
+    }
+
+    #[test]
+    fn volume_changes_preview_the_contact_cue_at_the_new_level() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<PlayerSettings>();
+        app.insert_resource(GameAssets {
+            sounds: vec![(SoundCue::Contact, Handle::default())],
+        });
+        app.add_message::<PlaySound>();
+        app.add_systems(
+            Update,
+            (super::preview_volume_change, play_sound_cues).chain(),
+        );
+        let mut playback = app.world_mut().query::<&PlaybackSettings>();
+        app.update();
+        assert_eq!(
+            playback.iter(app.world()).count(),
+            0,
+            "no cue on first load"
+        );
+
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .volume_percent = 70;
+        app.update();
+        let levels: Vec<f32> = playback
+            .iter(app.world())
+            .map(|settings| settings.volume.to_linear())
+            .collect();
+        assert_eq!(levels.len(), 1);
+        assert!((levels[0] - 0.14).abs() < 1e-6, "played at the new 70%");
+
+        app.update();
+        assert_eq!(playback.iter(app.world()).count(), 1, "once per change");
+
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        settings.sound_enabled = false;
+        settings.volume_percent = 80;
+        app.update();
+        assert_eq!(playback.iter(app.world()).count(), 1, "muted stays silent");
     }
 
     #[test]

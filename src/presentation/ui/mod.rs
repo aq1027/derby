@@ -148,6 +148,7 @@ impl Plugin for GameplayUiPlugin {
                 hud::spawn_hud,
                 hud::spawn_result_feedback,
                 screens::spawn_screens,
+                settings::spawn_settings,
             ),
         );
         app.add_systems(
@@ -167,6 +168,7 @@ impl Plugin for GameplayUiPlugin {
                 hud::update_result_feedback,
                 screens::update_screens,
                 screens::update_results_table,
+                settings::update_settings_panel,
                 restyle,
             )
                 .chain()
