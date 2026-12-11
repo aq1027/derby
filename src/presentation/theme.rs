@@ -25,6 +25,21 @@ pub enum FontFace {
     Pixel,
 }
 
+impl FontFace {
+    /// Faces that come from a bundled file; `Default` is Bevy's built-in font.
+    pub const BUNDLED: [FontFace; 3] = [FontFace::Display, FontFace::Condensed, FontFace::Pixel];
+
+    /// Bundled file under `assets/`, or `None` for the built-in face (see `assets/README.md`).
+    pub fn asset_path(self) -> Option<&'static str> {
+        match self {
+            FontFace::Default => None,
+            FontFace::Display => Some("fonts/BebasNeue-Regular-subset.ttf"),
+            FontFace::Condensed => Some("fonts/BarlowCondensed-SemiBold-subset.ttf"),
+            FontFace::Pixel => Some("fonts/DerbyPixel-Regular-subset.ttf"),
+        }
+    }
+}
+
 /// Runtime font handles for each [`FontFace`]. Until bundled typefaces load, every face uses
 /// Bevy's built-in font.
 #[derive(Resource, Debug, Clone, Default)]
@@ -35,6 +50,21 @@ pub struct GameFonts {
 }
 
 impl GameFonts {
+    /// Fills the handles for loaded bundled faces.
+    pub fn from_handles(handles: &[(FontFace, Handle<Font>)]) -> Self {
+        let handle = |face| {
+            handles
+                .iter()
+                .find(|(candidate, _)| *candidate == face)
+                .map(|(_, handle)| handle.clone())
+        };
+        Self {
+            display: handle(FontFace::Display),
+            condensed: handle(FontFace::Condensed),
+            pixel: handle(FontFace::Pixel),
+        }
+    }
+
     pub fn source(&self, face: FontFace) -> FontSource {
         let handle = match face {
             FontFace::Default => None,
@@ -936,6 +966,58 @@ mod tests {
                     .unwrap_or_else(|| panic!("{selector} lacks {name}"));
                 assert_eq!(found.1, value, "{selector} {name}");
             }
+        }
+    }
+
+    #[test]
+    fn every_bundled_face_has_a_small_file_and_a_handle() {
+        /// Research R4: each subset is at most 40 KB.
+        const MAX_SUBSET_BYTES: u64 = 40 * 1024;
+        assert_eq!(FontFace::Default.asset_path(), None);
+        let mut handles = Vec::new();
+        for face in FontFace::BUNDLED {
+            let path = face.asset_path().expect("bundled faces have files");
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path);
+            let bytes = std::fs::metadata(&file)
+                .unwrap_or_else(|_| panic!("{face:?}: {} missing", file.display()))
+                .len();
+            assert!(bytes <= MAX_SUBSET_BYTES, "{face:?} is {bytes} bytes");
+            handles.push((face, Handle::<Font>::default()));
+        }
+        let fonts = GameFonts::from_handles(&handles);
+        assert!(fonts.display.is_some() && fonts.condensed.is_some() && fonts.pixel.is_some());
+        assert!(
+            GameFonts::from_handles(&[]).display.is_none(),
+            "built-in face until loaded"
+        );
+        for theme in implemented_themes() {
+            let faces = [
+                theme.type_tokens.heading_font,
+                theme.type_tokens.body_font,
+                theme.type_tokens.numeral_font,
+            ];
+            for face in faces {
+                assert!(face == FontFace::Default || FontFace::BUNDLED.contains(&face));
+            }
+        }
+    }
+
+    #[test]
+    fn web_shell_declares_and_precaches_every_bundled_face() {
+        let html = include_str!("../../web/index.html");
+        let worker = include_str!("../../web/service-worker.js");
+        for face in FontFace::BUNDLED {
+            let path = face.asset_path().unwrap();
+            assert!(
+                html.contains(&format!("url(\"assets/{path}\")")),
+                "@font-face for {path}"
+            );
+            assert!(
+                worker.contains(&format!("\"./assets/{path}\"")),
+                "service worker precaches {path}"
+            );
         }
     }
 

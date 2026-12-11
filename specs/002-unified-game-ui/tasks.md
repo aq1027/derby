@@ -161,18 +161,16 @@ the round resumes unchanged.
 
 ### Implementation for User Story 4
 
-- [ ] T042 [US4] With the project owner's approval for each download, fetch and subset up to three SIL Open Font License typefaces (research.md R4, at most 40 KB each) into `assets/fonts/`, and record source URL, license, and subset command for each in `assets/README.md`
-- [ ] T043 [US4] Preload the typefaces with the other game assets so they gate Loading → Title, and fill the `GameFonts` resource that maps each data-model.md `FontFace` to its handle, in `src/app.rs`
+- [X] T042 [US4] With the project owner's approval for each download, fetch and subset up to three SIL Open Font License typefaces (research.md R4, at most 40 KB each) into `assets/fonts/`, and record source URL, license, and subset command for each in `assets/README.md`
+- [X] T043 [US4] Preload the typefaces with the other game assets so they gate Loading → Title, and fill the `GameFonts` resource that maps each data-model.md `FontFace` to its handle, in `src/app.rs`
 - [X] T044 [US4] Add the TV Broadcast, Clean Minimal, and Retro Arcade token sets with their `FontFace` choices, and extend the T007 theme list to all four, in `src/presentation/theme.rs`
 - [X] T045 [US4] Support the Broadcast edge strip and Arcade hard offset shadow edge treatments in the restyle system in `src/presentation/ui/roles.rs`
 - [X] T046 [US4] Build the Settings panel per `contracts/ui-screens.md` (theme, volume with 10-segment bar, interface size, reduced motion, camera shake, timing meter, Back, Restore defaults) with immediate apply in `src/presentation/ui/settings.rs`
 - [X] T047 [US4] Add the live preview (sample scoreboard and an IDEAL sample meter) to the Settings panel in `src/presentation/ui/settings.rs`
 - [X] T048 [US4] Add a Settings action to the Title and Paused panels that opens the overlay with the right `SettingsOverlay.return_to`, in `src/presentation/ui/screens.rs`
 - [X] T049 [US4] Play the contact cue at the new level when volume changes in settings, unless muted, in `src/presentation/animation.rs`
-- [ ] T050 [US4] Add CSS custom properties and `@font-face` rules for all four themes to `web/index.html`, and extend the T026 parity test to every theme in `src/presentation/theme.rs`
-  - Partial: CSS custom properties for all four themes and the all-theme parity test are done;
-    the `@font-face` rules wait on the T042 font files.
-- [ ] T051 [US4] Add the bundled font files to the precached `SHELL_URLS` list in `web/service-worker.js` so theme switching and the loading page work offline
+- [X] T050 [US4] Add CSS custom properties and `@font-face` rules for all four themes to `web/index.html`, and extend the T026 parity test to every theme in `src/presentation/theme.rs`
+- [X] T051 [US4] Add the bundled font files to the precached `SHELL_URLS` list in `web/service-worker.js` so theme switching and the loading page work offline
 - [ ] T052 [US4] Record settings checks (each theme on every screen, each size, reload restore, offline relaunch restore, spec 001 settings migration, theme switch while paused mid-flight) in `tests/browser-smoke.md`
 
 **Checkpoint**: All four themes and every setting work and persist.

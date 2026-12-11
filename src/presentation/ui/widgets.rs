@@ -185,8 +185,8 @@ pub fn secondary_button<'a>(
     spawn_button(parent, ButtonKind::Secondary, label, action)
 }
 
-/// Stepper arrows. The built-in font is ASCII only, so these stay `<` and `>` until a bundled
-/// face with `◀` and `▶` is loaded (T042).
+/// Stepper arrows. They render in the body face, which is the ASCII-only built-in font in every
+/// theme, so they stay `<` and `>` (only the Arcade pixel face has `◀` and `▶`).
 const STEP_PREVIOUS_GLYPH: &str = "<";
 const STEP_NEXT_GLYPH: &str = ">";
 

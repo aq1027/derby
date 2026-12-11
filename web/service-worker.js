@@ -15,6 +15,9 @@ const SHELL_URLS = [
   "./assets/audio/contact.wav",
   "./assets/audio/foul.wav",
   "./assets/audio/home_run.wav",
+  "./assets/fonts/BebasNeue-Regular-subset.ttf",
+  "./assets/fonts/BarlowCondensed-SemiBold-subset.ttf",
+  "./assets/fonts/DerbyPixel-Regular-subset.ttf",
 ];
 
 const scopeUrl = (path) => new URL(path, self.registration.scope).href;

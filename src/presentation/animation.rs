@@ -431,6 +431,7 @@ mod tests {
         app.init_resource::<PlayerSettings>();
         app.insert_resource(GameAssets {
             sounds: vec![(SoundCue::Pitch, Handle::default())],
+            ..GameAssets::default()
         });
         app.add_message::<PlaySound>();
         app.add_systems(Update, play_sound_cues);
@@ -478,6 +479,7 @@ mod tests {
         app.init_resource::<PlayerSettings>();
         app.insert_resource(GameAssets {
             sounds: vec![(SoundCue::Contact, Handle::default())],
+            ..GameAssets::default()
         });
         app.add_message::<PlaySound>();
         app.add_systems(

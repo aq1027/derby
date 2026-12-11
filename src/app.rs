@@ -16,6 +16,7 @@ use crate::presentation::{
     camera::GameplayCameraPlugin,
     input::GameplayInputPlugin,
     stadium::StadiumPlugin,
+    theme::{FontFace, GameFonts},
     ui::GameplayUiPlugin,
 };
 
@@ -302,6 +303,8 @@ fn configure_shared_app(app: &mut App) {
 #[derive(Resource, Debug, Default)]
 pub struct GameAssets {
     pub sounds: Vec<(SoundCue, Handle<AudioSource>)>,
+    /// Bundled typefaces; loaded before Title so a theme switch never waits on the network.
+    pub fonts: Vec<(FontFace, Handle<Font>)>,
 }
 
 impl GameAssets {
@@ -339,6 +342,7 @@ struct GameAssetsPlugin;
 impl Plugin for GameAssetsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameAssets>();
+        app.init_resource::<GameFonts>();
         app.add_systems(Startup, load_game_assets);
         app.add_systems(
             Update,
@@ -352,6 +356,15 @@ fn load_game_assets(asset_server: Res<AssetServer>, mut assets: ResMut<GameAsset
         .iter()
         .map(|cue| (*cue, asset_server.load(cue.asset_path())))
         .collect();
+    assets.fonts = bundled_font_paths()
+        .map(|(face, path)| (face, asset_server.load(path)))
+        .collect();
+}
+
+fn bundled_font_paths() -> impl Iterator<Item = (FontFace, &'static str)> {
+    FontFace::BUNDLED
+        .into_iter()
+        .filter_map(|face| face.asset_path().map(|path| (face, path)))
 }
 
 fn track_game_asset_loading(
@@ -359,6 +372,7 @@ fn track_game_asset_loading(
     asset_server: Res<AssetServer>,
     assets: Res<GameAssets>,
     mut retry_requests: MessageReader<RetryLoading>,
+    mut fonts: ResMut<GameFonts>,
     mut ready_writer: MessageWriter<AssetsReady>,
     mut failed_writer: MessageWriter<AssetsFailed>,
 ) {
@@ -367,6 +381,9 @@ fn track_game_asset_loading(
         for (cue, _) in &assets.sounds {
             let _: Handle<AudioSource> = asset_server.load(cue.asset_path());
         }
+        for (_, path) in bundled_font_paths() {
+            let _: Handle<Font> = asset_server.load(path);
+        }
         return;
     }
 
@@ -374,12 +391,18 @@ fn track_game_asset_loading(
         return;
     }
 
-    let states = assets
+    let sound_states = assets
         .sounds
         .iter()
         .map(|(_, handle)| asset_server.recursive_dependency_load_state(handle));
-    match combine_load_states(states) {
+    let font_states = assets
+        .fonts
+        .iter()
+        .map(|(_, handle)| asset_server.recursive_dependency_load_state(handle));
+    match combine_load_states(sound_states.chain(font_states)) {
         AssetLoadOutcome::Ready => {
+            // Filled once every face is loaded; the change restyles all text in place.
+            *fonts = GameFonts::from_handles(&assets.fonts);
             ready_writer.write(AssetsReady);
         }
         AssetLoadOutcome::Failed => {

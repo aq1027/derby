@@ -218,8 +218,9 @@ EARLY (left) to LATE (right); the darker middle band is the ideal zone.
 
 ## Spec 002 US4: Settings and Themes (T052) - pending
 
-Record browser, version, viewport, and input method. Bundled typefaces are not in yet (T042), so
-every theme uses the built-in face for now.
+Record browser, version, viewport, and input method. Headings and numerals use Bebas Neue
+(Ballpark), Barlow Condensed (Broadcast), and Derby Pixel (Arcade); Clean Minimal and all body
+text use the built-in face.
 
 - [ ] Title and Paused each show a Settings button; it opens the Settings panel, and Back or Esc
       returns to the screen it came from.
@@ -234,7 +235,8 @@ every theme uses the built-in face for now.
       "Off (reduced motion)" while reduced motion is on.
 - [ ] Timing meter Off hides the post-swing meter; the callout stays.
 - [ ] Restore defaults resets every row.
-- [ ] Reload restores every setting; an offline relaunch restores them too.
+- [ ] Reload restores every setting; an offline relaunch restores them too, and switching to each
+      theme while offline still shows its typeface.
 - [ ] A spec 001 value (`{"schema_version":1,"sound_enabled":false,"reduced_motion":true}` in
       `derby.settings`) loads as muted with reduced motion on.
 - [ ] Pause mid-flight, change the theme in Settings, go Back and resume: the pitch number, score,

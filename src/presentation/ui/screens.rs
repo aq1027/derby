@@ -23,10 +23,10 @@ pub const LOAD_FAILURE_REASON: &str =
     "Some game files did not download. Check your connection and retry.";
 /// Text of the new-best badge; the badge is never conveyed by color alone (FR-016).
 pub const NEW_BEST_BADGE: &str = "NEW BEST";
-/// Icon shape beside the badge text. ASCII until a bundled face with a star loads (T042).
+/// Icon shape beside the badge text. ASCII, because only the Arcade pixel face has a star.
 pub const NEW_BEST_ICON: &str = "*";
-/// Distance shown for a miss. The built-in font is ASCII only, so this stays `-` until a bundled
-/// face with `–` loads (T042).
+/// Distance shown for a miss. Table cells use the numeral face, which is the ASCII-only built-in
+/// font in Clean Minimal, so this stays `-` rather than `–`.
 pub const MISSING_DISTANCE: &str = "-";
 pub const RESULTS_ROWS: usize = 10;
 pub const RESULTS_HEADER: [&str; 5] = ["#", "Timing", "Result", "Distance", "Points"];

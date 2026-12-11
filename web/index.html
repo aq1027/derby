@@ -44,6 +44,24 @@
       })();
     </script>
     <style>
+      /* Bundled OFL subsets (assets/README.md). The browser fetches a face only when the active
+         theme uses it, and the service worker precaches all three for offline theme switches. */
+      @font-face {
+        font-family: "Bebas Neue";
+        src: url("assets/fonts/BebasNeue-Regular-subset.ttf") format("truetype");
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Barlow Condensed";
+        src: url("assets/fonts/BarlowCondensed-SemiBold-subset.ttf") format("truetype");
+        font-weight: 600;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Derby Pixel";
+        src: url("assets/fonts/DerbyPixel-Regular-subset.ttf") format("truetype");
+        font-display: swap;
+      }
       /* Theme tokens, mirrored from src/presentation/theme.rs (parity-tested). Ballpark is also
          defined on :root so an unknown theme falls back to it. --page-background, the font stacks,
          and nothing else here are shell-only. */
@@ -65,7 +83,7 @@
         --strip-width: 0px;
         --shadow-offset: 0px;
         --page-background: #0e1a33;
-        --heading-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --heading-font: "Bebas Neue", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       [data-theme="broadcast"] {
@@ -85,7 +103,7 @@
         --strip-width: 6px;
         --shadow-offset: 0px;
         --page-background: #111318;
-        --heading-font: "Arial Narrow", "Roboto Condensed", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --heading-font: "Barlow Condensed", "Arial Narrow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       [data-theme="minimal"] {
@@ -125,7 +143,7 @@
         --strip-width: 0px;
         --shadow-offset: 4px;
         --page-background: #0a0814;
-        --heading-font: ui-monospace, "Courier New", monospace;
+        --heading-font: "Derby Pixel", ui-monospace, "Courier New", monospace;
         --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       html,
@@ -169,6 +187,8 @@
       #loading-heading {
         margin: 0;
         font-family: var(--heading-font);
+        /* The bundled faces have one weight each; never synthesize bold. */
+        font-weight: normal;
         font-size: 2.5rem;
       }
       #loading-message {
