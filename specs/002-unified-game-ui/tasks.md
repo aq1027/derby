@@ -173,6 +173,9 @@ the round resumes unchanged.
 - [X] T051 [US4] Add the bundled font files to the precached `SHELL_URLS` list in `web/service-worker.js` so theme switching and the loading page work offline
 - [ ] T052 [US4] Record settings checks (each theme on every screen, each size, reload restore, offline relaunch restore, spec 001 settings migration, theme switch while paused mid-flight) in `tests/browser-smoke.md`
 
+- [X] T052a [US4] Playtest revision: retune Clean Minimal to dark slate (tokens and web shell CSS) in `src/presentation/theme.rs` and `web/index.html`
+- [X] T052b [US4] Playtest revision: add the `layout` and `secondary` tokens and give TV Broadcast a score bug and tagged result banner, in `src/presentation/theme.rs`, `src/presentation/ui/roles.rs`, and `src/presentation/ui/hud.rs`
+
 **Checkpoint**: All four themes and every setting work and persist.
 
 ---

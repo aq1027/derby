@@ -15,10 +15,18 @@ colors, sizes, or spacing (FR-002, SC-001).
 | `muted_text` | Secondary text (captions, units) |
 | `accent` | Primary button background, highlights, NEW BEST badge |
 | `accent_text` | Text on `accent` |
+| `secondary` | Second highlight: Broadcast's red tag blocks (score bug tag, result banner tag) |
+| `secondary_text` | Text on `secondary` |
 | `focus_ring` | Keyboard focus outline |
 | `danger` | Load-failure heading |
 | `border_color` | Panel and control borders |
 | `timing.early/ideal/late/foul/miss/home_run` | Callout label, meter marker, results table timing cell |
+
+### Layout
+`layout`: `Cards` (scoreboard card top-left, callout card top-center) or `Broadcast` (one-bar score
+bug `[DERBY][PITCH 3/10][SCORE 245][HR 1]` top-left, and a result banner with the headline on a
+`secondary` tag followed by the timing label and "412 FT  +203 PTS"). Both use the same HUD zones
+from `contracts/ui-screens.md`; only TV Broadcast uses `Broadcast`.
 
 ### Type
 | Token | Reference size at 1280x720 | Use |
@@ -50,6 +58,7 @@ field colors in `src/presentation/stadium.rs` and over `backdrop_dim`:
 
 - `surface_text` and `muted_text` on `surface` and `surface_raised` ≥ 4.5:1.
 - `accent_text` on `accent` ≥ 4.5:1.
+- `secondary_text` on `secondary` ≥ 4.5:1.
 - Every `timing.*` color on `surface` and `surface_raised` ≥ 4.5:1, because timing colors are used
   for body-size text (results table cells, meter labels). The 3:1 large-text allowance applies only
   to the display-size result callout headline and to non-text meter marker shapes. Each timing color
@@ -62,8 +71,8 @@ field colors in `src/presentation/stadium.rs` and over `backdrop_dim`:
 | Theme | Character |
 |-------|-----------|
 | Ballpark Scoreboard | Opaque deep navy panels, warm off-white text, gold accent and frame, bold condensed numerals |
-| TV Broadcast | Translucent charcoal bars, white text, colored left strip, square corners, condensed sans |
-| Clean Minimal | Light warm-grey cards, near-black text, field-green accent, rounded corners, default face |
+| TV Broadcast | Translucent charcoal bars, white text, colored left strip, square corners, condensed sans; score bug and tagged result banner (`layout: Broadcast`) with red tags and a blue score block |
+| Clean Minimal | Dark slate cards, soft white text, one soft field-green accent, rounded corners, hairline borders, dark dim, default face |
 | Retro Arcade | Near-black panels, hard offset shadow, neon magenta/cyan, square borders, pixel face |
 
 ## Audit (SC-001)

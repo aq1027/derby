@@ -144,6 +144,9 @@ pub struct Palette {
     pub muted_text: Color,
     pub accent: Color,
     pub accent_text: Color,
+    /// Second highlight: Broadcast's red tag blocks; a quieter fill in other themes.
+    pub secondary: Color,
+    pub secondary_text: Color,
     pub focus_ring: Color,
     pub danger: Color,
     pub timing: TimingColors,
@@ -276,10 +279,21 @@ impl ButtonKind {
     ];
 }
 
+/// How a theme arranges the in-round HUD. Both arrangements use the same zones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HudLayout {
+    /// Stacked cards: scoreboard card top-left, result callout card top-center.
+    Cards,
+    /// TV graphics: a one-bar score bug and a tagged result banner.
+    Broadcast,
+}
+
 /// A complete token set. Every theme defines every field (see `contracts/theme-tokens.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Theme {
     pub id: ThemeId,
+    /// Which HUD arrangement the theme uses.
+    pub layout: HudLayout,
     pub palette: Palette,
     pub type_tokens: TypeTokens,
     pub space: Space,
@@ -386,6 +400,7 @@ const BALLPARK_CONTROL: ButtonStates = ButtonStates {
 /// Ballpark Scoreboard: opaque deep navy panels, warm off-white text, gold accent and frame.
 pub const BALLPARK: Theme = Theme {
     id: ThemeId::Ballpark,
+    layout: HudLayout::Cards,
     palette: Palette {
         backdrop_dim: Color::srgba(0.02, 0.04, 0.10, 0.62),
         surface: BALLPARK_NAVY,
@@ -394,6 +409,8 @@ pub const BALLPARK: Theme = Theme {
         muted_text: BALLPARK_MUTED,
         accent: BALLPARK_GOLD,
         accent_text: BALLPARK_INK,
+        secondary: Color::srgb(0.72, 0.12, 0.16),
+        secondary_text: BALLPARK_TEXT,
         focus_ring: BALLPARK_FOCUS,
         danger: Color::srgb(1.0, 0.48, 0.45),
         timing: TimingColors {
@@ -501,6 +518,7 @@ const BROADCAST_CONTROL: ButtonStates = ButtonStates {
 /// TV Broadcast: translucent charcoal bars, white text, a blue left strip, square corners.
 pub const BROADCAST: Theme = Theme {
     id: ThemeId::Broadcast,
+    layout: HudLayout::Broadcast,
     palette: Palette {
         backdrop_dim: Color::srgba(0.0, 0.0, 0.02, 0.55),
         surface: BROADCAST_BAR,
@@ -509,6 +527,8 @@ pub const BROADCAST: Theme = Theme {
         muted_text: BROADCAST_MUTED,
         accent: BROADCAST_BLUE,
         accent_text: BROADCAST_INK,
+        secondary: BROADCAST_RED,
+        secondary_text: BROADCAST_TEXT,
         focus_ring: BROADCAST_FOCUS,
         danger: Color::srgb(1.0, 0.45, 0.45),
         timing: TimingColors {
@@ -575,64 +595,67 @@ pub const BROADCAST: Theme = Theme {
     control: BROADCAST_CONTROL,
 };
 
-const MINIMAL_CARD: Color = Color::srgb(0.96, 0.95, 0.92);
-const MINIMAL_CARD_RAISED: Color = Color::srgb(0.90, 0.89, 0.86);
-const MINIMAL_TEXT: Color = Color::srgb(0.10, 0.11, 0.12);
-const MINIMAL_MUTED: Color = Color::srgb(0.32, 0.33, 0.34);
-const MINIMAL_GREEN: Color = Color::srgb(0.11, 0.42, 0.24);
-const MINIMAL_ON_GREEN: Color = Color::srgb(1.0, 1.0, 1.0);
-const MINIMAL_FOCUS: Color = Color::srgb(0.05, 0.22, 0.72);
-const MINIMAL_HAIRLINE: Color = Color::srgb(0.74, 0.73, 0.70);
+const MINIMAL_CARD: Color = Color::srgb(0.118, 0.137, 0.157);
+const MINIMAL_CARD_RAISED: Color = Color::srgb(0.16, 0.185, 0.21);
+const MINIMAL_TEXT: Color = Color::srgb(0.95, 0.957, 0.96);
+const MINIMAL_MUTED: Color = Color::srgb(0.66, 0.70, 0.73);
+const MINIMAL_GREEN: Color = Color::srgb(0.25, 0.75, 0.50);
+const MINIMAL_ON_GREEN: Color = Color::srgb(0.04, 0.10, 0.07);
+const MINIMAL_FOCUS: Color = Color::srgb(0.55, 0.75, 1.0);
+const MINIMAL_HAIRLINE: Color = Color::srgb(0.23, 0.255, 0.28);
 const MINIMAL_DISABLED: ButtonColors = ButtonColors {
-    background: Color::srgb(0.86, 0.86, 0.85),
-    text: Color::srgb(0.34, 0.34, 0.34),
-    border: Color::srgb(0.80, 0.80, 0.79),
+    background: Color::srgb(0.14, 0.15, 0.17),
+    text: Color::srgb(0.62, 0.64, 0.66),
+    border: Color::srgb(0.20, 0.21, 0.23),
 };
 const MINIMAL_CONTROL: ButtonStates = ButtonStates {
     default: ButtonColors {
-        background: Color::srgb(1.0, 1.0, 1.0),
+        background: MINIMAL_CARD_RAISED,
         text: MINIMAL_TEXT,
         border: MINIMAL_HAIRLINE,
     },
     hover: ButtonColors {
-        background: Color::srgb(0.93, 0.95, 0.93),
+        background: Color::srgb(0.21, 0.24, 0.27),
         text: MINIMAL_TEXT,
         border: MINIMAL_GREEN,
     },
     pressed: ButtonColors {
-        background: Color::srgb(0.84, 0.89, 0.85),
+        background: Color::srgb(0.10, 0.115, 0.13),
         text: MINIMAL_TEXT,
         border: MINIMAL_GREEN,
     },
     focused: ButtonColors {
-        background: Color::srgb(1.0, 1.0, 1.0),
+        background: MINIMAL_CARD_RAISED,
         text: MINIMAL_TEXT,
         border: MINIMAL_FOCUS,
     },
     disabled: MINIMAL_DISABLED,
 };
 
-/// Clean Minimal: light warm-grey cards, near-black text, field-green accent, rounded corners,
-/// and the built-in face.
+/// Clean Minimal: dark slate cards, soft white text, one soft field-green accent, rounded
+/// corners, hairline borders, and the built-in face.
 pub const MINIMAL: Theme = Theme {
     id: ThemeId::Minimal,
+    layout: HudLayout::Cards,
     palette: Palette {
-        backdrop_dim: Color::srgba(0.96, 0.95, 0.92, 0.55),
+        backdrop_dim: Color::srgba(0.02, 0.03, 0.04, 0.60),
         surface: MINIMAL_CARD,
         surface_raised: MINIMAL_CARD_RAISED,
         surface_text: MINIMAL_TEXT,
         muted_text: MINIMAL_MUTED,
         accent: MINIMAL_GREEN,
         accent_text: MINIMAL_ON_GREEN,
+        secondary: MINIMAL_CARD_RAISED,
+        secondary_text: MINIMAL_TEXT,
         focus_ring: MINIMAL_FOCUS,
-        danger: Color::srgb(0.70, 0.10, 0.12),
+        danger: Color::srgb(1.0, 0.48, 0.45),
         timing: TimingColors {
-            early: Color::srgb(0.10, 0.33, 0.68),
-            ideal: Color::srgb(0.08, 0.42, 0.20),
-            late: Color::srgb(0.62, 0.26, 0.0),
-            foul: Color::srgb(0.36, 0.36, 0.38),
-            miss: Color::srgb(0.70, 0.10, 0.15),
-            home_run: Color::srgb(0.50, 0.33, 0.0),
+            early: Color::srgb(0.55, 0.78, 1.0),
+            ideal: Color::srgb(0.45, 0.88, 0.62),
+            late: Color::srgb(1.0, 0.72, 0.42),
+            foul: Color::srgb(0.80, 0.82, 0.85),
+            miss: Color::srgb(1.0, 0.58, 0.60),
+            home_run: Color::srgb(1.0, 0.86, 0.40),
         },
     },
     type_tokens: TypeTokens {
@@ -670,14 +693,14 @@ pub const MINIMAL: Theme = Theme {
             border: MINIMAL_GREEN,
         },
         hover: ButtonColors {
-            background: Color::srgb(0.08, 0.34, 0.19),
+            background: Color::srgb(0.36, 0.84, 0.60),
             text: MINIMAL_ON_GREEN,
-            border: Color::srgb(0.06, 0.28, 0.15),
+            border: Color::srgb(0.62, 0.93, 0.76),
         },
         pressed: ButtonColors {
-            background: Color::srgb(0.05, 0.25, 0.13),
+            background: Color::srgb(0.18, 0.60, 0.39),
             text: MINIMAL_ON_GREEN,
-            border: Color::srgb(0.04, 0.18, 0.10),
+            border: Color::srgb(0.12, 0.45, 0.29),
         },
         focused: ButtonColors {
             background: MINIMAL_GREEN,
@@ -731,6 +754,7 @@ const ARCADE_CONTROL: ButtonStates = ButtonStates {
 /// borders, and a pixel face.
 pub const ARCADE: Theme = Theme {
     id: ThemeId::Arcade,
+    layout: HudLayout::Cards,
     palette: Palette {
         backdrop_dim: Color::srgba(0.0, 0.0, 0.03, 0.70),
         surface: ARCADE_PANEL,
@@ -739,6 +763,8 @@ pub const ARCADE: Theme = Theme {
         muted_text: ARCADE_MUTED,
         accent: ARCADE_MAGENTA,
         accent_text: ARCADE_INK,
+        secondary: ARCADE_CYAN,
+        secondary_text: ARCADE_INK,
         focus_ring: ARCADE_FOCUS,
         danger: Color::srgb(1.0, 0.35, 0.35),
         timing: TimingColors {
@@ -1137,6 +1163,12 @@ mod tests {
             assert!(
                 accent >= NORMAL_TEXT,
                 "{:?} accent_text: {accent:.2}",
+                theme.id
+            );
+            let secondary = min_contrast_on(theme, palette.secondary_text, palette.secondary);
+            assert!(
+                secondary >= NORMAL_TEXT,
+                "{:?} secondary_text: {secondary:.2}",
                 theme.id
             );
         }

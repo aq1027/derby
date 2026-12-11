@@ -160,6 +160,7 @@ impl Plugin for GameplayUiPlugin {
                 close_settings_outside_menus,
                 sync_active_theme,
                 update_ui_scale,
+                hud::apply_hud_layout,
                 hud::update_hud,
                 hud::track_result_entrance,
                 hud::update_result_feedback,

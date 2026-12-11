@@ -78,8 +78,14 @@ to its loaded handle (see data-model.md Theme).
 |-------|----------|------|--------|-------|---------------|
 | Ballpark Scoreboard (default) | Deep navy, opaque | Warm off-white | Scoreboard gold | 4 px radius, 2 px gold frame on primary panels | Condensed bold display face for headings and numerals |
 | TV Broadcast | Translucent charcoal (85% opacity) | White | Electric blue edge strip, red secondary | Square corners, 6 px colored left strip | Condensed sans |
-| Clean Minimal | Light warm-grey cards | Near-black | Field green | 12 px radius, hairline border | Built-in default face (no extra download) |
+| Clean Minimal | Dark slate cards | Soft white | Soft field green | 12 px radius, hairline border | Built-in default face (no extra download) |
 | Retro Arcade | Near-black with hard 4 px offset shadow | Bright white | Neon magenta, cyan secondary | Square corners, 3 px solid border | Pixel face |
+
+**Revision (2026-12-11, after playtest)**: the first Clean Minimal (light warm-grey cards over a
+warm-white dim) washed the screen white, and TV Broadcast, differing from the others only in colors
+and a strip, read as a plain game UI. Clean Minimal moved to dark slate cards with a dark dim.
+TV Broadcast gained a `layout` token: a one-bar score bug and a tagged result banner, spawned
+alongside the cards and shown by theme, so a switch still restyles in place (R2).
 
 Timing-class colors are defined per theme (Early, Ideal, Late, Foul, Miss, Home run), each paired with
 a text label and, on the meter, a marker shape, so color is never the only signal (FR-016).

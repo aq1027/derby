@@ -330,7 +330,8 @@ fn spawn_paused(commands: &mut Commands) {
             field(
                 panel,
                 ScreenField::PausedLine,
-                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
+                // Body size keeps the whole line on one row in the wide pixel face.
+                TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Numeral),
             );
             controls_list(panel, UiScreen::Paused);
             action_row(

@@ -1,6 +1,11 @@
 //! In-round HUD: the scoreboard (top-left), the controls reminder (bottom-left), and after each
 //! result the callout (top-center) and timing meter (bottom-center).
 //!
+//! The scoreboard and callout come in two arrangements, picked by the theme's [`HudLayout`]:
+//! stacked cards, or TV Broadcast's one-bar score bug and tagged result banner. Both are spawned
+//! once in the same zones and fed by the same fields; [`apply_hud_layout`] shows the one the
+//! active theme uses, so a theme switch restyles in place.
+//!
 //! HUD entities carry [`HudElement`] and never [`UiButton`](super::widgets::UiButton), so the
 //! pointer hit test ignores them and every click during a pitch stays a swing (FR-005).
 
@@ -17,7 +22,7 @@ use crate::app::{
 };
 use crate::game::state::RoundState;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
-use crate::presentation::theme::{TimingKind, TypeSize, zones};
+use crate::presentation::theme::{ActiveTheme, HudLayout, TimingKind, TypeSize, zones};
 
 /// Marks every HUD entity: display only, never a pointer target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,10 +37,20 @@ pub struct ControlsReminder;
 /// Which scoreboard value a text shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScoreboardField {
+    /// "Pitch 3 of 10".
     Pitch,
+    /// "3/10", under a PITCH caption in the score bug.
+    PitchCount,
     Score,
     HomeRuns,
 }
+
+/// Marks an arrangement-specific HUD root; shown only when the active theme uses its layout.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutVariant(pub HudLayout);
+
+/// Network-style tag at the left of the Broadcast score bug.
+pub const SCORE_BUG_TAG: &str = "DERBY";
 
 /// Shown under the scoreboard before each pitch (ASCII only: the built-in font has no `·`).
 pub const CONTROLS_REMINDER: &str = "Space or click: swing  |  Esc: pause";
@@ -53,9 +68,13 @@ pub fn pitch_text(snapshot: &PresentationSnapshot) -> String {
 fn field_text(field: ScoreboardField, snapshot: &PresentationSnapshot) -> String {
     match field {
         ScoreboardField::Pitch => pitch_text(snapshot),
-        // Right-aligned to the widest score so the panel width stays fixed for four digits.
+        ScoreboardField::PitchCount => {
+            format!("{}/{}", snapshot.pitch_number, snapshot.swing_limit)
+        }
+        // Padded after the digits to the widest score, so the panel width stays fixed for four
+        // digits while the number sits right beside its SCORE label.
         ScoreboardField::Score => format!(
-            "{:>width$}",
+            "{:<width$}",
             snapshot.score,
             width = SCORE_WIDTH_SAMPLE.len()
         ),
@@ -126,41 +145,10 @@ pub fn spawn_hud(mut commands: Commands) {
             BorderColor::default(),
         ))
         .with_children(|hud| {
-            widgets::panel(
-                hud,
-                SurfaceRole::Surface,
-                SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    max_width: Val::Percent(zones::SCOREBOARD_MAX_WIDTH),
-                    max_height: Val::Percent(zones::SCOREBOARD_MAX_HEIGHT),
-                    ..default()
-                },
-            )
-            .insert((HudElement, ScoreboardRoot, Visibility::Hidden))
-            .with_children(|board| {
-                board.spawn((
-                    HudElement,
-                    ScoreboardField::Pitch,
-                    Text::new(""),
-                    TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Heading),
-                ));
-                widgets::panel(
-                    board,
-                    SurfaceRole::Clear,
-                    SpacingRole::gap(SpaceSize::Lg),
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Baseline,
-                        ..default()
-                    },
-                )
-                .insert(HudElement)
-                .with_children(|stats| {
-                    stat(stats, "SCORE", ScoreboardField::Score);
-                    stat(stats, "HR", ScoreboardField::HomeRuns);
-                });
-            });
+            // Both arrangements sit directly in the HUD column, so their percentage limits
+            // resolve against the screen; the inactive one has `Display::None` and takes no space.
+            card_scoreboard(hud);
+            score_bug(hud);
 
             widgets::panel(
                 hud,
@@ -177,6 +165,168 @@ pub fn spawn_hud(mut commands: Commands) {
                 ));
             });
         });
+}
+
+/// The stacked scoreboard card.
+fn card_scoreboard(parent: &mut ChildSpawnerCommands) {
+    widgets::panel(
+        parent,
+        SurfaceRole::Surface,
+        SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Column,
+            max_width: Val::Percent(zones::SCOREBOARD_MAX_WIDTH),
+            ..default()
+        },
+    )
+    .insert((
+        HudElement,
+        ScoreboardRoot,
+        LayoutVariant(HudLayout::Cards),
+        Visibility::Hidden,
+    ))
+    .with_children(|board| {
+        board.spawn((
+            HudElement,
+            ScoreboardField::Pitch,
+            Text::new(""),
+            TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Heading),
+        ));
+        widgets::panel(
+            board,
+            SurfaceRole::Clear,
+            SpacingRole::gap(SpaceSize::Lg),
+            Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Baseline,
+                ..default()
+            },
+        )
+        .insert(HudElement)
+        .with_children(|stats| {
+            stat(stats, "SCORE", ScoreboardField::Score);
+            stat(stats, "HR", ScoreboardField::HomeRuns);
+        });
+    });
+}
+
+/// One block of the score bug: a caption over a value, on `surface`.
+fn bug_segment(
+    parent: &mut ChildSpawnerCommands,
+    surface: SurfaceRole,
+    caption: &str,
+    field: ScoreboardField,
+    caption_tone: TextTone,
+    value_tone: TextTone,
+) {
+    widgets::panel(
+        parent,
+        surface,
+        SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+    )
+    .insert(HudElement)
+    .with_children(|segment| {
+        segment.spawn((
+            HudElement,
+            Text::new(caption),
+            TextRole::new(TypeSize::Caption, caption_tone, FaceRole::Heading),
+        ));
+        segment.spawn((
+            HudElement,
+            field,
+            Text::new(""),
+            TextRole::new(TypeSize::Title, value_tone, FaceRole::Numeral),
+        ));
+    });
+}
+
+/// Broadcast's score bug: one bar of blocks, `[DERBY][PITCH 3/10][SCORE 245][HR 1]`, with the
+/// tag in the secondary color and the score on the accent.
+fn score_bug(parent: &mut ChildSpawnerCommands) {
+    widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Stretch,
+            align_self: AlignSelf::FlexStart,
+            max_width: Val::Percent(zones::SCOREBOARD_MAX_WIDTH),
+            ..default()
+        },
+    )
+    .insert((
+        HudElement,
+        ScoreboardRoot,
+        LayoutVariant(HudLayout::Broadcast),
+        Visibility::Hidden,
+    ))
+    .with_children(|bug| {
+        widgets::panel(
+            bug,
+            SurfaceRole::Secondary,
+            SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
+            Node {
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        )
+        .insert(HudElement)
+        .with_child((
+            HudElement,
+            Text::new(SCORE_BUG_TAG),
+            TextRole::new(TypeSize::Title, TextTone::OnSecondary, FaceRole::Heading),
+        ));
+        bug_segment(
+            bug,
+            SurfaceRole::Raised,
+            "PITCH",
+            ScoreboardField::PitchCount,
+            TextTone::Muted,
+            TextTone::Primary,
+        );
+        bug_segment(
+            bug,
+            SurfaceRole::Accent,
+            "SCORE",
+            ScoreboardField::Score,
+            TextTone::OnAccent,
+            TextTone::OnAccent,
+        );
+        bug_segment(
+            bug,
+            SurfaceRole::Raised,
+            "HR",
+            ScoreboardField::HomeRuns,
+            TextTone::Muted,
+            TextTone::Primary,
+        );
+    });
+}
+
+/// Shows each arrangement-specific root only when the active theme uses its layout.
+pub fn apply_hud_layout(
+    active: Res<ActiveTheme>,
+    mut variants: Query<(&LayoutVariant, &mut Node)>,
+) {
+    let layout = active.tokens().layout;
+    for (variant, mut node) in &mut variants {
+        let display = if variant.0 == layout {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
 }
 
 fn set_visible(visibility: &mut Mut<Visibility>, shown: bool) {
@@ -327,8 +477,25 @@ pub struct CalloutRoot;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalloutField {
+    /// Headline in its timing color (cards).
     Headline,
+    /// Outcome, distance, and points (cards).
     Detail,
+    /// Headline on the secondary tag (Broadcast banner).
+    Tag,
+    /// Timing label in its timing color (Broadcast banner).
+    Timing,
+    /// Distance and points in capitals (Broadcast banner).
+    Stats,
+}
+
+/// The Broadcast banner's stats: "412 FT  +103 PTS", or "+0 PTS" for a miss.
+pub fn banner_stats(entry: &SwingLogEntry) -> String {
+    if entry.outcome == Outcome::Miss {
+        format!("+{} PTS", entry.points)
+    } else {
+        format!("{} FT  +{} PTS", entry.distance_feet, entry.points)
+    }
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,20 +540,98 @@ impl ResultFeedback {
     }
 }
 
+fn callout_zone(layout: HudLayout) -> impl Bundle {
+    (
+        HudElement,
+        LayoutVariant(layout),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Percent(zones::CALLOUT_TOP),
+            width: Val::Percent(zones::FULL),
+            height: Val::Percent(zones::CALLOUT_BOTTOM - zones::CALLOUT_TOP),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+    )
+}
+
+/// Broadcast's result banner: a secondary-color tag with the headline, then a bar with the
+/// timing label and the distance and points.
+fn spawn_banner(commands: &mut Commands) {
+    commands
+        .spawn(callout_zone(HudLayout::Broadcast))
+        .with_children(|zone| {
+            widgets::panel(
+                zone,
+                SurfaceRole::Clear,
+                SpacingRole::gap(SpaceSize::Xs),
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Stretch,
+                    ..default()
+                },
+            )
+            .insert((
+                HudElement,
+                CalloutRoot,
+                UiTransform::IDENTITY,
+                Visibility::Hidden,
+            ))
+            .with_children(|banner| {
+                widgets::panel(
+                    banner,
+                    SurfaceRole::Secondary,
+                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
+                    Node {
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                )
+                .insert(HudElement)
+                .with_child((
+                    HudElement,
+                    CalloutField::Tag,
+                    Text::new(""),
+                    TextRole::new(TypeSize::Heading, TextTone::OnSecondary, FaceRole::Heading),
+                ));
+                widgets::panel(
+                    banner,
+                    SurfaceRole::Surface,
+                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Lg),
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                )
+                .insert(HudElement)
+                .with_children(|bar| {
+                    bar.spawn((
+                        HudElement,
+                        CalloutField::Timing,
+                        Text::new(""),
+                        TextRole::new(
+                            TypeSize::Title,
+                            TextTone::Timing(TimingKind::Ideal),
+                            FaceRole::Heading,
+                        ),
+                    ));
+                    bar.spawn((
+                        HudElement,
+                        CalloutField::Stats,
+                        Text::new(""),
+                        TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
+                    ));
+                });
+            });
+        });
+}
+
 fn spawn_callout(commands: &mut Commands) {
     commands
-        .spawn((
-            HudElement,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Percent(zones::CALLOUT_TOP),
-                width: Val::Percent(zones::FULL),
-                height: Val::Percent(zones::CALLOUT_BOTTOM - zones::CALLOUT_TOP),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-        ))
+        .spawn(callout_zone(HudLayout::Cards))
         .with_children(|zone| {
             widgets::panel(
                 zone,
@@ -551,6 +796,7 @@ fn spawn_meter(commands: &mut Commands) {
 
 pub fn spawn_result_feedback(mut commands: Commands) {
     spawn_callout(&mut commands);
+    spawn_banner(&mut commands);
     spawn_meter(&mut commands);
 }
 
@@ -625,6 +871,12 @@ pub fn update_result_feedback(
         let (value, tone) = match field {
             CalloutField::Headline => (callout_headline(&entry).to_owned(), meter_tone(&entry)),
             CalloutField::Detail => (callout_detail(&entry), TextTone::Primary),
+            CalloutField::Tag => (callout_headline(&entry).to_owned(), TextTone::OnSecondary),
+            CalloutField::Timing => (
+                timing_text(entry.timing).to_uppercase(),
+                TextTone::Timing(TimingKind::of(entry.timing, entry.outcome)),
+            ),
+            CalloutField::Stats => (banner_stats(&entry), TextTone::Primary),
         };
         if text.0 != value {
             text.0 = value;
@@ -1077,5 +1329,68 @@ mod tests {
             assert_eq!(state(&app), expected);
             assert_eq!(feedback_visible(&mut app), (false, false), "title: {leave}");
         }
+    }
+
+    #[test]
+    fn only_the_active_themes_layout_is_displayed() {
+        use super::{LayoutVariant, ScoreboardRoot, apply_hud_layout, spawn_result_feedback};
+        use crate::platform::persistence::ThemeId;
+        use crate::presentation::theme::{ActiveTheme, HudLayout};
+
+        let mut app = App::new();
+        app.insert_resource(ActiveTheme(ThemeId::Ballpark))
+            .add_systems(Startup, (spawn_hud, spawn_result_feedback))
+            .add_systems(Update, apply_hud_layout);
+        for (theme, layout) in [
+            (ThemeId::Ballpark, HudLayout::Cards),
+            (ThemeId::Broadcast, HudLayout::Broadcast),
+            (ThemeId::Minimal, HudLayout::Cards),
+            (ThemeId::Arcade, HudLayout::Cards),
+        ] {
+            app.insert_resource(ActiveTheme(theme));
+            app.update();
+            let world = app.world_mut();
+            let mut variants = world.query::<(&LayoutVariant, &Node)>();
+            let mut shown = 0;
+            for (variant, node) in variants.iter(world) {
+                assert_eq!(
+                    node.display != Display::None,
+                    variant.0 == layout,
+                    "{theme:?} {variant:?}"
+                );
+                shown += usize::from(variant.0 == layout);
+            }
+            assert_eq!(shown, 2, "{theme:?}: one scoreboard and one callout zone");
+        }
+        let world = app.world_mut();
+        let boards = world
+            .query_filtered::<&LayoutVariant, With<ScoreboardRoot>>()
+            .iter(world)
+            .count();
+        assert_eq!(
+            boards, 2,
+            "both arrangements share the scoreboard visibility"
+        );
+    }
+
+    #[test]
+    fn broadcast_banner_reads_distance_and_points_in_capitals() {
+        use super::banner_stats;
+        use crate::app::{Outcome, SwingLogEntry};
+        use crate::game::swing::TimingClass;
+
+        let mut entry = SwingLogEntry {
+            pitch_number: 3,
+            timing: TimingClass::Ideal,
+            outcome: Outcome::HomeRun,
+            distance_feet: 412,
+            points: 203,
+            contact_offset: 0,
+            swung: true,
+        };
+        assert_eq!(banner_stats(&entry), "412 FT  +203 PTS");
+        entry.outcome = Outcome::Miss;
+        entry.points = 0;
+        assert_eq!(banner_stats(&entry), "+0 PTS");
     }
 }

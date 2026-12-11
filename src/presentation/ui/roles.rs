@@ -24,6 +24,8 @@ pub enum SurfaceRole {
     Raised,
     /// Highlight such as the NEW BEST badge.
     Accent,
+    /// Second highlight, such as Broadcast's red tag blocks.
+    Secondary,
     /// Layout-only container: no fill and no border.
     Clear,
 }
@@ -89,6 +91,7 @@ pub enum TextTone {
     Muted,
     Accent,
     OnAccent,
+    OnSecondary,
     Danger,
     Timing(TimingKind),
 }
@@ -189,6 +192,7 @@ pub fn text_color(theme: &Theme, tone: TextTone) -> Color {
         TextTone::Muted => palette.muted_text,
         TextTone::Accent => palette.accent,
         TextTone::OnAccent => palette.accent_text,
+        TextTone::OnSecondary => palette.secondary_text,
         TextTone::Danger => palette.danger,
         TextTone::Timing(kind) => palette.timing.get(kind),
     }
@@ -202,6 +206,7 @@ fn surface_colors(theme: &Theme, role: SurfaceRole) -> (Color, Color) {
         SurfaceRole::Surface => (palette.surface, border),
         SurfaceRole::Raised => (palette.surface_raised, border),
         SurfaceRole::Accent => (palette.accent, palette.accent),
+        SurfaceRole::Secondary => (palette.secondary, palette.secondary),
         SurfaceRole::Clear => (Color::NONE, Color::NONE),
     }
 }
