@@ -19,9 +19,13 @@ export default function derbyInitializer() {
     onFailure(reason) {
       console.error("Derby failed to start", reason);
       document.body.classList.add("failed");
+      const heading = document.getElementById("loading-heading");
+      if (heading) {
+        heading.textContent = "Couldn't load the game";
+      }
       const text = message();
       if (text) {
-        text.textContent = "Derby could not start. Check your connection and try again.";
+        text.textContent = "Some game files did not download. Check your connection and retry.";
       }
       const retry = document.getElementById("retry");
       if (retry) {

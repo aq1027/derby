@@ -103,18 +103,18 @@ action on Title and Paused is added by T048 in US4 and is not part of this test.
 
 ### Tests for User Story 2
 
-- [ ] T025 [P] [US2] Add tests that the title shows no last-swing details and shows the best score only when one exists, the results table always has ten rows with "–" distance for misses, the new-best badge has text as well as color, and the best score is omitted when storage is unavailable, in `src/presentation/ui/screens.rs`
-- [ ] T026 [P] [US2] Add a parity test that reads `web/index.html` and checks its Ballpark CSS custom properties match the Ballpark tokens, in `src/presentation/theme.rs`
+- [X] T025 [P] [US2] Add tests that the title shows no last-swing details and shows the best score only when one exists, the results table always has ten rows with "–" distance for misses, the new-best badge has text as well as color, and the best score is omitted when storage is unavailable, in `src/presentation/ui/screens.rs`
+- [X] T026 [P] [US2] Add a parity test that reads `web/index.html` and checks its Ballpark CSS custom properties match the Ballpark tokens, in `src/presentation/theme.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T027 [US2] Build the shared menu frame (full-screen `backdrop_dim`, centered panel, heading role, action row) in `src/presentation/ui/screens.rs`
-- [ ] T028 [US2] Build the Title panel per `contracts/ui-screens.md` (heading, best score, controls list, scoring rule, Start) in `src/presentation/ui/screens.rs`
-- [ ] T029 [US2] Build the Paused panel (pitch, score, and home-run line, controls list, Resume, Restart, Title) in `src/presentation/ui/screens.rs`
-- [ ] T030 [US2] Build the Results panel (display-size score, home runs, longest hit, NEW BEST badge or best line, ten-row table from `PresentationSnapshot.swing_log`, Play again, Title) in `src/presentation/ui/screens.rs`
-- [ ] T031 [US2] Build the Load-failure panel (danger heading, one-line reason, Retry) in `src/presentation/ui/screens.rs`
-- [ ] T032 [US2] Remove the old action button row, its manual hit test, and the retired labels from `src/presentation/ui/mod.rs`
-- [ ] T033 [US2] Add the pre-paint `data-theme` bootstrap that reads only `theme` from `derby.settings` and defaults to `ballpark` on any error, plus Ballpark CSS custom properties for the loading and failure page, defined on `:root` so any theme without its own variables yet falls back to Ballpark, in `web/index.html`
+- [X] T027 [US2] Build the shared menu frame (full-screen `backdrop_dim`, centered panel, heading role, action row) in `src/presentation/ui/screens.rs`
+- [X] T028 [US2] Build the Title panel per `contracts/ui-screens.md` (heading, best score, controls list, scoring rule, Start) in `src/presentation/ui/screens.rs`
+- [X] T029 [US2] Build the Paused panel (pitch, score, and home-run line, controls list, Resume, Restart, Title) in `src/presentation/ui/screens.rs`
+- [X] T030 [US2] Build the Results panel (display-size score, home runs, longest hit, NEW BEST badge or best line, ten-row table from `PresentationSnapshot.swing_log`, Play again, Title) in `src/presentation/ui/screens.rs`
+- [X] T031 [US2] Build the Load-failure panel (danger heading, one-line reason, Retry) in `src/presentation/ui/screens.rs`
+- [X] T032 [US2] Remove the old action button row, its manual hit test, and the retired labels from `src/presentation/ui/mod.rs`
+- [X] T033 [US2] Add the pre-paint `data-theme` bootstrap that reads only `theme` from `derby.settings` and defaults to `ballpark` on any error, plus Ballpark CSS custom properties for the loading and failure page, defined on `:root` so any theme without its own variables yet falls back to Ballpark, in `web/index.html`
 - [ ] T034 [US2] Record screen checks for loading, load failure, title, paused, and results in Ballpark in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories are complete. This is the minimum shippable upgrade over spec 001.

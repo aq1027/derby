@@ -249,10 +249,20 @@ pub fn toggle<'a>(
     button
 }
 
-/// A table row of text cells on alternating surfaces.
-pub fn table_row<'a>(
+/// One table cell: its text, color role, share of the row width, and any marker the caller
+/// needs to update it later.
+pub struct TableCell<B: Bundle> {
+    pub text: String,
+    pub tone: TextTone,
+    pub width_percent: f32,
+    pub marker: B,
+}
+
+/// A table row of fixed-width text cells, on a raised surface when `striped`, so columns line up
+/// from row to row.
+pub fn table_row<'a, B: Bundle>(
     parent: &'a mut ChildSpawnerCommands,
-    cells: &[(String, TextTone)],
+    cells: impl IntoIterator<Item = TableCell<B>>,
     striped: bool,
 ) -> EntityCommands<'a> {
     let role = if striped {
@@ -263,18 +273,23 @@ pub fn table_row<'a>(
     let mut row = panel(
         parent,
         role,
-        SpacingRole::padded(SpaceSize::Xs, SpaceSize::Md),
+        SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
         Node {
             flex_direction: FlexDirection::Row,
-            justify_content: JustifyContent::SpaceBetween,
+            width: Val::Percent(crate::presentation::theme::zones::FULL),
             ..default()
         },
     );
     row.with_children(|row| {
-        for (value, tone) in cells {
-            row.spawn((
-                Text::new(value.clone()),
-                TextRole::new(TypeSize::Body, *tone, FaceRole::Numeral),
+        for cell in cells {
+            row.spawn(Node {
+                width: Val::Percent(cell.width_percent),
+                ..default()
+            })
+            .with_child((
+                Text::new(cell.text),
+                TextRole::new(TypeSize::Body, cell.tone, FaceRole::Numeral),
+                cell.marker,
             ));
         }
     });

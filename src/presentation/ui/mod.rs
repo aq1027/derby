@@ -8,18 +8,18 @@ pub mod widgets;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::app::{GameRulesSet, Initialization, Outcome, PresentationSnapshot};
+use crate::app::{GameRulesSet, Initialization, Outcome};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, UiSize};
 use crate::presentation::theme::{
-    ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT, TypeSize,
+    ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT,
     sync_active_theme,
 };
-use input_map::{UiAction, UiActionRequested, dispatch_ui_actions, map_ui_keys};
-use roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone, restyle};
+use input_map::{UiActionRequested, dispatch_ui_actions, map_ui_keys};
+use roles::restyle;
 use settings::SettingRow;
-use widgets::{UiButton, UiFocus, update_buttons};
+use widgets::{UiFocus, update_buttons};
 
 /// The screen the player sees, derived each frame from `RoundState` and [`SettingsOverlay`]
 /// (`contracts/ui-screens.md` state table).
@@ -131,58 +131,6 @@ fn update_ui_scale(
     }
 }
 
-/// Interim menu line shown with the spec 001 buttons until the US2 panels replace both (T032).
-/// In-round information lives in the HUD (`hud.rs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct MenuStatusText;
-
-/// Spec 001 button row, kept until the US2 screens replace it.
-const LEGACY_ACTIONS: [UiAction; 6] = [
-    UiAction::Start,
-    UiAction::Resume,
-    UiAction::Restart,
-    UiAction::Title,
-    UiAction::Mute,
-    UiAction::Retry,
-];
-
-fn legacy_label(action: UiAction, muted: bool) -> &'static str {
-    match action {
-        UiAction::Start => "Start",
-        UiAction::Resume => "Resume",
-        UiAction::Restart => "Restart",
-        UiAction::Title => "Title",
-        UiAction::Mute if muted => "Unmute",
-        UiAction::Mute => "Mute",
-        UiAction::Retry => "Retry",
-        _ => "",
-    }
-}
-
-/// Pointer actions offered per state; in-round states stay button-free so clicks remain swings.
-pub fn actions_for_state(state: RoundState) -> &'static [UiAction] {
-    match state {
-        RoundState::Title => &[UiAction::Start, UiAction::Mute],
-        RoundState::Paused => &[
-            UiAction::Resume,
-            UiAction::Restart,
-            UiAction::Title,
-            UiAction::Mute,
-        ],
-        RoundState::Complete => &[
-            UiAction::Start,
-            UiAction::Restart,
-            UiAction::Title,
-            UiAction::Mute,
-        ],
-        RoundState::LoadFailure => &[UiAction::Retry],
-        RoundState::Loading
-        | RoundState::Ready
-        | RoundState::PitchInFlight
-        | RoundState::Result => &[],
-    }
-}
-
 pub struct GameplayUiPlugin;
 
 impl Plugin for GameplayUiPlugin {
@@ -193,7 +141,7 @@ impl Plugin for GameplayUiPlugin {
         app.init_resource::<UiFocus>();
         app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
-        app.add_systems(Startup, (spawn_gameplay_ui, hud::spawn_hud));
+        app.add_systems(Startup, (hud::spawn_hud, screens::spawn_screens));
         app.add_systems(
             Update,
             (map_ui_keys, update_buttons, dispatch_ui_actions)
@@ -206,105 +154,14 @@ impl Plugin for GameplayUiPlugin {
                 close_settings_outside_menus,
                 sync_active_theme,
                 update_ui_scale,
-                synchronize_menu_status,
-                synchronize_action_buttons,
                 hud::update_hud,
+                screens::update_screens,
+                screens::update_results_table,
                 restyle,
             )
                 .chain()
                 .after(GameRulesSet),
         );
-    }
-}
-
-fn spawn_gameplay_ui(mut commands: Commands) {
-    commands
-        .spawn((
-            SurfaceRole::Clear,
-            SpacingRole::padded(SpaceSize::Lg, SpaceSize::Sm),
-            Node {
-                width: Val::Percent(crate::presentation::theme::zones::FULL),
-                height: Val::Percent(crate::presentation::theme::zones::FULL),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor::default(),
-            BorderColor::default(),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                MenuStatusText,
-                Text::new(""),
-                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Heading),
-                TextLayout::justify(Justify::Center),
-            ));
-
-            widgets::panel(
-                parent,
-                SurfaceRole::Clear,
-                SpacingRole::gap(SpaceSize::Md),
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    ..default()
-                },
-            )
-            .with_children(|row| {
-                for action in LEGACY_ACTIONS {
-                    let mut button = if action == UiAction::Mute {
-                        widgets::secondary_button(row, legacy_label(action, false), action)
-                    } else {
-                        widgets::primary_button(row, legacy_label(action, false), action)
-                    };
-                    button.entry::<Node>().and_modify(|mut node| {
-                        node.display = Display::None;
-                    });
-                }
-            });
-        });
-}
-
-fn synchronize_action_buttons(
-    initialization: Res<Initialization>,
-    settings: Res<PlayerSettings>,
-    mut buttons: Query<(&UiButton, &mut Node, &Children)>,
-    mut labels: Query<&mut Text>,
-) {
-    let visible = actions_for_state(initialization.state());
-    for (button, mut node, children) in &mut buttons {
-        if !LEGACY_ACTIONS.contains(&button.action) {
-            continue;
-        }
-        let display = if visible.contains(&button.action) {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if node.display != display {
-            node.display = display;
-        }
-        for child in children.iter() {
-            if let Ok(mut text) = labels.get_mut(child) {
-                let label = legacy_label(button.action, settings.is_muted());
-                if text.0 != label {
-                    text.0 = label.to_owned();
-                }
-            }
-        }
-    }
-}
-
-fn synchronize_menu_status(
-    initialization: Res<Initialization>,
-    snapshot: Res<PresentationSnapshot>,
-    mut status_text: Query<&mut Text, With<MenuStatusText>>,
-) {
-    let status = menu_status(initialization.state(), &snapshot);
-    if let Ok(mut text) = status_text.single_mut()
-        && text.0 != status
-    {
-        text.0 = status;
     }
 }
 
@@ -328,49 +185,11 @@ pub fn outcome_text(outcome: Outcome) -> &'static str {
     }
 }
 
-fn menu_status(state: RoundState, snapshot: &PresentationSnapshot) -> String {
-    match state {
-        RoundState::Loading
-        | RoundState::Ready
-        | RoundState::PitchInFlight
-        | RoundState::Result => String::new(),
-        RoundState::LoadFailure => "Load failed. Retry to continue.".to_owned(),
-        RoundState::Title => {
-            let best = snapshot
-                .local_best_score
-                .map(|best| format!("\nBest {best}"))
-                .unwrap_or_default();
-            format!(
-                "Home Run Derby{best}\n\
-                 Space or click to swing as the ball reaches the plate.\n\
-                 1 point per 4 ft, +100 per home run"
-            )
-        }
-        RoundState::Paused => "Paused".to_owned(),
-        RoundState::Complete => {
-            let record = match (snapshot.is_new_local_record, snapshot.local_best_score) {
-                (true, _) => " | New local best!".to_owned(),
-                (false, Some(best)) => format!(" | Best {best}"),
-                (false, None) => String::new(),
-            };
-            format!(
-                "Results - Score {} | HR {} | Longest {} ft{record}",
-                snapshot.score, snapshot.home_runs, snapshot.longest_hit_feet
-            )
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        ReturnTo, SettingsOverlay, UiScreen, actions_for_state, menu_status, ui_scale_for,
-        ui_screen,
-    };
-    use crate::app::PresentationSnapshot;
+    use super::{ReturnTo, SettingsOverlay, UiScreen, ui_scale_for, ui_screen};
     use crate::game::state::RoundState;
     use crate::platform::persistence::UiSize;
-    use crate::presentation::ui::input_map::UiAction;
 
     #[test]
     fn screen_follows_the_state_table() {
@@ -429,78 +248,5 @@ mod tests {
         assert!((ui_scale_for(720.0, UiSize::Small) - 0.85).abs() < 1e-6);
         assert!((ui_scale_for(720.0, UiSize::Large) - 1.2).abs() < 1e-6);
         assert!((ui_scale_for(1080.0, UiSize::Large) - 1.8).abs() < 1e-6);
-    }
-
-    #[test]
-    fn menu_status_is_empty_in_round_and_explains_scoring_on_title() {
-        let snapshot = PresentationSnapshot {
-            pitch_number: 4,
-            score: 700,
-            ..PresentationSnapshot::default()
-        };
-        for state in [
-            RoundState::Ready,
-            RoundState::PitchInFlight,
-            RoundState::Result,
-        ] {
-            assert!(
-                menu_status(state, &snapshot).is_empty(),
-                "the HUD owns {state:?}"
-            );
-        }
-        let title = menu_status(RoundState::Title, &snapshot);
-        assert!(title.contains("1 point per 4 ft"));
-        assert!(title.contains("+100 per home run"));
-        assert!(title.is_ascii(), "the built-in font is ASCII only");
-    }
-
-    #[test]
-    fn complete_state_status_includes_results() {
-        let snapshot = PresentationSnapshot {
-            pitch_number: 10,
-            score: 2400,
-            home_runs: 3,
-            longest_hit_feet: 422,
-            ..PresentationSnapshot::default()
-        };
-        let line = menu_status(RoundState::Complete, &snapshot);
-        assert!(line.contains("Score 2400"));
-        assert!(line.contains("Longest 422"));
-    }
-
-    #[test]
-    fn local_best_shows_on_title_and_new_best_only_on_completion() {
-        let snapshot = PresentationSnapshot {
-            pitch_number: 10,
-            score: 2400,
-            is_new_local_record: true,
-            local_best_score: Some(2400),
-            ..PresentationSnapshot::default()
-        };
-        assert!(menu_status(RoundState::Complete, &snapshot).contains("New local best!"));
-        assert!(menu_status(RoundState::Title, &snapshot).contains("Best 2400"));
-        assert!(!menu_status(RoundState::Result, &snapshot).contains("New local best"));
-
-        let not_new = PresentationSnapshot {
-            is_new_local_record: false,
-            ..snapshot
-        };
-        let line = menu_status(RoundState::Complete, &not_new);
-        assert!(!line.contains("New local best"));
-        assert!(line.contains("Best 2400"));
-        assert!(!menu_status(RoundState::Title, &PresentationSnapshot::default()).contains("Best"));
-    }
-
-    #[test]
-    fn pointer_actions_cover_title_paused_complete_and_failure() {
-        assert!(actions_for_state(RoundState::Title).contains(&UiAction::Start));
-        assert!(actions_for_state(RoundState::Paused).contains(&UiAction::Resume));
-        assert!(actions_for_state(RoundState::Paused).contains(&UiAction::Restart));
-        assert!(actions_for_state(RoundState::Complete).contains(&UiAction::Restart));
-        assert!(actions_for_state(RoundState::LoadFailure).contains(&UiAction::Retry));
-        for state in [RoundState::Title, RoundState::Paused, RoundState::Complete] {
-            assert!(actions_for_state(state).contains(&UiAction::Mute));
-        }
-        assert!(actions_for_state(RoundState::PitchInFlight).is_empty());
     }
 }

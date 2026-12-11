@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#0e1a33" />
     <meta name="description" content="A 10-swing home run derby you can play offline in the browser." />
     <meta name="derby-build-version" content="development" />
     <meta name="derby-source-revision" content="unknown" />
@@ -26,15 +26,51 @@
     <link data-trunk rel="copy-dir" href="icons" />
     <link data-trunk rel="copy-file" href="manifest.webmanifest" />
     <link data-trunk rel="copy-file" href="service-worker.js" />
+    <script>
+      // Pick the saved theme before first paint. Reads only `theme`; any error or unknown value
+      // keeps the default. The shell never writes settings.
+      (function () {
+        var theme = "ballpark";
+        try {
+          var saved = JSON.parse(localStorage.getItem("derby.settings"));
+          var known = ["ballpark", "broadcast", "minimal", "arcade"];
+          if (saved && known.indexOf(saved.theme) >= 0) {
+            theme = saved.theme;
+          }
+        } catch (error) {
+          theme = "ballpark";
+        }
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
     <style>
+      /* Ballpark Scoreboard tokens, mirrored from src/presentation/theme.rs (parity-tested).
+         Defined on :root so a theme without its own variables falls back to Ballpark. */
+      :root,
+      [data-theme="ballpark"] {
+        --backdrop-dim: #050a1a9e;
+        --surface: #0e1a33;
+        --surface-raised: #1a294a;
+        --surface-text: #f7f0db;
+        --muted-text: #b8c2d6;
+        --accent: #fac22e;
+        --accent-text: #121421;
+        --focus-ring: #73e0ff;
+        --danger: #ff7a73;
+        --border-color: #cc9e33;
+        --heading-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --body-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --radius: 4px;
+        --border-width: 2px;
+      }
       html,
       body {
         margin: 0;
         width: 100%;
         height: 100%;
-        background: #0f172a;
-        color: #e2e8f0;
-        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--surface);
+        color: var(--surface-text);
+        font-family: var(--body-font);
       }
       body {
         overflow: hidden;
@@ -47,22 +83,45 @@
       #loading {
         display: grid;
         place-content: center;
-        justify-items: center;
-        gap: 1rem;
         height: 100%;
+      }
+      #loading-panel {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        min-width: min(20rem, 80vw);
+        max-width: min(40rem, 90vw);
+        padding: 32px;
         text-align: center;
+        background: var(--surface-raised);
+        border: var(--border-width) solid var(--border-color);
+        border-radius: var(--radius);
+      }
+      #loading-heading {
+        margin: 0;
+        font-family: var(--heading-font);
+        font-size: 2.5rem;
+      }
+      #loading-message {
+        margin: 0;
+        color: var(--muted-text);
       }
       #loading progress {
         width: min(16rem, 70vw);
+        accent-color: var(--accent);
       }
       #retry {
         font: inherit;
-        padding: 0.5rem 1.5rem;
-        border-radius: 0.5rem;
-        border: 1px solid #e2e8f0;
-        background: #1e293b;
-        color: inherit;
+        padding: 8px 20px;
+        border-radius: var(--radius);
+        border: var(--border-width) solid var(--accent);
+        background: var(--accent);
+        color: var(--accent-text);
         cursor: pointer;
+      }
+      #retry:focus-visible {
+        outline: 3px solid var(--focus-ring);
+        outline-offset: 2px;
       }
       body:has(canvas) #loading,
       body.failed canvas,
@@ -72,13 +131,22 @@
       body.failed #loading {
         display: grid;
       }
+      body.failed #loading-heading {
+        color: var(--danger);
+      }
+      body.failed #loading-message {
+        color: var(--surface-text);
+      }
     </style>
   </head>
   <body>
     <main id="loading" role="status" aria-live="polite" aria-label="Loading Derby">
-      <p id="loading-message">Loading Derby...</p>
-      <progress id="loading-progress" max="1" value="0"></progress>
-      <button id="retry" type="button" hidden>Retry</button>
+      <div id="loading-panel">
+        <h1 id="loading-heading">Home Run Derby</h1>
+        <p id="loading-message">Loading...</p>
+        <progress id="loading-progress" max="1" value="0"></progress>
+        <button id="retry" type="button" hidden>Retry</button>
+      </div>
     </main>
     <noscript>Derby needs JavaScript and WebAssembly to run.</noscript>
     <script>

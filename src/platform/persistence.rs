@@ -345,6 +345,19 @@ pub struct SystemMotionPreference {
     pub prefers_reduced_motion: bool,
 }
 
+/// Whether browser storage can be used this session. When it cannot, the best score is not
+/// shown, because it would vanish on reload (spec edge case).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Resource)]
+pub struct StorageStatus {
+    pub available: bool,
+}
+
+impl Default for StorageStatus {
+    fn default() -> Self {
+        Self { available: true }
+    }
+}
+
 pub struct PersistencePlugin;
 
 impl Plugin for PersistencePlugin {
@@ -352,6 +365,9 @@ impl Plugin for PersistencePlugin {
         app.insert_resource(PlayerSettings::from_storage_value(
             storage::read(SETTINGS_STORAGE_KEY).as_deref(),
         ));
+        app.insert_resource(StorageStatus {
+            available: storage::available(),
+        });
         app.insert_resource(SystemMotionPreference {
             prefers_reduced_motion: storage::system_prefers_reduced_motion(),
         });
@@ -384,6 +400,10 @@ mod storage {
         web_sys::window()?.local_storage().ok().flatten()
     }
 
+    pub fn available() -> bool {
+        local_storage().is_some()
+    }
+
     pub fn read(key: &str) -> Option<String> {
         local_storage()?.get_item(key).ok().flatten()
     }
@@ -406,6 +426,10 @@ mod storage {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod storage {
+    pub fn available() -> bool {
+        false
+    }
+
     pub fn read(_key: &str) -> Option<String> {
         None
     }

@@ -294,6 +294,13 @@ pub mod zones {
     /// Menu panels take this share of the viewport width, up to `MENU_PANEL_MAX_WIDTH_PX`.
     pub const MENU_PANEL_WIDTH: f32 = 90.0;
     pub const MENU_PANEL_MAX_WIDTH_PX: f32 = 640.0;
+    /// The results panel holds a summary column beside the ten-row table, so it may be wider.
+    pub const RESULTS_PANEL_MAX_WIDTH_PX: f32 = 960.0;
+    /// Results table summary column and table column, as shares of the panel's content row.
+    pub const RESULTS_SUMMARY_WIDTH: f32 = 32.0;
+    pub const RESULTS_TABLE_WIDTH: f32 = 68.0;
+    /// Results table columns (`# | Timing | Result | Distance | Points`), as shares of a row.
+    pub const RESULTS_COLUMNS: [f32; 5] = [10.0, 22.0, 28.0, 22.0, 18.0];
 }
 
 /// `UiScale` reference height and limits (research R7).
@@ -431,6 +438,40 @@ pub fn sync_active_theme(settings: Res<PlayerSettings>, mut active: ResMut<Activ
     }
 }
 
+/// CSS hex for a token color: `#rrggbb`, or `#rrggbbaa` when translucent.
+pub fn css_hex(color: Color) -> String {
+    let srgba = color.to_srgba();
+    let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let rgb = format!(
+        "#{:02x}{:02x}{:02x}",
+        byte(srgba.red),
+        byte(srgba.green),
+        byte(srgba.blue)
+    );
+    if srgba.alpha < 1.0 {
+        format!("{rgb}{:02x}", byte(srgba.alpha))
+    } else {
+        rgb
+    }
+}
+
+/// The CSS custom properties the web shell's loading and failure page mirrors (research R11).
+pub fn css_variables(theme: &Theme) -> Vec<(&'static str, String)> {
+    let palette = theme.palette;
+    vec![
+        ("--backdrop-dim", css_hex(palette.backdrop_dim)),
+        ("--surface", css_hex(palette.surface)),
+        ("--surface-raised", css_hex(palette.surface_raised)),
+        ("--surface-text", css_hex(palette.surface_text)),
+        ("--muted-text", css_hex(palette.muted_text)),
+        ("--accent", css_hex(palette.accent)),
+        ("--accent-text", css_hex(palette.accent_text)),
+        ("--focus-ring", css_hex(palette.focus_ring)),
+        ("--danger", css_hex(palette.danger)),
+        ("--border-color", css_hex(theme.edges.border_color)),
+    ]
+}
+
 /// Field colors from `src/presentation/stadium.rs` that HUD surfaces can sit over.
 pub const FIELD_DARKEST: Color = Color::srgb(0.08, 0.23, 0.21);
 pub const FIELD_LIGHTEST: Color = Color::srgb(0.96, 0.96, 0.91);
@@ -492,6 +533,50 @@ mod tests {
     /// Themes with their own tokens; T044 extends this to all four.
     fn implemented_themes() -> Vec<&'static Theme> {
         ThemeId::ALL.into_iter().filter_map(Theme::lookup).collect()
+    }
+
+    /// The custom properties declared in the first CSS rule whose selector list contains
+    /// `selector`, from `web/index.html`.
+    fn css_rule(html: &str, selector: &str) -> Vec<(String, String)> {
+        let start = html
+            .match_indices('{')
+            .find(|(index, _)| {
+                let head = &html[..*index];
+                // Selectors start after the previous rule, tag, or comment.
+                let after = |found: Option<usize>, width: usize| found.map_or(0, |at| at + width);
+                let begin = after(head.rfind(['}', '>']), 1).max(after(head.rfind("*/"), 2));
+                let selectors = &head[begin..];
+                selectors.split(',').any(|part| part.trim() == selector)
+            })
+            .map(|(index, _)| index + 1)
+            .unwrap_or_else(|| panic!("no CSS rule for {selector}"));
+        let body = &html[start..start + html[start..].find('}').expect("rule closes")];
+        body.split(';')
+            .filter_map(|declaration| declaration.split_once(':'))
+            .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+            .filter(|(name, _)| name.starts_with("--"))
+            .collect()
+    }
+
+    #[test]
+    fn web_shell_ballpark_variables_match_the_tokens() {
+        let html = include_str!("../../web/index.html");
+        for selector in [":root", "[data-theme=\"ballpark\"]"] {
+            let declared = css_rule(html, selector);
+            for (name, value) in css_variables(&BALLPARK) {
+                let found = declared
+                    .iter()
+                    .find(|(declared_name, _)| declared_name == name)
+                    .unwrap_or_else(|| panic!("{selector} lacks {name}"));
+                assert_eq!(found.1, value, "{selector} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn css_hex_is_lowercase_and_carries_alpha_only_when_translucent() {
+        assert_eq!(css_hex(Color::srgb(1.0, 0.5, 0.0)), "#ff8000");
+        assert_eq!(css_hex(Color::srgba(0.0, 0.0, 0.0, 0.5)), "#00000080");
     }
 
     #[test]
