@@ -9,7 +9,9 @@ use bevy::prelude::*;
 use bevy::text::FontSize;
 
 use super::widgets::WidgetState;
-use crate::presentation::theme::{ActiveTheme, ButtonKind, GameFonts, Theme, TimingKind, TypeSize};
+use crate::presentation::theme::{
+    ActiveTheme, ButtonKind, GameFonts, Theme, TimingKind, TypeSize, zones,
+};
 
 /// A painted container.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +111,52 @@ impl TextRole {
     }
 }
 
+/// A fixed size from spacing tokens, for bars and tracks that have no text to size them. Only
+/// read on entities that also carry a [`SurfaceRole`].
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizeRole {
+    pub width: Option<SpaceSize>,
+    pub height: Option<SpaceSize>,
+}
+
+/// Shape of a timing-meter marker; each timing class has its own so the meter never relies on
+/// color alone (FR-016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MarkerShape {
+    Circle,
+    Diamond,
+    Square,
+    Bar,
+}
+
+impl MarkerShape {
+    pub fn of(kind: TimingKind) -> Self {
+        match kind {
+            TimingKind::Early => MarkerShape::Circle,
+            TimingKind::Ideal | TimingKind::HomeRun => MarkerShape::Diamond,
+            TimingKind::Late => MarkerShape::Square,
+            TimingKind::Foul | TimingKind::Miss => MarkerShape::Bar,
+        }
+    }
+
+    /// Width and height as spacing tokens.
+    fn size(self) -> (SpaceSize, SpaceSize) {
+        match self {
+            MarkerShape::Bar => (SpaceSize::Xs, SpaceSize::Xl),
+            MarkerShape::Circle | MarkerShape::Diamond | MarkerShape::Square => {
+                (SpaceSize::Lg, SpaceSize::Lg)
+            }
+        }
+    }
+}
+
+/// A timing-meter marker or band filled with a timing color.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkerRole {
+    pub kind: TimingKind,
+    pub shape: MarkerShape,
+}
+
 /// A button, stepper arrow, or toggle; colors follow its [`WidgetState`].
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ButtonRole {
@@ -170,6 +218,7 @@ type SurfaceQuery<'w, 's> = Query<
     (
         Ref<'static, SurfaceRole>,
         Option<Ref<'static, SpacingRole>>,
+        Option<Ref<'static, SizeRole>>,
         &'static mut Node,
         &'static mut BackgroundColor,
         &'static mut BorderColor,
@@ -202,11 +251,27 @@ type LabelQuery<'w, 's> = Query<
     Without<TextRole>,
 >;
 
+type MarkerQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Ref<'static, MarkerRole>,
+        &'static mut Node,
+        &'static mut BackgroundColor,
+        &'static mut UiTransform,
+    ),
+    (Without<SurfaceRole>, Without<ButtonRole>),
+>;
+
 type SpacingQuery<'w, 's> = Query<
     'w,
     's,
     (Ref<'static, SpacingRole>, &'static mut Node),
-    (Without<SurfaceRole>, Without<ButtonRole>),
+    (
+        Without<SurfaceRole>,
+        Without<ButtonRole>,
+        Without<MarkerRole>,
+    ),
 >;
 
 type TextQuery<'w, 's> = Query<
@@ -228,6 +293,7 @@ pub struct RoleQueries<'w, 's> {
     texts: TextQuery<'w, 's>,
     buttons: ButtonQuery<'w, 's>,
     labels: LabelQuery<'w, 's>,
+    markers: MarkerQuery<'w, 's>,
 }
 
 /// Applies theme tokens to role-tagged entities when the theme, fonts, or `UiScale` change,
@@ -244,6 +310,7 @@ pub fn restyle(
         mut texts,
         mut buttons,
         mut labels,
+        mut markers,
     } = roles;
     let theme = active.tokens();
     let force = active.is_changed()
@@ -261,13 +328,22 @@ pub fn restyle(
         }
     };
 
-    for (role, spacing_role, mut node, mut background, mut border) in &mut surfaces {
+    for (role, spacing_role, size_role, mut node, mut background, mut border) in &mut surfaces {
         let spacing_changed = spacing_role.as_ref().is_some_and(|role| role.is_changed());
-        if !(force || role.is_changed() || spacing_changed) {
+        let size_changed = size_role.as_ref().is_some_and(|role| role.is_changed());
+        if !(force || role.is_changed() || spacing_changed || size_changed) {
             continue;
         }
         if let Some(spacing_role) = &spacing_role {
             apply_spacing(&mut node, spacing_role);
+        }
+        if let Some(size_role) = &size_role {
+            if let Some(width) = size_role.width {
+                node.width = px(width.of(theme));
+            }
+            if let Some(height) = size_role.height {
+                node.height = px(height.of(theme));
+            }
         }
         let (fill, edge) = surface_colors(theme, *role);
         set_if_changed(&mut background, BackgroundColor(fill));
@@ -317,6 +393,36 @@ pub fn restyle(
                 set_if_changed(&mut color, TextColor(colors.text));
             }
         }
+    }
+
+    for (role, mut node, mut background, mut transform) in &mut markers {
+        if !(force || role.is_changed()) {
+            continue;
+        }
+        let (width, height) = role.shape.size();
+        node.width = px(width.of(theme));
+        node.height = px(height.of(theme));
+        node.border_radius = match role.shape {
+            MarkerShape::Circle => BorderRadius::all(Val::Percent(zones::HALF)),
+            MarkerShape::Diamond | MarkerShape::Square | MarkerShape::Bar => BorderRadius::ZERO,
+        };
+        let rotation = match role.shape {
+            MarkerShape::Diamond => Rot2::FRAC_PI_4,
+            MarkerShape::Circle | MarkerShape::Square | MarkerShape::Bar => Rot2::IDENTITY,
+        };
+        set_if_changed(
+            &mut background,
+            BackgroundColor(theme.palette.timing.get(role.kind)),
+        );
+        // Markers center on their `left` position.
+        set_if_changed(
+            &mut transform,
+            UiTransform {
+                translation: Val2::new(Val::Percent(-zones::HALF), Val::Percent(-zones::HALF)),
+                rotation,
+                ..UiTransform::IDENTITY
+            },
+        );
     }
 }
 

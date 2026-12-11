@@ -291,6 +291,10 @@ pub mod zones {
     pub const METER_TOP: f32 = 84.0;
     pub const METER_BOTTOM: f32 = 95.0;
     pub const METER_MAX_WIDTH: f32 = 40.0;
+    /// How far past a track edge an outside-window marker is pinned, as a share of the track.
+    pub const METER_OUTSIDE_OFFSET: f32 = 6.0;
+    /// Half the track, where a marker centers itself and the midline of the track.
+    pub const HALF: f32 = 50.0;
     /// Menu panels take this share of the viewport width, up to `MENU_PANEL_MAX_WIDTH_PX`.
     pub const MENU_PANEL_WIDTH: f32 = 90.0;
     pub const MENU_PANEL_MAX_WIDTH_PX: f32 = 640.0;

@@ -139,9 +139,17 @@ impl Plugin for GameplayUiPlugin {
         app.init_resource::<ActiveTheme>();
         app.init_resource::<GameFonts>();
         app.init_resource::<UiFocus>();
+        app.init_resource::<hud::ResultFeedback>();
         app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
-        app.add_systems(Startup, (hud::spawn_hud, screens::spawn_screens));
+        app.add_systems(
+            Startup,
+            (
+                hud::spawn_hud,
+                hud::spawn_result_feedback,
+                screens::spawn_screens,
+            ),
+        );
         app.add_systems(
             Update,
             (map_ui_keys, update_buttons, dispatch_ui_actions)
@@ -155,6 +163,8 @@ impl Plugin for GameplayUiPlugin {
                 sync_active_theme,
                 update_ui_scale,
                 hud::update_hud,
+                hud::track_result_entrance,
+                hud::update_result_feedback,
                 screens::update_screens,
                 screens::update_results_table,
                 restyle,

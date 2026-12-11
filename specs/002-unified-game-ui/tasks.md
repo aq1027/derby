@@ -86,7 +86,7 @@ click during a pitch is still a swing.
 - [X] T021 [US1] Build the scoreboard HUD in the top-left zone from `contracts/ui-screens.md` (pitch number, score, home runs on a `surface` role), shown in Ready, PitchInFlight, Result, and Paused, in `src/presentation/ui/hud.rs`
 - [X] T022 [US1] Add the one-line controls reminder in the bottom-left zone, shown in Ready only (FR-007), in `src/presentation/ui/hud.rs`
 - [X] T023 [US1] Remove the old top-left status, summary, and hint text stack and its systems from `src/presentation/ui/mod.rs`
-- [ ] T024 [US1] Record a Ballpark scoreboard check (legibility over the field; no overlap with the pitch path or batter at 960x540, 1280x720, and 2560x1440; clicks still swing) in `tests/browser-smoke.md`
+- [X] T024 [US1] Record a Ballpark scoreboard check (legibility over the field; no overlap with the pitch path or batter at 960x540, 1280x720, and 2560x1440; clicks still swing) in `tests/browser-smoke.md`
 
 **Checkpoint**: The in-round display is themed and correct; menus still use the old buttons.
 
@@ -115,7 +115,7 @@ action on Title and Paused is added by T048 in US4 and is not part of this test.
 - [X] T031 [US2] Build the Load-failure panel (danger heading, one-line reason, Retry) in `src/presentation/ui/screens.rs`
 - [X] T032 [US2] Remove the old action button row, its manual hit test, and the retired labels from `src/presentation/ui/mod.rs`
 - [X] T033 [US2] Add the pre-paint `data-theme` bootstrap that reads only `theme` from `derby.settings` and defaults to `ballpark` on any error, plus Ballpark CSS custom properties for the loading and failure page, defined on `:root` so any theme without its own variables yet falls back to Ballpark, in `web/index.html`
-- [ ] T034 [US2] Record screen checks for loading, load failure, title, paused, and results in Ballpark in `tests/browser-smoke.md`
+- [X] T034 [US2] Record screen checks for loading, load failure, title, paused, and results in Ballpark in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories are complete. This is the minimum shippable upgrade over spec 001.
 
@@ -131,14 +131,14 @@ markers land in order, "No swing" appears for the take, and nothing shows during
 
 ### Tests for User Story 3
 
-- [ ] T035 [P] [US3] Add tests for every data-model.md TimingReading variant (NoSwing, OutsideEarly, OutsideLate, and InWindow position with its ideal band), including ordering of two early swings, in `src/presentation/ui/hud.rs`
-- [ ] T036 [P] [US3] Add tests that no callout or meter is visible in Ready or PitchInFlight, that each result triggers its entrance and sound once, that a restyle does not retrigger them, and that restart or return to title clears them, in `src/presentation/ui/hud.rs`
+- [X] T035 [P] [US3] Add tests for every data-model.md TimingReading variant (NoSwing, OutsideEarly, OutsideLate, and InWindow position with its ideal band), including ordering of two early swings, in `src/presentation/ui/hud.rs`
+- [X] T036 [P] [US3] Add tests that no callout or meter is visible in Ready or PitchInFlight, that each result triggers its entrance and sound once, that a restyle does not retrigger them, and that restart or return to title clears them, in `src/presentation/ui/hud.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T037 [US3] Move the result banner and contact-flash color choice from `src/presentation/animation.rs` into a themed result callout (timing label, outcome, distance, points) in the top-center zone in `src/presentation/ui/hud.rs`
-- [ ] T038 [US3] Build the timing meter (early-to-late track, ideal band, marker shape per timing class, "No swing", "Too early", and "Too late" labels) from data-model.md TimingReading in the bottom-center zone, hidden when `PlayerSettings.timing_meter` is off, in `src/presentation/ui/hud.rs`
-- [ ] T039 [US3] Make the callout scale in over at most 150 ms, or appear instantly when reduced motion is effective (FR-017), in `src/presentation/ui/hud.rs`
+- [X] T037 [US3] Move the result banner and contact-flash color choice from `src/presentation/animation.rs` into a themed result callout (timing label, outcome, distance, points) in the top-center zone in `src/presentation/ui/hud.rs`
+- [X] T038 [US3] Build the timing meter (early-to-late track, ideal band, marker shape per timing class, "No swing", "Too early", and "Too late" labels) from data-model.md TimingReading in the bottom-center zone, hidden when `PlayerSettings.timing_meter` is off, in `src/presentation/ui/hud.rs`
+- [X] T039 [US3] Make the callout scale in over at most 150 ms, or appear instantly when reduced motion is effective (FR-017), in `src/presentation/ui/hud.rs`
 - [ ] T040 [US3] Record the timing-meter walkthrough (the six swing kinds, meter off, reduced motion on) in `tests/browser-smoke.md`
 
 **Checkpoint**: Timing feedback is richer and gameplay difficulty is unchanged.

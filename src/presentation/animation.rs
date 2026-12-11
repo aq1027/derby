@@ -5,15 +5,14 @@ use crate::app::{
     BallPresentation, GameAssets, GameRulesSet, Initialization, Outcome, PITCH_CONTACT_POSITION,
     PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
-use crate::game::swing::TimingClass;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::PlayerSettings;
 use crate::presentation::stadium::StadiumPart;
+use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 const SWING_FEEDBACK_STEPS: u64 = 12;
 const SHADOW_HEIGHT: f32 = 0.12;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
-const RESULT_TEXT_SECONDS: f32 = 1.6;
 
 #[derive(Debug, Default, Resource)]
 struct BatterSwing {
@@ -29,22 +28,11 @@ struct BallShadow;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 struct ContactFlash;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct ResultBanner;
-
+/// Contact flash timing. The result callout itself lives in `ui/hud.rs`.
 #[derive(Debug, Default, Resource)]
 struct TimingFeedback {
     flash_remaining: f32,
-    banner_remaining: f32,
-    color: Color,
     previous_results: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TimingFeedbackStyle {
-    pub text: &'static str,
-    pub color: Color,
-    pub shows_contact_flash: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,7 +71,7 @@ pub struct PlaySound(pub SoundCue);
 struct SoundEffect;
 
 #[derive(Debug, Default)]
-struct SoundCueTracker {
+pub(crate) struct SoundCueTracker {
     previous_state: Option<RoundState>,
     previous_results: usize,
 }
@@ -171,32 +159,12 @@ fn spawn_timing_feedback_visuals(
         Transform::from_translation(PITCH_CONTACT_POSITION),
         Visibility::Hidden,
     ));
-
-    commands
-        .spawn(Node {
-            position_type: PositionType::Absolute,
-            width: Val::Percent(100.0),
-            top: Val::Percent(30.0),
-            justify_content: JustifyContent::Center,
-            ..default()
-        })
-        .with_children(|parent| {
-            parent.spawn((
-                ResultBanner,
-                Text::new(""),
-                TextFont {
-                    font_size: 56.0.into(),
-                    ..default()
-                },
-                TextColor(Color::NONE),
-            ));
-        });
 }
 
 fn trigger_timing_feedback(
     snapshot: Res<PresentationSnapshot>,
+    theme: Option<Res<ActiveTheme>>,
     mut feedback: ResMut<TimingFeedback>,
-    mut banner_query: Query<&mut Text, With<ResultBanner>>,
     flash_query: Query<&MeshMaterial3d<StandardMaterial>, With<ContactFlash>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -207,40 +175,37 @@ fn trigger_timing_feedback(
         return;
     };
 
-    let style = timing_feedback_style(last.timing, last.outcome);
-    feedback.color = style.color;
-    feedback.banner_remaining = RESULT_TEXT_SECONDS;
-    feedback.flash_remaining = if style.shows_contact_flash {
+    let shows_flash = shows_contact_flash(last.outcome);
+    feedback.flash_remaining = if shows_flash {
         CONTACT_FLASH_SECONDS
     } else {
         0.0
     };
-
-    if let Ok(mut text) = banner_query.single_mut() {
-        *text = Text::new(format!("{} {} ft", style.text, last.distance_feet));
+    if !shows_flash {
+        return;
     }
+    // The flash takes the same theme timing color as the result callout.
+    let theme = theme.map_or(ActiveTheme::default(), |theme| *theme);
+    let color = theme
+        .tokens()
+        .palette
+        .timing
+        .get(TimingKind::of(last.timing, last.outcome));
     if let Ok(material) = flash_query.single()
         && let Some(mut material) = materials.get_mut(&material.0)
     {
-        material.base_color = style.color.with_alpha(0.7);
-        material.emissive = LinearRgba::from(style.color) * 6.0;
+        material.base_color = color.with_alpha(0.7);
+        material.emissive = LinearRgba::from(color) * 6.0;
     }
 }
 
 fn animate_timing_feedback(
     time: Res<Time>,
     mut feedback: ResMut<TimingFeedback>,
-    mut banner_query: Query<&mut TextColor, With<ResultBanner>>,
     mut flash_query: Query<(&mut Visibility, &mut Transform), With<ContactFlash>>,
 ) {
     let delta = time.delta_secs();
     feedback.flash_remaining = (feedback.flash_remaining - delta).max(0.0);
-    feedback.banner_remaining = (feedback.banner_remaining - delta).max(0.0);
-
-    if let Ok(mut color) = banner_query.single_mut() {
-        let alpha = (feedback.banner_remaining / RESULT_TEXT_SECONDS * 2.0).min(1.0);
-        color.0 = feedback.color.with_alpha(alpha);
-    }
 
     if let Ok((mut visibility, mut transform)) = flash_query.single_mut() {
         if feedback.flash_remaining > 0.0 {
@@ -252,21 +217,9 @@ fn animate_timing_feedback(
     }
 }
 
-pub fn timing_feedback_style(timing: TimingClass, outcome: Outcome) -> TimingFeedbackStyle {
-    let (text, color, shows_contact_flash) = match (timing, outcome) {
-        (_, Outcome::HomeRun) => ("HOME RUN!", Color::srgb(1.0, 0.82, 0.2), true),
-        (TimingClass::Ideal, _) => ("IDEAL", Color::srgb(0.35, 0.95, 0.45), true),
-        (TimingClass::Early, _) => ("EARLY", Color::srgb(0.4, 0.75, 1.0), true),
-        (TimingClass::Late, _) => ("LATE", Color::srgb(1.0, 0.6, 0.25), true),
-        (TimingClass::Foul, _) => ("FOUL", Color::srgb(0.85, 0.85, 0.85), true),
-        (TimingClass::Miss, _) => ("MISS", Color::srgb(1.0, 0.3, 0.3), false),
-    };
-
-    TimingFeedbackStyle {
-        text,
-        color,
-        shows_contact_flash,
-    }
+/// Every result but a miss makes contact and flashes at the plate.
+pub fn shows_contact_flash(outcome: Outcome) -> bool {
+    outcome != Outcome::Miss
 }
 
 fn animate_ball_visual(
@@ -328,7 +281,7 @@ fn animate_batter_swing(
     }
 }
 
-fn emit_sound_cues(
+pub(crate) fn emit_sound_cues(
     initialization: Res<Initialization>,
     snapshot: Res<PresentationSnapshot>,
     mut swing_events: MessageReader<SwingRequested>,
@@ -413,7 +366,7 @@ mod tests {
 
     use super::{
         PlaySound, SoundCue, ball_scene_position, flight_scene_position, play_sound_cues,
-        result_sound_cues, timing_feedback_style,
+        result_sound_cues, shows_contact_flash,
     };
     use crate::app::{
         AssetsReady, BallPresentation, GameAssets, GameRulesSet, Outcome, PITCH_CONTACT_POSITION,
@@ -504,25 +457,11 @@ mod tests {
     }
 
     #[test]
-    fn each_timing_class_has_distinct_feedback_text() {
-        let classes = [
-            (TimingClass::Early, Outcome::InPlay),
-            (TimingClass::Ideal, Outcome::InPlay),
-            (TimingClass::Late, Outcome::InPlay),
-            (TimingClass::Foul, Outcome::Foul),
-            (TimingClass::Miss, Outcome::Miss),
-        ];
-        let mut texts: Vec<_> = classes
-            .iter()
-            .map(|(timing, outcome)| timing_feedback_style(*timing, *outcome).text)
-            .collect();
-        texts.push(timing_feedback_style(TimingClass::Ideal, Outcome::HomeRun).text);
-        texts.sort_unstable();
-        texts.dedup();
-
-        assert_eq!(texts.len(), classes.len() + 1);
-        assert!(!timing_feedback_style(TimingClass::Miss, Outcome::Miss).shows_contact_flash);
-        assert!(timing_feedback_style(TimingClass::Late, Outcome::InPlay).shows_contact_flash);
+    fn only_contact_flashes() {
+        assert!(!shows_contact_flash(Outcome::Miss));
+        for outcome in [Outcome::InPlay, Outcome::Foul, Outcome::HomeRun] {
+            assert!(shows_contact_flash(outcome), "{outcome:?}");
+        }
     }
 
     #[test]

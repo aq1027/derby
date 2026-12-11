@@ -1,15 +1,23 @@
-//! In-round HUD: the scoreboard (top-left) and the controls reminder (bottom-left).
+//! In-round HUD: the scoreboard (top-left), the controls reminder (bottom-left), and after each
+//! result the callout (top-center) and timing meter (bottom-center).
 //!
 //! HUD entities carry [`HudElement`] and never [`UiButton`](super::widgets::UiButton), so the
 //! pointer hit test ignores them and every click during a pitch stays a swing (FR-005).
 
 use bevy::prelude::*;
 
-use super::roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
-use super::widgets;
-use crate::app::{Initialization, PresentationSnapshot};
+use super::roles::{
+    FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
+    TextTone,
+};
+use super::{outcome_text, timing_text, widgets};
+use crate::app::{
+    Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
+    SwingLogEntry,
+};
 use crate::game::state::RoundState;
-use crate::presentation::theme::{TypeSize, zones};
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::theme::{TimingKind, TypeSize, zones};
 
 /// Marks every HUD entity: display only, never a pointer target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +218,439 @@ pub fn update_hud(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Result callout and timing meter (US3)
+
+/// Fixed steps from the ideal contact step to either edge of the swing window (research R8).
+pub const WINDOW_HALF_STEPS: i64 = (PITCH_WINDOW_END - PITCH_IDEAL_CONTACT_STEP) as i64;
+/// Meter positions within this distance of the center are the ideal band (data-model.md).
+pub const IDEAL_BAND: f32 = 0.4;
+/// The callout scales in over at most this long, or appears at once with reduced motion (FR-017).
+pub const CALLOUT_ENTRANCE_SECONDS: f32 = 0.15;
+/// Callout scale when its entrance starts.
+const CALLOUT_ENTRANCE_START_SCALE: f32 = 0.6;
+
+/// Where a resolved pitch lands on the meter (data-model.md TimingReading).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TimingReading {
+    NoSwing,
+    OutsideEarly,
+    OutsideLate,
+    /// `position` runs from -1 (early edge) to 1 (late edge); 0 is ideal.
+    InWindow {
+        position: f32,
+    },
+}
+
+impl TimingReading {
+    pub fn of(entry: &SwingLogEntry) -> Self {
+        if !entry.swung {
+            TimingReading::NoSwing
+        } else if entry.contact_offset < -WINDOW_HALF_STEPS {
+            TimingReading::OutsideEarly
+        } else if entry.contact_offset > WINDOW_HALF_STEPS {
+            TimingReading::OutsideLate
+        } else {
+            TimingReading::InWindow {
+                position: entry.contact_offset as f32 / WINDOW_HALF_STEPS as f32,
+            }
+        }
+    }
+
+    pub fn in_ideal_band(self) -> bool {
+        matches!(self, TimingReading::InWindow { position } if position.abs() <= IDEAL_BAND)
+    }
+
+    /// Marker `left` as a share of the track, or `None` when no marker is drawn. Outside-window
+    /// markers are pinned just past the edge they missed.
+    pub fn marker_left(self) -> Option<f32> {
+        match self {
+            TimingReading::NoSwing => None,
+            TimingReading::OutsideEarly => Some(-zones::METER_OUTSIDE_OFFSET),
+            TimingReading::OutsideLate => Some(zones::FULL + zones::METER_OUTSIDE_OFFSET),
+            TimingReading::InWindow { position } => Some(zones::HALF * (position + 1.0)),
+        }
+    }
+}
+
+/// The meter's text label; it always pairs with the marker color and shape (FR-016).
+pub fn meter_label(entry: &SwingLogEntry) -> &'static str {
+    match TimingReading::of(entry) {
+        TimingReading::NoSwing => "No swing",
+        TimingReading::OutsideEarly => "Too early",
+        TimingReading::OutsideLate => "Too late",
+        TimingReading::InWindow { .. } => timing_text(entry.timing),
+    }
+}
+
+fn meter_tone(entry: &SwingLogEntry) -> TextTone {
+    if entry.swung {
+        TextTone::Timing(TimingKind::of(entry.timing, entry.outcome))
+    } else {
+        TextTone::Muted
+    }
+}
+
+/// The callout headline: the timing class, or the home run.
+pub fn callout_headline(entry: &SwingLogEntry) -> &'static str {
+    match TimingKind::of(entry.timing, entry.outcome) {
+        TimingKind::HomeRun => "HOME RUN!",
+        TimingKind::Ideal => "IDEAL",
+        TimingKind::Early => "EARLY",
+        TimingKind::Late => "LATE",
+        TimingKind::Foul => "FOUL",
+        TimingKind::Miss if !entry.swung => "NO SWING",
+        TimingKind::Miss => "MISS",
+    }
+}
+
+/// The callout detail line: outcome, distance, and points.
+pub fn callout_detail(entry: &SwingLogEntry) -> String {
+    let outcome = outcome_text(entry.outcome);
+    if entry.outcome == Outcome::Miss {
+        format!("{outcome}  |  +{}", entry.points)
+    } else {
+        format!(
+            "{outcome}  |  {} ft  |  +{}",
+            entry.distance_feet, entry.points
+        )
+    }
+}
+
+/// The callout and meter show only while a result is on screen; never before the swing resolves.
+pub fn shows_result_feedback(state: RoundState, snapshot: &PresentationSnapshot) -> bool {
+    state == RoundState::Result && snapshot.last_result.is_some()
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalloutRoot;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalloutField {
+    Headline,
+    Detail,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterRoot;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterMarker;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterLabel;
+
+/// Tracks the callout entrance. It starts once per new result, never on a restyle.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct ResultFeedback {
+    seen_results: usize,
+    pub entrance_elapsed: f32,
+    /// Entrances started this session.
+    pub entrances: u32,
+}
+
+impl ResultFeedback {
+    /// Starts an entrance when a result arrives, then advances it by `delta` seconds.
+    pub fn advance(&mut self, results_recorded: usize, delta: f32) {
+        if results_recorded > self.seen_results {
+            self.entrances += 1;
+            self.entrance_elapsed = 0.0;
+        } else {
+            self.entrance_elapsed += delta;
+        }
+        self.seen_results = results_recorded;
+    }
+
+    /// Callout scale: eases in to 1 over [`CALLOUT_ENTRANCE_SECONDS`], or is 1 at once with
+    /// reduced motion.
+    pub fn callout_scale(&self, reduced_motion: bool) -> f32 {
+        if reduced_motion {
+            return 1.0;
+        }
+        let progress = (self.entrance_elapsed / CALLOUT_ENTRANCE_SECONDS).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - progress).powi(2);
+        CALLOUT_ENTRANCE_START_SCALE + (1.0 - CALLOUT_ENTRANCE_START_SCALE) * eased
+    }
+}
+
+fn spawn_callout(commands: &mut Commands) {
+    commands
+        .spawn((
+            HudElement,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(zones::CALLOUT_TOP),
+                width: Val::Percent(zones::FULL),
+                height: Val::Percent(zones::CALLOUT_BOTTOM - zones::CALLOUT_TOP),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|zone| {
+            widgets::panel(
+                zone,
+                SurfaceRole::Surface,
+                SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            )
+            .insert((
+                HudElement,
+                CalloutRoot,
+                UiTransform::IDENTITY,
+                Visibility::Hidden,
+            ))
+            .with_children(|callout| {
+                callout.spawn((
+                    HudElement,
+                    CalloutField::Headline,
+                    Text::new(""),
+                    TextRole::new(
+                        TypeSize::Display,
+                        TextTone::Timing(TimingKind::Ideal),
+                        FaceRole::Heading,
+                    ),
+                ));
+                callout.spawn((
+                    HudElement,
+                    CalloutField::Detail,
+                    Text::new(""),
+                    TextRole::body(TextTone::Primary),
+                ));
+            });
+        });
+}
+
+fn spawn_meter(commands: &mut Commands) {
+    commands
+        .spawn((
+            HudElement,
+            MeterRoot,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(zones::METER_TOP),
+                width: Val::Percent(zones::FULL),
+                height: Val::Percent(zones::METER_BOTTOM - zones::METER_TOP),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|zone| {
+            widgets::panel(
+                zone,
+                SurfaceRole::Surface,
+                SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    width: Val::Percent(zones::METER_MAX_WIDTH),
+                    ..default()
+                },
+            )
+            .insert(HudElement)
+            .with_children(|meter| {
+                // Side padding leaves room for markers pinned outside the window.
+                widgets::panel(
+                    meter,
+                    SurfaceRole::Clear,
+                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
+                    Node::default(),
+                )
+                .insert(HudElement)
+                .with_children(|wrapper| {
+                    widgets::panel(
+                        wrapper,
+                        SurfaceRole::Raised,
+                        SpacingRole::gap(SpaceSize::Xs),
+                        Node {
+                            width: Val::Percent(zones::FULL),
+                            ..default()
+                        },
+                    )
+                    .insert((
+                        HudElement,
+                        SizeRole {
+                            width: None,
+                            height: Some(SpaceSize::Sm),
+                        },
+                    ))
+                    .with_children(|track| {
+                        widgets::panel(
+                            track,
+                            SurfaceRole::Surface,
+                            SpacingRole::gap(SpaceSize::Xs),
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Percent(zones::HALF * (1.0 - IDEAL_BAND)),
+                                width: Val::Percent(zones::FULL * IDEAL_BAND),
+                                height: Val::Percent(zones::FULL),
+                                ..default()
+                            },
+                        )
+                        .insert(HudElement);
+                        track.spawn((
+                            HudElement,
+                            MeterMarker,
+                            MarkerRole {
+                                kind: TimingKind::Ideal,
+                                shape: MarkerShape::of(TimingKind::Ideal),
+                            },
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Percent(zones::HALF),
+                                top: Val::Percent(zones::HALF),
+                                ..default()
+                            },
+                            BackgroundColor::default(),
+                            UiTransform::IDENTITY,
+                        ));
+                    });
+                });
+                widgets::panel(
+                    meter,
+                    SurfaceRole::Clear,
+                    SpacingRole::gap(SpaceSize::Sm),
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        align_items: AlignItems::Baseline,
+                        ..default()
+                    },
+                )
+                .insert(HudElement)
+                .with_children(|labels| {
+                    let caption = TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body);
+                    labels.spawn((HudElement, Text::new("EARLY"), caption));
+                    labels.spawn((
+                        HudElement,
+                        MeterLabel,
+                        Text::new(""),
+                        TextRole::body(TextTone::Muted),
+                    ));
+                    labels.spawn((HudElement, Text::new("LATE"), caption));
+                });
+            });
+        });
+}
+
+pub fn spawn_result_feedback(mut commands: Commands) {
+    spawn_callout(&mut commands);
+    spawn_meter(&mut commands);
+}
+
+/// Starts the callout entrance once per new result.
+pub fn track_result_entrance(
+    time: Res<Time>,
+    snapshot: Res<PresentationSnapshot>,
+    mut feedback: ResMut<ResultFeedback>,
+) {
+    feedback.advance(snapshot.results_recorded(), time.delta_secs());
+}
+
+type CalloutQuery<'w, 's> =
+    Query<'w, 's, (&'static mut Visibility, &'static mut UiTransform), With<CalloutRoot>>;
+type MeterQuery<'w, 's> =
+    Query<'w, 's, &'static mut Visibility, (With<MeterRoot>, Without<CalloutRoot>)>;
+type CalloutTextQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static CalloutField,
+        &'static mut Text,
+        &'static mut TextRole,
+    ),
+>;
+type MeterLabelQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextRole),
+    (With<MeterLabel>, Without<CalloutField>),
+>;
+type MarkerQuery<'w, 's> =
+    Query<'w, 's, (&'static mut Node, &'static mut MarkerRole), With<MeterMarker>>;
+
+/// Shows, fills, and scales the callout and meter from the last result.
+#[allow(clippy::too_many_arguments)]
+pub fn update_result_feedback(
+    initialization: Res<Initialization>,
+    snapshot: Res<PresentationSnapshot>,
+    settings: Res<PlayerSettings>,
+    system_motion: Option<Res<SystemMotionPreference>>,
+    feedback: Res<ResultFeedback>,
+    mut callouts: CalloutQuery,
+    mut meters: MeterQuery,
+    mut texts: CalloutTextQuery,
+    mut labels: MeterLabelQuery,
+    mut markers: MarkerQuery,
+) {
+    let shown = shows_result_feedback(initialization.state(), &snapshot);
+    let prefers_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
+    let scale = feedback.callout_scale(settings.effective_reduced_motion(prefers_reduced_motion));
+    for (mut visibility, mut transform) in &mut callouts {
+        set_visible(&mut visibility, shown);
+        let next = UiTransform {
+            scale: Vec2::splat(scale),
+            ..*transform
+        };
+        transform.set_if_neq(next);
+    }
+    for mut visibility in &mut meters {
+        set_visible(&mut visibility, shown && settings.timing_meter);
+    }
+
+    let Some(entry) = snapshot.last_result.filter(|_| shown) else {
+        return;
+    };
+    if !(snapshot.is_changed() || initialization.is_changed()) {
+        return;
+    }
+    let kind = TimingKind::of(entry.timing, entry.outcome);
+    for (field, mut text, mut role) in &mut texts {
+        let (value, tone) = match field {
+            CalloutField::Headline => (callout_headline(&entry).to_owned(), meter_tone(&entry)),
+            CalloutField::Detail => (callout_detail(&entry), TextTone::Primary),
+        };
+        if text.0 != value {
+            text.0 = value;
+        }
+        if role.tone != tone {
+            role.tone = tone;
+        }
+    }
+    for (mut text, mut role) in &mut labels {
+        let value = meter_label(&entry);
+        if text.0 != value {
+            text.0 = value.to_owned();
+        }
+        let tone = meter_tone(&entry);
+        if role.tone != tone {
+            role.tone = tone;
+        }
+    }
+    let reading = TimingReading::of(&entry);
+    for (mut node, mut role) in &mut markers {
+        let next_role = MarkerRole {
+            kind,
+            shape: MarkerShape::of(kind),
+        };
+        if *role != next_role {
+            *role = next_role;
+        }
+        match reading.marker_left() {
+            Some(left) => {
+                node.display = Display::Flex;
+                node.left = Val::Percent(left);
+            }
+            None => node.display = Display::None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
@@ -340,5 +781,290 @@ mod tests {
             0,
             "no HUD entity can take a click"
         );
+    }
+
+    // --- US3: timing reading (T035) -------------------------------------------------------
+
+    use super::{
+        CalloutRoot, IDEAL_BAND, MeterRoot, ResultFeedback, TimingReading, WINDOW_HALF_STEPS,
+        callout_detail, callout_headline, meter_label,
+    };
+    use crate::app::{Outcome, SwingLogEntry};
+    use crate::game::swing::TimingClass;
+
+    fn swing(offset: i64, timing: TimingClass, outcome: Outcome) -> SwingLogEntry {
+        SwingLogEntry {
+            pitch_number: 1,
+            timing,
+            outcome,
+            distance_feet: if outcome == Outcome::Miss { 0 } else { 380 },
+            points: if outcome == Outcome::Miss { 0 } else { 95 },
+            contact_offset: offset,
+            swung: true,
+        }
+    }
+
+    fn reading(offset: i64) -> TimingReading {
+        TimingReading::of(&swing(offset, TimingClass::Early, Outcome::InPlay))
+    }
+
+    #[test]
+    fn window_matches_the_rule_constants() {
+        assert_eq!(
+            WINDOW_HALF_STEPS, 15,
+            "start 57, ideal 72, end 87 (research R8)"
+        );
+    }
+
+    #[test]
+    fn no_swing_has_no_marker() {
+        let take = SwingLogEntry {
+            swung: false,
+            ..swing(16, TimingClass::Miss, Outcome::Miss)
+        };
+        assert_eq!(TimingReading::of(&take), TimingReading::NoSwing);
+        assert_eq!(TimingReading::NoSwing.marker_left(), None);
+        assert_eq!(meter_label(&take), "No swing");
+        assert_eq!(callout_headline(&take), "NO SWING");
+    }
+
+    #[test]
+    fn swings_outside_the_window_pin_past_its_edges() {
+        let early = swing(-16, TimingClass::Miss, Outcome::Miss);
+        let late = swing(16, TimingClass::Miss, Outcome::Miss);
+        assert_eq!(TimingReading::of(&early), TimingReading::OutsideEarly);
+        assert_eq!(TimingReading::of(&late), TimingReading::OutsideLate);
+        assert_eq!(meter_label(&early), "Too early");
+        assert_eq!(meter_label(&late), "Too late");
+        assert!(TimingReading::OutsideEarly.marker_left().unwrap() < 0.0);
+        assert!(TimingReading::OutsideLate.marker_left().unwrap() > 100.0);
+    }
+
+    #[test]
+    fn in_window_position_spans_edge_to_edge_with_an_ideal_band() {
+        assert_eq!(reading(-15), TimingReading::InWindow { position: -1.0 });
+        assert_eq!(reading(0), TimingReading::InWindow { position: 0.0 });
+        assert_eq!(reading(15), TimingReading::InWindow { position: 1.0 });
+        assert_eq!(reading(-15).marker_left(), Some(0.0));
+        assert_eq!(reading(0).marker_left(), Some(50.0));
+        assert_eq!(reading(15).marker_left(), Some(100.0));
+        assert!(reading(0).in_ideal_band());
+        assert!(reading(6).in_ideal_band() && reading(-6).in_ideal_band());
+        assert!(!reading(7).in_ideal_band() && !reading(-7).in_ideal_band());
+        assert!(
+            (6.0 / 15.0 - IDEAL_BAND).abs() < 1e-6,
+            "rule ideal band is 6 steps"
+        );
+        assert!(!TimingReading::OutsideEarly.in_ideal_band());
+    }
+
+    #[test]
+    fn markers_keep_swing_order() {
+        let left = |offset| reading(offset).marker_left().unwrap();
+        assert!(
+            left(-12) < left(-8),
+            "a very early swing sits left of a slightly early one"
+        );
+        let ordered = [
+            TimingReading::OutsideEarly.marker_left().unwrap(),
+            left(-15),
+            left(-12),
+            left(-8),
+            left(0),
+            left(8),
+            left(15),
+            TimingReading::OutsideLate.marker_left().unwrap(),
+        ];
+        assert!(
+            ordered.windows(2).all(|pair| pair[0] < pair[1]),
+            "{ordered:?}"
+        );
+    }
+
+    #[test]
+    fn callout_names_timing_outcome_distance_and_points() {
+        let home_run = swing(0, TimingClass::Ideal, Outcome::HomeRun);
+        assert_eq!(callout_headline(&home_run), "HOME RUN!");
+        assert_eq!(callout_detail(&home_run), "Home run  |  380 ft  |  +95");
+        let miss = swing(-16, TimingClass::Miss, Outcome::Miss);
+        assert_eq!(callout_headline(&miss), "MISS");
+        assert_eq!(callout_detail(&miss), "Miss  |  +0");
+        let mut headlines: Vec<_> = [
+            swing(-10, TimingClass::Early, Outcome::InPlay),
+            swing(0, TimingClass::Ideal, Outcome::InPlay),
+            swing(10, TimingClass::Late, Outcome::InPlay),
+            swing(-15, TimingClass::Foul, Outcome::Foul),
+            miss,
+            home_run,
+        ]
+        .iter()
+        .map(callout_headline)
+        .collect();
+        headlines.dedup();
+        assert_eq!(headlines.len(), 6, "each kind reads differently");
+        assert!(headlines.iter().all(|text| text.is_ascii()));
+    }
+
+    #[test]
+    fn entrance_scales_in_within_150_ms_or_appears_at_once() {
+        let mut feedback = ResultFeedback::default();
+        feedback.advance(1, 0.0);
+        assert!(feedback.callout_scale(false) < 1.0, "starts small");
+        assert_eq!(
+            feedback.callout_scale(true),
+            1.0,
+            "reduced motion is instant"
+        );
+        feedback.advance(1, 0.15);
+        assert_eq!(feedback.callout_scale(false), 1.0, "done by 150 ms");
+    }
+
+    // --- US3: visibility and once-per-result triggers (T036) -------------------------------
+
+    use crate::app::{GameRulesSet, PITCH_IDEAL_CONTACT_STEP, READY_DWELL_STEPS, RuleClock};
+    use crate::game::{PauseRequested, RestartRound, ReturnToTitle, SwingRequested};
+    use crate::platform::persistence::{PlayerSettings, ThemeId};
+    use crate::presentation::animation::{PlaySound, SoundCue, emit_sound_cues};
+    use crate::presentation::theme::ActiveTheme;
+    use crate::presentation::ui::GameplayUiPlugin;
+
+    #[derive(Default, Resource)]
+    struct ContactCues(usize);
+
+    fn count_contact(mut sounds: MessageReader<PlaySound>, mut count: ResMut<ContactCues>) {
+        count.0 += sounds
+            .read()
+            .filter(|sound| sound.0 == SoundCue::Contact)
+            .count();
+    }
+
+    fn ui_app() -> App {
+        let mut app = build_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .init_resource::<ContactCues>()
+            .add_message::<PlaySound>()
+            .add_plugins(GameplayUiPlugin)
+            .add_systems(
+                Update,
+                (emit_sound_cues, count_contact).chain().after(GameRulesSet),
+            );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    fn visible<T: Component>(app: &mut App) -> bool {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Visibility, With<T>>()
+            .iter(world)
+            .all(|visibility| *visibility != Visibility::Hidden)
+    }
+
+    fn feedback_visible(app: &mut App) -> (bool, bool) {
+        (visible::<CalloutRoot>(app), visible::<MeterRoot>(app))
+    }
+
+    fn state(app: &App) -> RoundState {
+        app.world().resource::<Initialization>().state()
+    }
+
+    /// Plays to the ideal moment of the first pitch and swings.
+    fn swing_ideal(app: &mut App) {
+        assert_eq!(state(app), RoundState::Ready);
+        assert_eq!(feedback_visible(app), (false, false), "nothing in Ready");
+        for _ in 0..READY_DWELL_STEPS {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        assert_eq!(state(app), RoundState::PitchInFlight);
+        assert_eq!(feedback_visible(app), (false, false), "nothing in flight");
+        for _ in 0..PITCH_IDEAL_CONTACT_STEP {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested { fixed_step });
+        app.update();
+        assert_eq!(state(app), RoundState::Result);
+    }
+
+    #[test]
+    fn feedback_shows_only_after_the_swing_resolves() {
+        let mut app = ui_app();
+        swing_ideal(&mut app);
+        assert_eq!(feedback_visible(&mut app), (true, true));
+        let world = app.world_mut();
+        let headline = world
+            .query::<(&super::CalloutField, &Text)>()
+            .iter(world)
+            .find(|(field, _)| **field == super::CalloutField::Headline)
+            .map(|(_, text)| text.0.clone())
+            .unwrap();
+        assert!(headline == "IDEAL" || headline == "HOME RUN!", "{headline}");
+    }
+
+    #[test]
+    fn meter_hides_when_turned_off_but_the_callout_stays() {
+        let mut app = ui_app();
+        app.world_mut()
+            .resource_mut::<PlayerSettings>()
+            .timing_meter = false;
+        swing_ideal(&mut app);
+        assert_eq!(feedback_visible(&mut app), (true, false));
+    }
+
+    #[test]
+    fn each_result_triggers_entrance_and_sound_once_and_restyle_does_not_repeat_them() {
+        let mut app = ui_app();
+        swing_ideal(&mut app);
+        for _ in 0..3 {
+            app.update();
+        }
+        let entrances = |app: &App| app.world().resource::<ResultFeedback>().entrances;
+        let contacts = |app: &App| app.world().resource::<ContactCues>().0;
+        assert_eq!(entrances(&app), 1);
+        assert_eq!(contacts(&app), 1);
+
+        app.world_mut().resource_mut::<PlayerSettings>().theme = ThemeId::Arcade;
+        app.update();
+        assert_eq!(app.world().resource::<ActiveTheme>().0, ThemeId::Arcade);
+        app.update();
+        assert_eq!(entrances(&app), 1, "restyle never replays the entrance");
+        assert_eq!(contacts(&app), 1, "restyle never replays the sound");
+    }
+
+    #[test]
+    fn restart_and_title_clear_the_feedback() {
+        for leave in [true, false] {
+            let mut app = ui_app();
+            swing_ideal(&mut app);
+            assert_eq!(feedback_visible(&mut app), (true, true));
+            // Restart and Title are offered from Paused.
+            app.world_mut().write_message(PauseRequested);
+            app.update();
+            assert_eq!(state(&app), RoundState::Paused);
+            assert_eq!(
+                feedback_visible(&mut app),
+                (false, false),
+                "hidden while paused"
+            );
+            if leave {
+                app.world_mut().write_message(ReturnToTitle);
+            } else {
+                app.world_mut().write_message(RestartRound);
+            }
+            app.update();
+            let expected = if leave {
+                RoundState::Title
+            } else {
+                RoundState::Ready
+            };
+            assert_eq!(state(&app), expected);
+            assert_eq!(feedback_visible(&mut app), (false, false), "title: {leave}");
+        }
     }
 }

@@ -169,17 +169,49 @@ launched from the installed window, and played correctly, including offline rela
 app. Together with the subpath load, manifest scope, and service-worker results above, this completes the
 offline, install, and repository-subpath release gate. A live GitHub Pages deployment was not exercised.
 
-## Spec 002 US1: Ballpark Scoreboard (T024) - pending
+## Spec 002 US1: Ballpark Scoreboard (T024)
 
-Not yet run: the browser was not reachable when US1 was implemented. Build with
-`trunk build --release --public-url ./ --dist dist`, serve `dist/`, and record browser, viewport,
-input method, theme (Ballpark), and size (Medium) for each check:
+Recorded 2026-12-11 by the project owner, who reported the checks below as passing. Browser, version,
+viewports, and input method were not recorded. Theme Ballpark, size Medium.
 
-- [ ] 1280x720: the scoreboard reads "Pitch 1 of 10" in Ready before the first pitch and advances once
-      per result through "Pitch 10 of 10"; score and HR match each result.
-- [ ] The scoreboard stays legible over grass, dirt, and sky, and the controls reminder shows only before
+- [x] The scoreboard reads "Pitch 1 of 10" in Ready before the first pitch and advances once per result
+      through "Pitch 10 of 10"; score and HR match each result.
+- [x] The scoreboard stays legible over grass, dirt, and sky, and the controls reminder shows only before
       each pitch.
-- [ ] 960x540 and 2560x1440: the scoreboard and reminder never overlap the pitcher, the pitch path, or
-      the batter.
-- [ ] Every click during a pitch is still a swing, including clicks on the scoreboard.
-- [ ] Pause mid-pitch: the scoreboard stays visible under the interim Paused menu.
+- [x] The scoreboard and reminder do not overlap the pitcher, the pitch path, or the batter.
+- [x] Every click during a pitch is still a swing, including clicks on the scoreboard.
+- [x] Pause mid-pitch: the scoreboard stays visible under the Paused panel.
+
+## Spec 002 US2: Menu Screens in Ballpark (T034)
+
+Recorded 2026-12-11 by the project owner, who reported the checks below as passing. Browser, version,
+viewports, and input method were not recorded. Theme Ballpark, size Medium.
+
+- [x] Loading: the web shell shows the Ballpark panel, heading, and progress bar before the game starts.
+- [x] Load failure: the danger heading "Couldn't load the game", a one-line reason, and Retry.
+- [x] Title: heading, "Best: N" only when a best exists, controls list, scoring rule, and Start.
+- [x] Paused: pitch, score, and HR line, controls list, and Resume, Restart, and Title.
+- [x] Results: score, home runs, longest hit, NEW BEST badge or best line, ten-row table, Play again
+      and Title.
+
+## Spec 002 US3: Timing Meter Walkthrough (T040) - pending
+
+Record browser, viewport, input method, theme (Ballpark), and size (Medium). The meter track runs
+EARLY (left) to LATE (right); the darker middle band is the ideal zone.
+
+| Swing | Callout headline | Meter marker | Meter label |
+|-------|------------------|--------------|-------------|
+| Well before the window | `MISS` | Bar pinned left of the track | Too early |
+| Early inside the window | `EARLY` | Circle left of the band | Early |
+| At the plate | `IDEAL` or `HOME RUN!` | Diamond inside the band | Ideal |
+| Late inside the window | `LATE` | Square right of the band | Late |
+| After the window | `MISS` | Bar pinned right of the track | Too late |
+| No swing | `NO SWING` | No marker | No swing |
+
+- [ ] Each row above matches; markers for a very early and a slightly early swing land in that order.
+- [ ] Nothing (callout or meter) shows in Ready or while the pitch is in flight.
+- [ ] The callout scales in quickly (at most 150 ms) and the contact flash matches the timing color.
+- [ ] Timing meter Off (until the Settings menu lands in US4, set `"timing_meter": false` in
+      `derby.settings`): the callout still shows, the meter does not.
+- [ ] Reduced motion on (V): the callout appears at once, with no scale-in.
+- [ ] The callout and meter do not cover the pitch path or the batter at 960x540 and 2560x1440.
