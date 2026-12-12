@@ -308,3 +308,28 @@ far side of the plate.
       where the ball came down, and a home run's ring sits at the fence where the ball left.
 - [ ] No ring after a miss or a no-swing; the ring takes the result's timing color in each theme.
 - [ ] Landings near either foul line at the fence stay on screen as the camera follows the ball.
+
+## Spec 003 US2 and Phase 4b: Hit Types, Flight, Perfect Band (T033, T064) - played, items not itemized
+
+Recorded 2026-12-12. The owner played the US2 build (commit `4f9b9a5`) and reported that some swings
+the meter called ideal ended as pop-ups, warning-track outs, or barely home runs, and that every home
+run went to center. Measured: 0% home runs at ±4 to ±6 steps, inside the ideal band. That led to the
+Phase 4b revision (research R14). The owner then played the revised build (commit `ae00d91`) and
+reported that it plays better. Browser, viewport, input method, theme, and size were not recorded, and
+the items below were not confirmed one by one, so they stay unchecked.
+
+US2 (T033):
+
+- [ ] Every hit type appears over a round or two: grounder, line drive, fly ball, pop-up.
+- [ ] A fly ball or line drive hit toward a line visibly curves toward that line.
+- [ ] Grounders bounce, roll, and stop well short of the outfield.
+- [ ] The landing marker's shape matches the hit: ring (fly ball, pop-up), dash (line drive), dot
+      where a grounder stops, X for a foul.
+- [ ] The wait between pitches does not drag now that bounces and rolls play out.
+
+Phase 4b (T064):
+
+- [ ] Perfect-band swings nearly always leave the park, up the middle; the meter label reads `Perfect`.
+- [ ] Slightly early and slightly late ideal swings often homer toward left-center and right-center;
+      the rest are mostly deep fly balls.
+- [ ] The meter shows the perfect band inside the ideal band in all four themes.

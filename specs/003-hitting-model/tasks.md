@@ -107,7 +107,7 @@ drives and long fly balls, and some balls visibly curve.
 - [X] T030 [US2] Classify `HitType` from launch angle and wire `SwingResult::resolve` to `Contact` → `launch` → flight → classification with the pitch's `HitRng` from the round seed (contracts/hitting-model.md inputs and outputs), in `src/game/swing.rs` and `src/app.rs`
 - [X] T031 [US2] Give the landing marker a shape per hit type (ring, dash, dot at the rest point, X for foul) per contracts/hit-readout.md, in `src/presentation/animation.rs`
 - [X] T032 [US2] Add an ignored `report_distribution` test that prints zone, hit-type, distance, and home-run tables for the current constants (quickstart), and tune the starting constants until T012, T022-T024 pass, in `src/game/hitting.rs`
-- [ ] T033 [US2] Record the US2 browser check (every hit type seen, a curving line-side fly, grounders stopping short) in `tests/browser-smoke.md`
+- [X] T033 [US2] Record the US2 browser check (every hit type seen, a curving line-side fly, grounders stopping short) in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories done; hitting is varied and readable without load.
 
@@ -129,7 +129,7 @@ toward left-center and right-center; the meter shows the perfect band and labels
 - [X] T061 [US2] Add `Contact.power` and `Contact.in_perfect_band`, the perfect-band launch, and use `power` for exit speed and launch spread (research R14), in `src/game/hitting.rs`
 - [X] T062 [US2] Retune the R14 constants until T012, T022-T024, and T060 pass, in `src/game/hitting.rs`
 - [X] T063 [P] [US2] Draw the perfect band inside the meter's ideal band and label perfect-band swings `Perfect`, with tests, per contracts/hit-readout.md, in `src/presentation/ui/hud.rs`
-- [ ] T064 [US2] Record the revision's browser check (perfect swings homer, gap homers on slightly early and late ideal swings, the meter's perfect band in all four themes) in `tests/browser-smoke.md`
+- [X] T064 [US2] Record the revision's browser check (perfect swings homer, gap homers on slightly early and late ideal swings, the meter's perfect band in all four themes) in `tests/browser-smoke.md`
 
 **Checkpoint**: Ideal swings feel rewarded; perfect swings nearly always leave the park.
 
