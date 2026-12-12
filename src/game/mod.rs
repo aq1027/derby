@@ -1,4 +1,5 @@
 pub mod ball_flight;
+pub mod hitting;
 pub mod pitch;
 pub mod scoring;
 pub mod state;

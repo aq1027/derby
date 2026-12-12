@@ -29,8 +29,8 @@ played on its own.
 
 **Purpose**: Baseline measurements and the new rule module.
 
-- [ ] T001 Run the release build and `cargo test` on `main`'s tip, and record the baseline `.wasm` size, audio bytes, and test count in `specs/003-hitting-model/quickstart.md` (SC-010)
-- [ ] T002 Create `src/game/hitting.rs` with a module doc comment and the named tuning constants from contracts/hitting-model.md (starting values, one-line comment each), and export it from `src/game/mod.rs`
+- [X] T001 Run the release build and `cargo test` on `main`'s tip, and record the baseline `.wasm` size, audio bytes, and test count in `specs/003-hitting-model/quickstart.md` (SC-010)
+- [X] T002 Create `src/game/hitting.rs` with a module doc comment and the named tuning constants from contracts/hitting-model.md (starting values, one-line comment each), and export it from `src/game/mod.rs`
 
 ---
 

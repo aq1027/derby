@@ -17,6 +17,16 @@ cargo test
 The release `.wasm` is already gzip-compressed by Trunk; do not compress it again. Note the sizes
 and the test count here.
 
+**Recorded 2026-12-12 (T001)**, at `main`'s tip `cc0b274` (branch `003-hitting-model` had only
+docs commits on top, so the code is identical):
+
+| Measure | Baseline |
+|---------|----------|
+| Release `.wasm` (`dist/*_bg.wasm`) | 9,276,194 bytes |
+| Audio (`dist/assets/audio/*.wav`) | 90,622 bytes |
+| `cargo test` | 145 passed (132 lib unit, 13 `tests/round_flow.rs`), 0 failed |
+| 2% budget for `.wasm` + audio growth | 185,523 bytes |
+
 ## Rule Tests
 
 ```sh

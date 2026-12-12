@@ -6,7 +6,7 @@ pub const GRAVITY_FEET_PER_SECOND_SQUARED: f32 = 32.174;
 pub const DEFAULT_FENCE_DISTANCE_FEET: f32 = 325.0;
 const FIXED_STEP_SECONDS: f32 = 1.0 / 120.0;
 const MAX_FLIGHT_STEPS: u32 = 2_000;
-const HOME_RUN_HEIGHT_FEET: f32 = 8.0;
+pub const HOME_RUN_HEIGHT_FEET: f32 = 8.0;
 pub const CONTACT_ORIGIN_FEET: Vec3 = Vec3::new(0.0, 3.0, 0.0);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
