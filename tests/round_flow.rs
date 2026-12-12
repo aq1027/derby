@@ -428,3 +428,83 @@ fn settings_never_change_results_or_scores() {
         );
     }
 }
+
+/// Advances one rule step and records the ball's flight offset, if it is in flight.
+fn step_and_trace(app: &mut bevy::app::App, trace: &mut Vec<Vec3>) {
+    run_fixed_steps(app, 1);
+    if let BallPresentation::Flight { offset_feet } = *app.world().resource::<BallPresentation>() {
+        trace.push(offset_feet);
+    }
+}
+
+/// Plays the scripted round from `seed`, returning the final snapshot and every flight position
+/// shown along the way.
+fn play_traced_round(seed: u64) -> (PresentationSnapshot, Vec<Vec3>) {
+    let mut app = build_app();
+    app.insert_resource(FixedRoundSeed(seed));
+    app.world_mut().write_message(AssetsReady);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+    let mut trace = Vec::new();
+
+    for offset in SC008_SWINGS {
+        while state(&app) != RoundState::PitchInFlight {
+            step_and_trace(&mut app, &mut trace);
+            assert!(trace.len() < 100_000, "pitch never launched");
+        }
+        match offset {
+            Some(offset) => {
+                let contact = (rule_step(&app) as i64 + PITCH_IDEAL_CONTACT_STEP as i64 + offset)
+                    .max(rule_step(&app) as i64) as u64;
+                while rule_step(&app) < contact {
+                    step_and_trace(&mut app, &mut trace);
+                }
+                app.world_mut().write_message(SwingRequested {
+                    fixed_step: contact,
+                    load_started_step: None,
+                });
+                app.update();
+            }
+            None => {
+                for _ in 0..=PITCH_WINDOW_END {
+                    step_and_trace(&mut app, &mut trace);
+                }
+            }
+        }
+        assert_eq!(state(&app), RoundState::Result);
+    }
+    let mut guard = 0;
+    while state(&app) != RoundState::Complete {
+        step_and_trace(&mut app, &mut trace);
+        guard += 1;
+        assert!(guard < 10_000, "round never completed");
+    }
+    (
+        app.world().resource::<PresentationSnapshot>().clone(),
+        trace,
+    )
+}
+
+#[test]
+fn one_seed_replays_the_same_round_hits_and_flights() {
+    let (first, first_trace) = play_traced_round(0xC0FFEE);
+    let (second, second_trace) = play_traced_round(0xC0FFEE);
+
+    assert_eq!(first.swing_log.len(), 10);
+    assert_eq!(first.swing_log, second.swing_log);
+    assert_eq!(first.score, second.score);
+    assert_eq!(first.home_runs, second.home_runs);
+    assert_eq!(first.longest_hit_feet, second.longest_hit_feet);
+    assert!(!first_trace.is_empty(), "some balls were hit into play");
+    assert_eq!(
+        first_trace, second_trace,
+        "every flight path replays exactly"
+    );
+
+    let (other, _) = play_traced_round(0xBEEF);
+    assert_ne!(
+        other.swing_log, first.swing_log,
+        "a different seed gives different hits"
+    );
+}

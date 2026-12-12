@@ -34,6 +34,10 @@ pub const V_FLOOR: f32 = 70.0;
 pub const V_TOP: f32 = 140.0;
 /// Full-load exit speed multiplier minus 1 (a full load multiplies speed by 1.18).
 pub const LOAD_POWER_GAIN: f32 = 0.18;
+/// Exponent on contact quality in the exit speed curve; above 1 favours clean contact.
+pub const EXIT_SPEED_CURVE: f32 = 1.3;
+/// Exit speed jitter, as a fraction either way (uniform).
+pub const EXIT_SPEED_JITTER: f32 = 0.03;
 
 // --- Launch angle (research R3, R6) ---
 
@@ -91,6 +95,12 @@ pub const BACKSPIN_BASE_RPM: f32 = 1_200.0;
 pub const BACKSPIN_PER_DEG: f32 = 35.0;
 /// Sidespin in rpm at a 45° spray angle, signed so the ball curves toward the nearer line.
 pub const SIDESPIN_AT_LINE_RPM: f32 = 1_400.0;
+/// Topspin in rpm (stored as negative backspin) for grounders, pushing them down sooner.
+pub const GROUNDER_TOPSPIN_RPM: f32 = 1_200.0;
+/// Backspin jitter, as a standard deviation fraction of the backspin.
+pub const BACKSPIN_JITTER: f32 = 0.1;
+/// Sidespin jitter standard deviation in rpm, so even balls up the middle can drift.
+pub const SIDESPIN_JITTER_RPM: f32 = 200.0;
 
 // --- Grounders (research R5, clarification 2) ---
 
@@ -100,6 +110,8 @@ pub const GROUND_RESTITUTION: f32 = 0.4;
 pub const GROUND_KEEP: f32 = 0.75;
 /// Rolling deceleration in feet per second squared.
 pub const ROLL_DECEL: f32 = 45.0;
+/// A bounce slower than this, in feet per second upward, becomes a roll.
+pub const MIN_BOUNCE_SPEED: f32 = 2.0;
 /// Hard stop: no grounder is scored beyond this distance in feet.
 pub const GROUNDER_MAX_FEET: f32 = 180.0;
 
@@ -365,6 +377,48 @@ pub fn spray_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
     let aim = -SPRAY_RANGE_DEG * contact.offset.signum() as f32 * (1.0 - contact.quality);
     let deviation = SPRAY_JITTER_DEG * (2.0 - contact.quality);
     aim + deviation * rng.normal()
+}
+
+// --- Exit speed, launch angle, and spin (research R3, R5) ---
+
+/// Unloaded exit speed in feet per second for a contact: from `V_FLOOR` at quality 0 to `V_TOP`
+/// at quality 1 along a `q^EXIT_SPEED_CURVE` curve, with uniform jitter. Uses one draw.
+pub fn exit_speed(contact: &Contact, rng: &mut HitRng) -> f32 {
+    let base = V_FLOOR + (V_TOP - V_FLOOR) * contact.quality.powf(EXIT_SPEED_CURVE);
+    base * (1.0 + EXIT_SPEED_JITTER * (2.0 * rng.uniform() - 1.0))
+}
+
+/// Unloaded launch angle in degrees: a normal draw around `LAUNCH_MEAN_DEG` whose spread grows
+/// for poorer contact, so mishits go both into the ground and under the ball. Clamped to the
+/// launch range by `Launch::new`. Uses one normal draw.
+pub fn launch_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
+    let deviation = LAUNCH_SD_BASE_DEG + LAUNCH_SD_MISHIT_UNLOADED_DEG * (1.0 - contact.quality);
+    LAUNCH_MEAN_DEG + deviation * rng.normal()
+}
+
+/// Launch spin in rpm as `(backspin, sidespin)`: backspin grows with the launch angle (topspin
+/// for grounders); sidespin follows the spray angle so pulled balls hook toward the left-field
+/// line and opposite-field balls slice toward the right-field line. Uses two normal draws.
+pub fn spin_rpm(launch_deg: f32, spray_deg: f32, rng: &mut HitRng) -> (f32, f32) {
+    let backspin = if HitType::from_launch_deg(launch_deg) == HitType::Grounder {
+        -GROUNDER_TOPSPIN_RPM
+    } else {
+        BACKSPIN_BASE_RPM + BACKSPIN_PER_DEG * launch_deg
+    };
+    let backspin = backspin * (1.0 + BACKSPIN_JITTER * rng.normal());
+    let sidespin =
+        SIDESPIN_AT_LINE_RPM * spray_deg / FOUL_LINE_DEG + SIDESPIN_JITTER_RPM * rng.normal();
+    (backspin, sidespin)
+}
+
+/// The launch for a contact (contracts/hitting-model.md `launch`). Draws in a fixed order
+/// (spray, speed, angle, spin) so a pitch's stream always gives the same launch.
+pub fn launch(contact: &Contact, rng: &mut HitRng) -> Launch {
+    let spray = spray_deg(contact, rng);
+    let speed = exit_speed(contact, rng);
+    let angle = launch_deg(contact, rng).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
+    let (backspin, sidespin) = spin_rpm(angle, spray, rng);
+    Launch::new(spray, angle, speed, backspin, sidespin, false)
 }
 
 // --- Controlled randomness (research R4) ---
@@ -676,6 +730,180 @@ mod tests {
             assert!(
                 spray > 45.0,
                 "seed {seed}: pulled foul past the left line, got {spray}"
+            );
+        }
+    }
+
+    // --- US2: hit types, timing, and curve (SC-002, SC-004, SC-008) ---
+
+    use crate::game::ball_flight::simulate_flight;
+
+    /// The contact step of swing `index` of `count` spread evenly across the window.
+    fn evenly_timed(index: u64, count: u64) -> u64 {
+        WINDOW.start() + (index * 30 + (count - 1) / 2) / (count - 1)
+    }
+
+    /// A contact step drawn uniformly across the window.
+    fn random_step(rng: &mut HitRng) -> u64 {
+        WINDOW.start() + (rng.uniform() * 31.0) as u64
+    }
+
+    #[test]
+    fn every_hit_type_and_some_fouls_occur_over_evenly_timed_swings() {
+        let mut types = std::collections::HashMap::new();
+        let mut fouls = 0;
+        for i in 0..200u64 {
+            let result = swing(i % 10 + 1, evenly_timed(i, 200), 5_000 + i);
+            *types
+                .entry(result.hit_type().expect("contact"))
+                .or_insert(0) += 1;
+            fouls += u32::from(!result.fair());
+        }
+        for hit_type in [
+            HitType::Grounder,
+            HitType::LineDrive,
+            HitType::FlyBall,
+            HitType::PopUp,
+        ] {
+            let count = types.get(&hit_type).copied().unwrap_or(0);
+            assert!(count >= 16, "{hit_type:?}: {count} of 200, under 8%");
+        }
+        assert!(fouls >= 10, "{fouls} fouls of 200, under 5%");
+    }
+
+    #[test]
+    fn timing_matters_ideal_band_swings_score_more_and_stay_fair() {
+        let mut sampler = HitRng::for_pitch(404, 0);
+        let (mut ideal_points, mut ideal_count, mut ideal_fair) = (0u32, 0u32, 0u32);
+        let (mut outer_points, mut outer_count) = (0u32, 0u32);
+        for i in 0..400u64 {
+            let step = random_step(&mut sampler);
+            let result = swing(i % 10 + 1, step, 40_000 + i);
+            let offset = result.contact_offset().abs();
+            if offset <= 6 {
+                ideal_points += result.points();
+                ideal_count += 1;
+                ideal_fair += u32::from(result.fair());
+            } else if offset * 4 > 15 * 3 {
+                outer_points += result.points();
+                outer_count += 1;
+            }
+            if result.fair() {
+                assert_eq!(
+                    result.points(),
+                    crate::game::scoring::calculate_points(result.distance(), result.is_home_run())
+                );
+            } else {
+                assert_eq!(result.points(), 0);
+            }
+        }
+        let ideal_mean = ideal_points as f32 / ideal_count as f32;
+        let outer_mean = outer_points as f32 / outer_count as f32;
+        assert!(
+            ideal_mean >= 2.0 * outer_mean,
+            "ideal mean {ideal_mean} vs outer-quarter mean {outer_mean}"
+        );
+        assert!(
+            ideal_fair * 10 >= ideal_count * 9,
+            "{ideal_fair} of {ideal_count} ideal-band swings fair"
+        );
+    }
+
+    /// Signed distance of `point` from the vertical plane of the launch direction (feet).
+    fn lateral(point: Vec3, spray_deg: f32) -> f32 {
+        let spray = spray_deg.to_radians();
+        point.x * spray.cos() - point.z * spray.sin()
+    }
+
+    #[test]
+    fn some_line_side_flies_and_liners_curve_visibly_and_smoothly() {
+        let mut sampler = HitRng::for_pitch(808, 0);
+        let (mut sampled, mut curving) = (0, 0);
+        let mut seed = 80_000;
+        while sampled < 200 {
+            seed += 1;
+            let step = random_step(&mut sampler);
+            let result = swing(seed % 10 + 1, step, seed);
+            let launch = result.launch();
+            let line_drive_or_fly = matches!(
+                result.hit_type(),
+                Some(HitType::LineDrive | HitType::FlyBall)
+            );
+            if !line_drive_or_fly || launch.spray_deg().abs() < 27.0 {
+                continue;
+            }
+            sampled += 1;
+            let flight = simulate_flight(&launch).expect("contact");
+            let first = flight
+                .path
+                .iter()
+                .position(|p| p.y == 0.0)
+                .unwrap_or(flight.path.len() - 1);
+            let offsets: Vec<f32> = flight.path[..=first]
+                .iter()
+                .map(|&p| lateral(p, launch.spray_deg()))
+                .collect();
+            let side = offsets[first].signum();
+            assert!(
+                offsets
+                    .windows(2)
+                    .all(|pair| (pair[1] - pair[0]) * side >= -1e-3),
+                "seed {seed}: the curve reverses or jitters"
+            );
+            let seconds = first as f32 / 120.0;
+            if offsets[first].abs() / seconds >= 0.24 {
+                curving += 1;
+            }
+        }
+        assert!(
+            curving * 10 >= sampled,
+            "{curving} of {sampled} curve visibly"
+        );
+    }
+
+    /// Prints the zone, hit-type, distance, and home-run tables for the current constants.
+    /// Run with `cargo test report_distribution -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn report_distribution() {
+        let count = 1_000u64;
+        let mut zones = std::collections::BTreeMap::new();
+        let mut types = std::collections::BTreeMap::new();
+        let (mut fouls, mut home_runs, mut total_distance) = (0, 0, 0.0);
+        let mut by_band: [(f32, u32, u32); 3] = [(0.0, 0, 0); 3];
+        for i in 0..count {
+            let result = swing(i % 10 + 1, evenly_timed(i, count), 900_000 + i);
+            let hit_type = result.hit_type().expect("contact");
+            *types.entry(format!("{hit_type:?}")).or_insert(0) += 1;
+            match result.zone() {
+                Some(zone) => *zones.entry(format!("{zone:?}")).or_insert(0) += 1,
+                None => fouls += 1,
+            }
+            home_runs += u32::from(result.is_home_run());
+            total_distance += result.distance().value();
+            let band = match result.contact_offset().abs() {
+                0..=6 => 0,
+                7..=11 => 1,
+                _ => 2,
+            };
+            by_band[band].0 += result.distance().value();
+            by_band[band].1 += 1;
+            by_band[band].2 += u32::from(result.is_home_run());
+        }
+        println!("{count} evenly timed unloaded swings");
+        println!("hit types: {types:?}");
+        println!("zones: {zones:?}, fouls: {fouls}");
+        println!(
+            "home runs: {home_runs}, mean distance {:.0} ft",
+            total_distance / count as f32
+        );
+        for (name, (distance, n, hr)) in ["ideal |0-6|", "mid |7-11|", "outer |12-15|"]
+            .iter()
+            .zip(by_band)
+        {
+            println!(
+                "{name}: {n} swings, mean {:.0} ft, {hr} home runs",
+                distance / n as f32
             );
         }
     }

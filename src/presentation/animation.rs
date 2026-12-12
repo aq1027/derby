@@ -6,6 +6,7 @@ use crate::app::{
     PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
+use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::PlayerSettings;
 use crate::presentation::stadium::{BATTER_POSITION, StadiumPart};
@@ -18,6 +19,14 @@ const CONTACT_FLASH_SECONDS: f32 = 0.18;
 const LANDING_MARKER_INNER_RADIUS: f32 = 0.45;
 const LANDING_MARKER_OUTER_RADIUS: f32 = 0.7;
 const LANDING_MARKER_HEIGHT: f32 = 0.13;
+/// Line-drive dash length and width, in scene units.
+const LANDING_MARKER_DASH_LENGTH: f32 = 1.5;
+const LANDING_MARKER_DASH_WIDTH: f32 = 0.3;
+/// Grounder dot radius, in scene units.
+const LANDING_MARKER_DOT_RADIUS: f32 = 0.4;
+/// Length and width of each arm of the foul X, in scene units.
+const LANDING_MARKER_CROSS_LENGTH: f32 = 1.4;
+const LANDING_MARKER_CROSS_WIDTH: f32 = 0.26;
 /// The ball counts as landed within this many feet of the landing distance.
 const LANDING_REACHED_TOLERANCE_FEET: f32 = 1.0;
 
@@ -38,6 +47,35 @@ struct ContactFlash;
 /// Flat mark on the field where the last hit landed (contracts/hit-readout.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct LandingMarker;
+
+/// The marker's shape, so the hit type reads without color (contracts/hit-readout.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub enum MarkerShape {
+    /// Fly balls and pop-ups, where they first land.
+    Ring,
+    /// Line drives, where they first land.
+    Dash,
+    /// Grounders, where they stop.
+    Dot,
+    /// Fouls.
+    Cross,
+}
+
+impl MarkerShape {
+    pub const ALL: [Self; 4] = [Self::Ring, Self::Dash, Self::Dot, Self::Cross];
+
+    /// The shape for a logged result; a foul shows an X whatever its hit type.
+    pub fn of(entry: &SwingLogEntry) -> Self {
+        if entry.outcome == Outcome::Foul {
+            return Self::Cross;
+        }
+        match entry.hit_type {
+            Some(HitType::LineDrive) => Self::Dash,
+            Some(HitType::Grounder) => Self::Dot,
+            Some(HitType::FlyBall | HitType::PopUp) | None => Self::Ring,
+        }
+    }
+}
 
 /// Whether the current result's ball has landed yet; reset by each new result.
 #[derive(Debug, Default, Resource)]
@@ -282,39 +320,84 @@ pub(crate) fn spawn_landing_marker(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.init_resource::<LandingMarkerLatch>();
-    commands.spawn((
-        LandingMarker,
-        Mesh3d(meshes.add(Annulus::new(
-            LANDING_MARKER_INNER_RADIUS,
-            LANDING_MARKER_OUTER_RADIUS,
-        ))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            unlit: true,
-            ..default()
-        })),
-        Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-        Visibility::Hidden,
+    // One material for every shape, so a color change touches it once.
+    let material = MeshMaterial3d(materials.add(StandardMaterial {
+        unlit: true,
+        ..default()
+    }));
+    let ring = meshes.add(Annulus::new(
+        LANDING_MARKER_INNER_RADIUS,
+        LANDING_MARKER_OUTER_RADIUS,
     ));
+    let dash = meshes.add(Rectangle::new(
+        LANDING_MARKER_DASH_LENGTH,
+        LANDING_MARKER_DASH_WIDTH,
+    ));
+    let dot = meshes.add(Circle::new(LANDING_MARKER_DOT_RADIUS));
+    let arm = meshes.add(Rectangle::new(
+        LANDING_MARKER_CROSS_LENGTH,
+        LANDING_MARKER_CROSS_WIDTH,
+    ));
+    let quarter = std::f32::consts::FRAC_PI_4;
+
+    // Children lie in the parent's XY plane, which the parent turns flat onto the field.
+    commands
+        .spawn((
+            LandingMarker,
+            Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            Visibility::Hidden,
+        ))
+        .with_children(|marker| {
+            marker.spawn((
+                MarkerShape::Ring,
+                Mesh3d(ring),
+                material.clone(),
+                Visibility::Hidden,
+            ));
+            marker.spawn((
+                MarkerShape::Dash,
+                Mesh3d(dash),
+                material.clone(),
+                Visibility::Hidden,
+            ));
+            marker.spawn((
+                MarkerShape::Dot,
+                Mesh3d(dot),
+                material.clone(),
+                Visibility::Hidden,
+            ));
+            for angle in [quarter, -quarter] {
+                marker.spawn((
+                    MarkerShape::Cross,
+                    Mesh3d(arm.clone()),
+                    material.clone(),
+                    Transform::from_rotation(Quat::from_rotation_z(angle)),
+                    Visibility::Hidden,
+                ));
+            }
+        });
 }
 
-/// Shows, places, and colors the landing marker for the last result.
+/// Shows, places, shapes, and colors the landing marker for the last result.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_landing_marker(
     snapshot: Res<PresentationSnapshot>,
     initialization: Res<Initialization>,
     ball: Res<BallPresentation>,
     theme: Option<Res<ActiveTheme>>,
     mut latch: ResMut<LandingMarkerLatch>,
-    mut marker_query: Query<
+    mut marker_query: Query<(&mut Visibility, &mut Transform), With<LandingMarker>>,
+    mut shape_query: Query<
         (
+            &MarkerShape,
             &mut Visibility,
-            &mut Transform,
             &MeshMaterial3d<StandardMaterial>,
         ),
-        With<LandingMarker>,
+        Without<LandingMarker>,
     >,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Ok((mut visibility, mut transform, material)) = marker_query.single_mut() else {
+    let Ok((mut visibility, mut transform)) = marker_query.single_mut() else {
         return;
     };
     let last = snapshot.last_result;
@@ -344,13 +427,21 @@ pub(crate) fn update_landing_marker(
     };
     let theme = theme.map_or(ActiveTheme::default(), |theme| *theme);
     let color = theme.tokens().palette.timing.get(kind);
-    // Only touch the material when the color changes, so it is not re-uploaded every frame.
-    if materials
-        .get(&material.0)
-        .is_some_and(|current| current.base_color != color)
-        && let Some(mut current) = materials.get_mut(&material.0)
-    {
-        current.base_color = color;
+    let active = MarkerShape::of(&entry);
+    for (shape, mut shape_visibility, material) in &mut shape_query {
+        shape_visibility.set_if_neq(if *shape == active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        // Only touch the material when the color changes, so it is not re-uploaded every frame.
+        if materials
+            .get(&material.0)
+            .is_some_and(|current| current.base_color != color)
+            && let Some(mut current) = materials.get_mut(&material.0)
+        {
+            current.base_color = color;
+        }
     }
 }
 
@@ -740,9 +831,12 @@ mod tests {
 
     // --- Landing marker (spec 003 US1, contracts/hit-readout.md) ---
 
-    use super::{LandingMarker, LandingMarkerLatch, ball_has_landed, landing_marker_position};
+    use super::{
+        LandingMarker, LandingMarkerLatch, MarkerShape, ball_has_landed, landing_marker_position,
+    };
     use crate::app::FixedRoundSeed;
     use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
+    use crate::game::hitting::HitType;
     use crate::game::state::RoundState;
 
     fn logged(outcome: Outcome, landing: Option<Vec3>) -> SwingLogEntry {
@@ -832,6 +926,41 @@ mod tests {
     }
 
     #[test]
+    fn the_marker_shape_follows_the_hit_type() {
+        let with = |outcome, hit_type| SwingLogEntry {
+            hit_type: Some(hit_type),
+            ..logged(outcome, Some(Vec3::Z))
+        };
+        assert_eq!(
+            MarkerShape::of(&with(Outcome::InPlay, HitType::FlyBall)),
+            MarkerShape::Ring
+        );
+        assert_eq!(
+            MarkerShape::of(&with(Outcome::InPlay, HitType::PopUp)),
+            MarkerShape::Ring
+        );
+        assert_eq!(
+            MarkerShape::of(&with(Outcome::HomeRun, HitType::FlyBall)),
+            MarkerShape::Ring
+        );
+        assert_eq!(
+            MarkerShape::of(&with(Outcome::InPlay, HitType::LineDrive)),
+            MarkerShape::Dash
+        );
+        assert_eq!(
+            MarkerShape::of(&with(Outcome::InPlay, HitType::Grounder)),
+            MarkerShape::Dot
+        );
+        for hit_type in [HitType::Grounder, HitType::LineDrive, HitType::PopUp] {
+            assert_eq!(
+                MarkerShape::of(&with(Outcome::Foul, hit_type)),
+                MarkerShape::Cross,
+                "a foul is an X whatever its type"
+            );
+        }
+    }
+
+    #[test]
     fn the_marker_sits_flat_on_the_field_at_the_landing_point() {
         let landing = Vec3::new(-40.0, 0.0, 300.0);
         let position = landing_marker_position(landing);
@@ -886,6 +1015,21 @@ mod tests {
         }
         let (_, position) = marker(&mut app);
         assert!((position - landing_marker_position(landing)).length() < 1e-4);
+        let expected = MarkerShape::of(
+            &app.world()
+                .resource::<crate::app::PresentationSnapshot>()
+                .last_result
+                .unwrap(),
+        );
+        let mut shapes = app.world_mut().query::<(&MarkerShape, &Visibility)>();
+        let shown: Vec<MarkerShape> = shapes
+            .iter(app.world())
+            .filter(|(_, visibility)| **visibility == Visibility::Inherited)
+            .map(|(shape, _)| *shape)
+            .collect();
+        assert!(!shown.is_empty());
+        assert!(shown.iter().all(|shape| *shape == expected), "{shown:?}");
+        assert_eq!(MarkerShape::ALL.len(), 4);
 
         let mut guard = 0;
         while app.world().resource::<crate::app::Initialization>().state()

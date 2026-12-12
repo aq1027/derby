@@ -254,8 +254,7 @@ mod tests {
     fn camera_tracks_a_home_run_without_losing_the_ball() {
         let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
         assert!(hit.is_home_run());
-        let (_, path) =
-            simulate_flight(hit.launch().exit_speed(), hit.launch().direction()).unwrap();
+        let path = simulate_flight(&hit.launch()).unwrap().path;
 
         for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(390.0, 844.0)] {
             let projection = viewport_projection(viewport);

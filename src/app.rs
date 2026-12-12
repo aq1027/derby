@@ -586,8 +586,9 @@ fn record_result(
     let Some(pitch_id) = session.round.active_pitch() else {
         return false;
     };
-    let flight_path = simulate_flight(result.launch().exit_speed(), result.launch().direction())
-        .map(|(_, path)| path)
+    // The same launch the rules flew, so the replayed ball lands where it was scored.
+    let flight_path = simulate_flight(&result.launch())
+        .map(|flight| flight.path)
         .unwrap_or_default();
     if !session.round.record_result(result) {
         return false;

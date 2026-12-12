@@ -2,12 +2,10 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
-use super::ball_flight::simulate_flight;
-use super::hitting::{
-    self, Contact, FieldZone, HitRng, HitType, Launch, LoadTiming, is_fair_spray, spray_deg_of,
-};
+use super::Feet;
+use super::ball_flight::{Flight, simulate_flight};
+use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadTiming};
 use super::scoring::calculate_points;
-use super::{Feet, clamp_nonnegative};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimingClass {
@@ -62,23 +60,28 @@ impl SwingResult {
         }
     }
 
-    /// Records where the ball is judged (flight frame, feet): its first ground contact, or the
-    /// fence point for a home run. A ball landing outside the lines is foul, with no zone, home
-    /// run, or points. Ignored for a miss.
-    pub fn with_landing(mut self, landing: Vec3) -> Self {
-        if self.timing_class != TimingClass::Miss && landing.is_finite() {
-            let spray = spray_deg_of(landing);
-            self.landing = Some(landing);
-            self.fair = self.fair && is_fair_spray(spray);
-            self.zone = if self.fair {
-                FieldZone::from_spray_deg(spray)
-            } else {
-                None
-            };
-            if !self.fair {
-                self.is_home_run = false;
-                self.points = 0;
-            }
+    /// Records how the ball flew: a ball judged outside the lines is foul, with no zone, home
+    /// run, or points. The marker point is where a grounder stops, or where anything else is
+    /// judged (first landing, or the fence). Ignored for a miss.
+    pub fn with_flight(mut self, flight: &Flight) -> Self {
+        if self.timing_class == TimingClass::Miss {
+            return self;
+        }
+        let grounder = self.hit_type == Some(HitType::Grounder);
+        self.landing = Some(if grounder {
+            flight.rest
+        } else {
+            flight.landing
+        });
+        self.fair = self.fair && flight.fair;
+        self.zone = if self.fair {
+            FieldZone::from_spray_deg(flight.landing_spray_deg)
+        } else {
+            None
+        };
+        if !self.fair {
+            self.is_home_run = false;
+            self.points = 0;
         }
         self
     }
@@ -119,52 +122,23 @@ impl SwingResult {
             TimingClass::Late
         };
 
-        let ideal_bonus = 1.0 - (contact_offset.abs() as f32 / 36.0);
-        let seed_variation = (pitch_number % 7) as f32 * 0.5;
-        let launch_speed = match timing_class {
-            TimingClass::Ideal => 115.0 + seed_variation / 2.0,
-            TimingClass::Early | TimingClass::Late => 75.0 + 30.0 * ideal_bonus,
-            TimingClass::Foul => 70.0,
-            TimingClass::Miss => 0.0,
-        };
-        // Spec 001 vertical launch per timing class (early low, late high), kept until US2's
-        // launch model replaces it. The vectors are the old (lateral, vertical, forward) launches.
-        let (lateral, vertical): (f32, f32) = match timing_class {
-            TimingClass::Early => (-0.2, 0.5),
-            TimingClass::Late => (0.25, 0.9),
-            TimingClass::Foul => (1.2, 0.6),
-            TimingClass::Ideal | TimingClass::Miss => (0.0, 0.72),
-        };
-        let launch_deg = vertical.atan2(lateral.hypot(1.0)).to_degrees();
         let mut rng = HitRng::for_pitch(seed, pitch_number);
-        let spray = hitting::spray_deg(&contact, &mut rng);
-        let launch = Launch::new(
-            spray,
-            launch_deg,
-            clamp_nonnegative(launch_speed, 130.0),
-            0.0,
-            0.0,
-            false,
-        );
-        let flight = simulate_flight(launch.exit_speed(), launch.direction()).map(|(f, _)| f);
-        let (distance, flight_home_run) = flight.map_or((0.0, false), |flight| {
-            (flight.distance().value(), flight.is_home_run())
-        });
-        let distance = Feet::from_value(distance.min(600.0));
-        let points = calculate_points(distance, flight_home_run);
+        let launch = hitting::launch(&contact, &mut rng);
+        let Some(flight) = simulate_flight(&launch) else {
+            return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0);
+        };
+        let distance = flight.scored_distance;
+        let points = calculate_points(distance, flight.crossed_fence);
 
-        let result = Self::new(
+        Self::new(
             timing_class,
             contact_offset,
             launch,
             distance,
-            flight_home_run,
+            flight.crossed_fence,
             points,
-        );
-        match flight.and_then(|flight| flight.landing()) {
-            Some(landing) => result.with_landing(landing),
-            None => result,
-        }
+        )
+        .with_flight(&flight)
     }
 
     pub fn timing_class(&self) -> TimingClass {
@@ -223,7 +197,7 @@ impl SwingResult {
 #[cfg(test)]
 mod tests {
     use super::{SwingResult, TimingClass};
-    use crate::game::hitting::{FieldZone, LoadTiming, spray_deg_of};
+    use crate::game::hitting::{EXIT_SPEED_MAX, FieldZone, LoadTiming, spray_deg_of};
 
     #[test]
     fn classifies_early_ideal_and_late_contact() {
@@ -313,7 +287,7 @@ mod tests {
         let result = SwingResult::resolve(6, 60, 60, 45..=75, 0);
 
         assert!(result.distance().value() <= 600.0);
-        assert!(result.launch().exit_speed() <= 130.0);
+        assert!(result.launch().exit_speed() <= EXIT_SPEED_MAX);
     }
 
     #[test]

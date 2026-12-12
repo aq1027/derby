@@ -93,20 +93,20 @@ drives and long fly balls, and some balls visibly curve.
 
 ### Tests for User Story 2
 
-- [ ] T022 [P] [US2] Add flight physics tests: drag shortens a no-spin flight compared with gravity alone, backspin lengthens a fly ball, sidespin curves toward its side, every flight ends within 2,000 steps and 600 feet over 1,000 seeded swings, a ball reaching the fence below 8 feet stops there at 325 feet, a home run hooking foul after the fence stays a home run, and the path's first ground contact equals `Flight.landing` so the ball on screen lands where it was scored (SC-011, FR-013), in `src/game/ball_flight.rs`
-- [ ] T023 [P] [US2] Add grounder tests: bounces lose height and speed, the ball comes to rest, and every grounder's scored distance is at most 180 feet over 500 seeded swings (data-model.md `Flight.scored_distance`), in `src/game/ball_flight.rs`
-- [ ] T024 [P] [US2] Add seeded tests for SC-002 (hit mix over 200 unloaded swings for now; load mix added in US3), SC-004 (ideal-band points ≥ 2× outer-quarter; ≥ 90% of ideal-band swings fair), and SC-008 (≥ 10% of line-side flies and liners curve ≥ one ball-width per second; no reversal or jitter), in `src/game/hitting.rs`
-- [ ] T025 [P] [US2] Add the SC-003 replay test: a scripted ten-pitch round played twice from one fixed seed gives equal swing logs, scores, and flight paths, in `tests/round_flow.rs`
+- [X] T022 [P] [US2] Add flight physics tests: drag shortens a no-spin flight compared with gravity alone, backspin lengthens a fly ball, sidespin curves toward its side, every flight ends within 2,000 steps and 600 feet over 1,000 seeded swings, a ball reaching the fence below 8 feet stops there at 325 feet, a home run hooking foul after the fence stays a home run, and the path's first ground contact equals `Flight.landing` so the ball on screen lands where it was scored (SC-011, FR-013), in `src/game/ball_flight.rs`
+- [X] T023 [P] [US2] Add grounder tests: bounces lose height and speed, the ball comes to rest, and every grounder's scored distance is at most 180 feet over 500 seeded swings (data-model.md `Flight.scored_distance`), in `src/game/ball_flight.rs`
+- [X] T024 [P] [US2] Add seeded tests for SC-002 (hit mix over 200 unloaded swings for now; load mix added in US3), SC-004 (ideal-band points ≥ 2× outer-quarter; ≥ 90% of ideal-band swings fair), and SC-008 (≥ 10% of line-side flies and liners curve ≥ one ball-width per second; no reversal or jitter), in `src/game/hitting.rs`
+- [X] T025 [P] [US2] Add the SC-003 replay test: a scripted ten-pitch round played twice from one fixed seed gives equal swing logs, scores, and flight paths, in `tests/round_flow.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T026 [US2] Implement exit speed and launch angle from contact quality for unloaded swings (research R3; data-model.md `Launch.exit_speed`, `Launch.launch_deg` clamps), in `src/game/hitting.rs`
-- [ ] T027 [US2] Implement launch spin (backspin from launch angle, signed sidespin from spray angle, jitter) per research R5 (data-model.md `Launch.backspin_rpm`, `Launch.sidespin_rpm`), in `src/game/hitting.rs`
-- [ ] T028 [US2] Add drag, spin force with decay, and the fence wall to `BallFlight::advance`, keeping the 120 Hz step and the path output, in `src/game/ball_flight.rs`
-- [ ] T029 [US2] Add grounder bounce, roll, and the 180-foot stop, and score carry to first landing for other hit types (data-model.md `Flight` state transitions), in `src/game/ball_flight.rs`
-- [ ] T030 [US2] Classify `HitType` from launch angle and wire `SwingResult::resolve` to `Contact` → `launch` → flight → classification with the pitch's `HitRng` from the round seed (contracts/hitting-model.md inputs and outputs), in `src/game/swing.rs` and `src/app.rs`
-- [ ] T031 [US2] Give the landing marker a shape per hit type (ring, dash, dot at the rest point, X for foul) per contracts/hit-readout.md, in `src/presentation/animation.rs`
-- [ ] T032 [US2] Add an ignored `report_distribution` test that prints zone, hit-type, distance, and home-run tables for the current constants (quickstart), and tune the starting constants until T012, T022-T024 pass, in `src/game/hitting.rs`
+- [X] T026 [US2] Implement exit speed and launch angle from contact quality for unloaded swings (research R3; data-model.md `Launch.exit_speed`, `Launch.launch_deg` clamps), in `src/game/hitting.rs`
+- [X] T027 [US2] Implement launch spin (backspin from launch angle, signed sidespin from spray angle, jitter) per research R5 (data-model.md `Launch.backspin_rpm`, `Launch.sidespin_rpm`), in `src/game/hitting.rs`
+- [X] T028 [US2] Add drag, spin force with decay, and the fence wall to `BallFlight::advance`, keeping the 120 Hz step and the path output, in `src/game/ball_flight.rs`
+- [X] T029 [US2] Add grounder bounce, roll, and the 180-foot stop, and score carry to first landing for other hit types (data-model.md `Flight` state transitions), in `src/game/ball_flight.rs`
+- [X] T030 [US2] Classify `HitType` from launch angle and wire `SwingResult::resolve` to `Contact` → `launch` → flight → classification with the pitch's `HitRng` from the round seed (contracts/hitting-model.md inputs and outputs), in `src/game/swing.rs` and `src/app.rs`
+- [X] T031 [US2] Give the landing marker a shape per hit type (ring, dash, dot at the rest point, X for foul) per contracts/hit-readout.md, in `src/presentation/animation.rs`
+- [X] T032 [US2] Add an ignored `report_distribution` test that prints zone, hit-type, distance, and home-run tables for the current constants (quickstart), and tune the starting constants until T012, T022-T024 pass, in `src/game/hitting.rs`
 - [ ] T033 [US2] Record the US2 browser check (every hit type seen, a curving line-side fly, grounders stopping short) in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories done; hitting is varied and readable without load.
