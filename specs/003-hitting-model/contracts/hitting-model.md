@@ -1,0 +1,68 @@
+# Contract: Hitting Model
+
+The rule-side contract between a swing and its hit. Implemented in `src/game/hitting.rs` (launch
+model, load, random stream, tuning constants) and `src/game/ball_flight.rs` (flight). Pure functions
+of their inputs; no Bevy systems, no rendering, no wall-clock time.
+
+## Inputs and outputs
+
+```text
+resolve(pitch_number, contact_step, load_started_step?, seed) -> SwingResult
+  contact = Contact::from(contact_step)                     # offset, quality, ideal band, forced foul
+  load    = LoadState::at(contact_step, load_started_step)   # data-model.md LoadState
+  rng     = HitRng::for_pitch(seed, pitch_number)            # SplitMix64 stream
+  launch  = launch(contact, load, rng)                       # research R2, R3, R6
+  flight  = fly(launch)                                      # research R5
+  result  = classify(contact, load, launch, flight)          # hit type, zone, fair, points
+```
+
+A swing outside the window is a miss and does not call `launch` or `fly` (unchanged behaviour). A
+pitch that expires unswung is a miss with `swung = false` (unchanged).
+
+## Tuning constants (starting values)
+
+All in `src/game/hitting.rs`, named, with a one-line comment each. Changing one is a tuning change,
+validated by the seeded tests below.
+
+| Constant | Starting value | Meaning |
+|----------|----------------|---------|
+| `SPRAY_RANGE_DEG` | 46 | Spray angle at the window edges |
+| `SPRAY_JITTER_DEG` | 4 | Spray deviation at perfect contact (grows to 8 at the edges) |
+| `FORCED_FOUL_SPRAY_DEG` | 60 to 75 | Window-start contact, pull side |
+| `V_FLOOR`, `V_TOP` | 70, 140 ft/s | Unloaded exit speed at quality 0 and 1 |
+| `LOAD_POWER_GAIN` | 0.18 | Full-load exit speed multiplier minus 1 |
+| `LAUNCH_MEAN_DEG` | 30 | Unloaded mean launch angle |
+| `LOAD_LAUNCH_DROP_DEG` | 10 | Mean launch drop at full load power |
+| `LAUNCH_SD_BASE_DEG` | 6 | Launch deviation at perfect contact |
+| `LAUNCH_SD_MISHIT_DEG` | 18 unloaded, 24 loaded | Extra deviation at quality 0 |
+| `LAUNCH_SD_MISLOAD_DEG` | 12 | Extra deviation at load quality 0 |
+| `SWEET_SPOT_LAUNCH_DEG` | 24 ± 3, clamped 15 to 32 | |
+| `SWEET_SPOT_SPEED` | 97% to 100% of loaded top | |
+| `LOAD_FULL_STEPS`, `LOAD_HOLD_STEPS`, `LOAD_FADE_STEPS` | 42, 36, 48 | Load timeline |
+| `K_DRAG` | 0.0014 per foot | Air resistance |
+| `K_MAGNUS` | 0.03 | Spin force per 1,000 rpm |
+| `SPIN_DECAY_SECONDS` | 6 | |
+| `BACKSPIN_BASE_RPM`, `BACKSPIN_PER_DEG` | 1,200, 35 | |
+| `SIDESPIN_AT_LINE_RPM` | 1,400 | Sidespin at a 45° spray |
+| `GROUND_RESTITUTION`, `GROUND_KEEP`, `ROLL_DECEL` | 0.4, 0.75, 45 ft/s² | Grounder bounce and roll |
+| `GROUNDER_MAX_FEET` | 180 | Hard stop (clarification 2) |
+| `FENCE_FEET`, `FENCE_HEIGHT_FEET` | 325, 8 | Unchanged |
+
+## Rules the tests enforce
+
+| Test | Criterion | Sample |
+|------|-----------|--------|
+| Spray is monotonic | Mean landing spray falls steadily from early to late (SC-001) | 31 offsets × 20 seeds |
+| Every zone is reached | Each of five zones ≥ 10% of fair hits (SC-001) | 100 evenly timed swings |
+| Hit mix | Grounder, line drive, fly ball, pop-up each ≥ 8%; fouls ≥ 5% (SC-002) | 200 swings, mixed load |
+| Determinism | Same seed and inputs give equal `SwingResult`s (SC-003) | scripted round, twice |
+| Timing matters | Ideal-band points ≥ 2× outer-quarter points; ≥ 90% of ideal-band swings fair (SC-004) | 400 swings |
+| Load pays | Full-load well-timed distance ≥ 1.15× unloaded; mistimed load grounder+pop-up rate ≥ 1.5× unloaded (SC-005) | 400 swings |
+| Sweet spot | Longest mean distance; ≥ 90% fair line drives or fly balls (SC-006) | 200 sweet-spot swings |
+| Home-run balance | All sweet spot 5 to 9 HR per round; ideal unloaded 1 to 4; mistimed load between (SC-007) | 200 seeded rounds each |
+| Visible curve | ≥ 10% of line-side flies and liners curve ≥ 0.24 ft (one ball-width) per second of flight; no path reverses or jitters (SC-008) | 200 swings |
+| Grounders stop | Every grounder's scored distance ≤ 180 ft | 500 swings |
+| Flights end | Every flight ends within 2,000 steps and 600 ft | 1,000 swings |
+| Fair and foul | Landing exactly on ±45° is fair; a fair-to-foul curve is foul; a home run hooking foul after the fence is a home run | constructed launches |
+| Forced foul | Window-start contact is always foul | 50 seeds |
+| Scoring unchanged | `points == calculate_points(distance, is_home_run)` for fair balls; 0 for foul and miss | all samples |
