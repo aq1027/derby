@@ -43,6 +43,19 @@ on this one.
 - Q: Should Settings offer an easier load option (for example, for one-handed play)? → A: Not in 003.
   Unloaded swings stay fully playable; a load assist may come later with touch support.
 
+### Session 2026-12-12 (US2 playtest)
+
+- Q: Swings the meter called ideal often ended on the warning track or as pop-ups, and only swings
+  within about 25 ms of perfect ever left the park. Should every ideal swing be a home run? → A: No.
+  Add a small **perfect** band at the center of the ideal band that is almost always a home run, and
+  keep strong power across the rest of the ideal band so those swings are often, but not always,
+  home runs. The meter shows the perfect band inside the ideal band.
+- Q: Every unloaded home run went to center field, because a slightly early or late swing also lost
+  power. How should direction and power relate inside the ideal band? → A: Direction keeps following
+  timing, but power stays high across the ideal band, so a slightly early ideal swing can be a
+  pull-side home run and a slightly late one an opposite-field home run. Home runs down the lines
+  stay a reward for the load.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Hits Go Where the Timing Sends Them (Priority: P1)
@@ -108,6 +121,11 @@ gives more grounders and pop-ups), and that some balls visibly curve in flight.
    stay in the same general area and hit type most of the time.
 5. **Given** the same round starting value and the same sequence of swing inputs, **When** the
    round is played twice, **Then** every hit, landing spot, and score is identical.
+6. **Given** a swing in the perfect band at the center of the ideal band, **When** the hit resolves,
+   **Then** it is almost always a home run up the middle.
+7. **Given** an unloaded swing in the ideal band but outside the perfect band, **When** the hit
+   resolves, **Then** it keeps strong power and is often, but not always, a home run, toward the
+   pull-side gap when slightly early and toward the opposite-field gap when slightly late.
 
 ---
 
@@ -291,13 +309,29 @@ type and direction correctly, in every theme.
   settings, themes, and local-best record MUST work as they do today.
 - **FR-026**: A miss and a no-swing MUST behave as they do today.
 
+**Perfect band and ideal power (playtest revision, Stories 2 and 4)**
+
+- **FR-027**: The center of the ideal band MUST be a narrow perfect band (about one sixth of a second
+  wide in total, tuned in planning). An unloaded swing there MUST get exit speed at the top of the
+  unloaded range and a tight, home-run-friendly launch angle, so it is almost always a home run.
+- **FR-028**: Across the rest of the ideal band, exit speed MUST stay high and fall only gently
+  toward the band's edges, and launch angles MUST stay mostly in the line-drive to fly-ball range,
+  so an unloaded swing there is often but not always a home run. Direction MUST still follow timing
+  (FR-001), so slightly early and slightly late ideal swings can leave the park toward the pull-side
+  and opposite-field gaps. Outside the ideal band, power MUST keep falling toward the window's edges
+  as in FR-005.
+- **FR-029**: The timing meter MUST show the perfect band as a distinct region inside the ideal band,
+  and its label MUST read "Perfect" for a swing in the perfect band, without relying on color alone,
+  in every theme and interface size.
+
 ### Key Entities
 
 - **Swing input**: When the swing happened within the pitch, and the load's state at that moment
   (none, building, full, or stale, and how far into it).
 - **Load**: When the load control was pressed and released relative to the pitch, giving its state at
   any moment.
-- **Contact**: The timing offset from the ideal moment and the resulting contact quality.
+- **Contact**: The timing offset from the ideal moment, the resulting contact quality and power,
+  and whether it fell in the ideal band and in the perfect band at its center.
 - **Launch**: Horizontal direction, vertical launch angle, exit speed, and spin for one hit, including
   its share of the round's controlled variation.
 - **Flight**: The ball's path from contact to rest or to leaving the field, with its landing point,
@@ -330,8 +364,9 @@ type and direction correctly, in every theme.
   are fair line drives or fly balls, and in playtests at least 80% of players can tell a sweet-spot
   hit from an ordinary good hit without reading the score.
 - **SC-007**: Home runs are neither guaranteed nor rare: a round of all sweet-spot swings averages
-  between 5 and 9 home runs, a round of ideal-band unloaded swings averages between 1 and 4, and a
-  round of ideal-band swings with mistimed loads falls in between.
+  between 6 and 10 home runs, a round of unloaded swings spread evenly across the ideal band averages
+  between 3 and 7, and a round of ideal-band swings with mistimed loads falls in between. (Revised
+  after the US2 playtest; was 5 to 9 and 1 to 4.)
 - **SC-008**: At least 10% of fly balls and line drives hit toward a line visibly curve by at least
   one ball-width per second of flight relative to a straight path, and no hit's path reverses
   direction or jitters.
@@ -342,6 +377,9 @@ type and direction correctly, in every theme.
   compressed download grows by no more than 2%.
 - **SC-011**: The ball on screen lands within one ball-width of the landing spot used for scoring for
   every hit.
+- **SC-012**: In scripted unloaded swings, at least 90% of perfect-band swings are home runs; between
+  25% and 75% of the other ideal-band swings are home runs, and at least 10% of those home runs land
+  in each of the left-center and right-center zones.
 
 ## Assumptions
 

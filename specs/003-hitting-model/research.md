@@ -202,6 +202,49 @@ seconds; at triple speed that is 1.3 to 2 seconds, close to today's pace.
 New code and one sound file should add under 60 KB compressed, against a 2% budget (about 185 KB of
 the 9.28 MB build). Measured with the spec 002 method in quickstart.
 
+## R14. Perfect band and ideal power (US2 playtest revision)
+
+**Finding**: In the US2 playtest, swings the meter called ideal often fell short. Measured over 2,000
+seeds per offset with the R3 model: offset 0 gave 93% home runs, ±2 gave 63%, ±3 gave 30%, and ±4 to
+±6 (still labelled Ideal) gave 0%, with most of those on the warning track. Exit speed fell with
+every step off perfect, so the ideal band had a dead zone, and the only home-run timings aimed within
+about 9° of center, so pull and opposite-field home runs could not happen unloaded.
+
+**Decision**: Split contact quality into two values. `quality` (unchanged, linear in the offset)
+still sets the spray jitter. A new `power` sets exit speed and the launch-angle spread:
+
+| Offset | Band | Power |
+|--------|------|-------|
+| 0 to ±2 | perfect | 1 |
+| ±3 to ±6 | ideal | `IDEAL_INNER_POWER` (0.86) at ±3, falling linearly to `IDEAL_EDGE_POWER` (0.78) at ±6 |
+| ±7 to ±15 | outside | from `IDEAL_EDGE_POWER` at ±6, falling linearly to 0 at ±15 |
+
+A perfect-band swing (`|offset| ≤ PERFECT_BAND_STEPS`, starting value 2) uses exit speed at 97% to
+100% of the unloaded top speed and a launch angle drawn around 28° with a 2.5° deviation, clamped to
+22° to 34°, like a smaller version of the sweet spot (R6). Other swings use R3 with `power` in place
+of `quality` for exit speed; the launch spread follows `power` inside the ideal band and `quality`
+outside it, so mishits still spread into grounders and pop-ups (SC-002). Direction (R2) is unchanged, so ideal swings at ±3 to
+±6 aim 9° to 18° off center, plus jitter and curve: the pull-side and opposite-field gaps.
+
+The meter draws the perfect band as a nested region inside the ideal band, on the accent surface, and
+its label reads "Perfect" for a perfect-band swing; the timing class stays Ideal so colors, the
+callout, and the results table are unchanged.
+
+**Tuning result** (`report_distribution`, 1,000 seeds per offset): ±0 to ±2 99.8% home runs; ±3
+61%; ±4 49%; ±5 33%; ±6 17%; ±7 and beyond 0%. Unloaded swings spread evenly across the ideal band
+average about 6.4 home runs per ten (SC-007's 3 to 7). The starting edge value 0.85 alone gave 58%
+to 87% across ±3 to ±6 (about 8 per ten); 0.75 alone left ±6 at 4%, so the inner step was added.
+
+**Rationale**: Players read the ideal band as "I got it"; a plateau keeps that promise with strong
+power while leaving room for a near-certain reward at its center. Keeping direction linear preserves
+SC-001 and the "where you time it is where it goes" lesson. The sweet spot (R6) still applies across
+the whole ideal band, so the load becomes the way to drive home runs from the edges of the band and
+down the lines.
+
+**Alternatives considered**: Retuning `V_TOP` and the launch spread only (closes the dead zone but
+gives no perfect target and keeps home runs centered); a new `Perfect` timing class (ripples through
+theme tokens, the callout, and the results table for a distinction the meter label already shows).
+
 ## R13. Testing the statistical criteria
 
 **Decision**: SC-001, SC-002, and SC-004 to SC-008 become seeded unit tests over the rule functions

@@ -69,6 +69,27 @@ pub const SWEET_SPOT_SPEED_MIN_FRACTION: f32 = 0.97;
 /// Highest sweet-spot exit speed as a fraction of the loaded top speed.
 pub const SWEET_SPOT_SPEED_MAX_FRACTION: f32 = 1.0;
 
+// --- Perfect band and ideal power (research R14) ---
+
+/// Contact within this many steps of the ideal step is in the perfect band.
+pub const PERFECT_BAND_STEPS: i64 = 2;
+/// Power just outside the perfect band (power is 1 inside it).
+pub const IDEAL_INNER_POWER: f32 = 0.86;
+/// Power at the ideal band's edges.
+pub const IDEAL_EDGE_POWER: f32 = 0.78;
+/// Mean unloaded perfect-band launch angle in degrees.
+pub const PERFECT_LAUNCH_DEG: f32 = 28.0;
+/// Unloaded perfect-band launch angle standard deviation in degrees.
+pub const PERFECT_LAUNCH_SD_DEG: f32 = 2.5;
+/// Lowest unloaded perfect-band launch angle in degrees after clamping.
+pub const PERFECT_LAUNCH_MIN_DEG: f32 = 22.0;
+/// Highest unloaded perfect-band launch angle in degrees after clamping.
+pub const PERFECT_LAUNCH_MAX_DEG: f32 = 34.0;
+/// Lowest unloaded perfect-band exit speed as a fraction of `V_TOP`.
+pub const PERFECT_SPEED_MIN_FRACTION: f32 = 0.97;
+/// Highest unloaded perfect-band exit speed as a fraction of `V_TOP`.
+pub const PERFECT_SPEED_MAX_FRACTION: f32 = 1.0;
+
 // --- Load timeline, in fixed rule steps at 120 Hz (research R6) ---
 
 /// Steps of holding the load before it is full (0.35 s).
@@ -132,9 +153,14 @@ pub const IDEAL_BAND_STEPS: i64 = 6;
 pub struct Contact {
     /// Steps from the ideal contact step: -15 at the window start, +15 at its end.
     pub offset: i64,
-    /// 1 at the ideal step, falling linearly to 0 at the window edges.
+    /// 1 at the ideal step, falling linearly to 0 at the window edges; sets the spray jitter.
     pub quality: f32,
+    /// 1 in the perfect band; from `IDEAL_INNER_POWER` just outside it, falling gently to
+    /// `IDEAL_EDGE_POWER` at the ideal band's edges, then to 0 at the window edges. Sets exit
+    /// speed and launch spread (research R14).
+    pub power: f32,
     pub in_ideal_band: bool,
+    pub in_perfect_band: bool,
     /// Contact at the window's first step, which always goes foul.
     pub forced_foul: bool,
 }
@@ -149,10 +175,22 @@ impl Contact {
         let half_window = (ideal_step.saturating_sub(*window.start()))
             .max(window.end().saturating_sub(ideal_step))
             .max(1) as f32;
+        let steps = offset.unsigned_abs() as f32;
+        let (perfect, ideal) = (PERFECT_BAND_STEPS as f32, IDEAL_BAND_STEPS as f32);
+        let power = if steps <= perfect {
+            1.0
+        } else if steps <= ideal {
+            let across = (steps - perfect - 1.0) / (ideal - perfect - 1.0).max(1.0);
+            IDEAL_INNER_POWER - (IDEAL_INNER_POWER - IDEAL_EDGE_POWER) * across
+        } else {
+            IDEAL_EDGE_POWER * (1.0 - (steps - ideal) / (half_window - ideal).max(1.0))
+        };
         Some(Self {
             offset,
-            quality: (1.0 - offset.unsigned_abs() as f32 / half_window).clamp(0.0, 1.0),
+            quality: (1.0 - steps / half_window).clamp(0.0, 1.0),
+            power: power.clamp(0.0, 1.0),
             in_ideal_band: offset.abs() <= IDEAL_BAND_STEPS,
+            in_perfect_band: offset.abs() <= PERFECT_BAND_STEPS,
             forced_foul: contact_step == *window.start(),
         })
     }
@@ -381,19 +419,37 @@ pub fn spray_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
 
 // --- Exit speed, launch angle, and spin (research R3, R5) ---
 
-/// Unloaded exit speed in feet per second for a contact: from `V_FLOOR` at quality 0 to `V_TOP`
-/// at quality 1 along a `q^EXIT_SPEED_CURVE` curve, with uniform jitter. Uses one draw.
+/// Unloaded exit speed in feet per second for a contact: from `V_FLOOR` at power 0 to `V_TOP`
+/// at power 1 along a `power^EXIT_SPEED_CURVE` curve, with uniform jitter; the perfect band
+/// draws from the top of the range instead. Uses one draw.
 pub fn exit_speed(contact: &Contact, rng: &mut HitRng) -> f32 {
-    let base = V_FLOOR + (V_TOP - V_FLOOR) * contact.quality.powf(EXIT_SPEED_CURVE);
-    base * (1.0 + EXIT_SPEED_JITTER * (2.0 * rng.uniform() - 1.0))
+    let draw = rng.uniform();
+    if contact.in_perfect_band {
+        let span = PERFECT_SPEED_MAX_FRACTION - PERFECT_SPEED_MIN_FRACTION;
+        return V_TOP * (PERFECT_SPEED_MIN_FRACTION + span * draw);
+    }
+    let base = V_FLOOR + (V_TOP - V_FLOOR) * contact.power.powf(EXIT_SPEED_CURVE);
+    base * (1.0 + EXIT_SPEED_JITTER * (2.0 * draw - 1.0))
 }
 
 /// Unloaded launch angle in degrees: a normal draw around `LAUNCH_MEAN_DEG` whose spread grows
-/// for poorer contact, so mishits go both into the ground and under the ball. Clamped to the
-/// launch range by `Launch::new`. Uses one normal draw.
+/// as power falls, so mishits go both into the ground and under the ball; the perfect band draws
+/// a tight, home-run-friendly angle instead. Clamped to the launch range by `launch`. Uses one
+/// normal draw.
 pub fn launch_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
-    let deviation = LAUNCH_SD_BASE_DEG + LAUNCH_SD_MISHIT_UNLOADED_DEG * (1.0 - contact.quality);
-    LAUNCH_MEAN_DEG + deviation * rng.normal()
+    let z = rng.normal();
+    if contact.in_perfect_band {
+        return (PERFECT_LAUNCH_DEG + PERFECT_LAUNCH_SD_DEG * z)
+            .clamp(PERFECT_LAUNCH_MIN_DEG, PERFECT_LAUNCH_MAX_DEG);
+    }
+    // Inside the ideal band the spread follows power, so ideal swings stay mostly liners and fly
+    // balls; outside it follows quality, so mishits spread widely into grounders and pop-ups.
+    let miss = if contact.in_ideal_band {
+        1.0 - contact.power
+    } else {
+        1.0 - contact.quality
+    };
+    LAUNCH_MEAN_DEG + (LAUNCH_SD_BASE_DEG + LAUNCH_SD_MISHIT_UNLOADED_DEG * miss) * z
 }
 
 /// Launch spin in rpm as `(backspin, sidespin)`: backspin grows with the launch angle (topspin
@@ -861,6 +917,79 @@ mod tests {
         );
     }
 
+    // --- Phase 4b: perfect band and ideal power (FR-027, FR-028, SC-012, research R14) ---
+
+    #[test]
+    fn contact_power_is_full_in_the_perfect_band_and_falls_gently_across_the_ideal_band() {
+        for step in [70, 72, 74] {
+            let perfect = contact(step);
+            assert!(perfect.in_perfect_band, "offset {}", perfect.offset);
+            assert_eq!(perfect.power, 1.0);
+        }
+        for step in [69, 75] {
+            let ideal = contact(step);
+            assert!(!ideal.in_perfect_band && ideal.in_ideal_band);
+            assert!((ideal.power - super::IDEAL_INNER_POWER).abs() < 1e-6);
+        }
+        for step in [66, 78] {
+            let edge = contact(step);
+            assert!(edge.in_ideal_band);
+            assert!((edge.power - super::IDEAL_EDGE_POWER).abs() < 1e-6);
+        }
+        for step in [65, 79] {
+            let outside = contact(step);
+            assert!(!outside.in_ideal_band);
+            assert!(outside.power < super::IDEAL_EDGE_POWER);
+        }
+        assert_eq!(contact(57).power, 0.0);
+        assert_eq!(contact(87).power, 0.0);
+        // Quality, which sets the spray jitter, is unchanged.
+        assert!((contact(66).quality - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn perfect_band_swings_almost_always_leave_the_park() {
+        let mut home_runs = 0;
+        for i in 0..500u64 {
+            let step = 70 + i % 5;
+            home_runs += u32::from(swing(i % 10 + 1, step, 120_000 + i).is_home_run());
+        }
+        assert!(
+            home_runs * 10 >= 500 * 9,
+            "{home_runs} of 500 perfect swings"
+        );
+    }
+
+    #[test]
+    fn other_ideal_swings_often_homer_to_the_gaps() {
+        let steps = [66, 67, 68, 69, 75, 76, 77, 78];
+        let (mut home_runs, mut left_center, mut right_center) = (0, 0, 0);
+        for i in 0..500u64 {
+            let step = steps[(i % 8) as usize];
+            let result = swing(i % 10 + 1, step, 130_000 + i);
+            if result.is_home_run() {
+                home_runs += 1;
+                match result.zone() {
+                    Some(FieldZone::LeftCenter) => left_center += 1,
+                    Some(FieldZone::RightCenter) => right_center += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            (125..=375).contains(&home_runs),
+            "{home_runs} of 500 ideal (not perfect) swings homered"
+        );
+        assert!(
+            left_center * 10 >= home_runs,
+            "{left_center} of {home_runs} to left-center"
+        );
+        assert!(
+            right_center * 10 >= home_runs,
+            "{right_center} of {home_runs} to right-center"
+        );
+    }
+
     /// Prints the zone, hit-type, distance, and home-run tables for the current constants.
     /// Run with `cargo test report_distribution -- --ignored --nocapture`.
     #[test]
@@ -897,6 +1026,26 @@ mod tests {
             "home runs: {home_runs}, mean distance {:.0} ft",
             total_distance / count as f32
         );
+        println!("offset: home runs, warning track (280+ ft, no HR), pop-ups, mean distance");
+        for offset in 0..=8i64 {
+            let n = 1_000u64;
+            let (mut hr, mut track, mut pop, mut distance) = (0, 0, 0, 0.0);
+            for seed in 0..n {
+                let result = swing(seed % 10 + 1, (72 + offset) as u64, 950_000 + seed);
+                hr += u32::from(result.is_home_run());
+                track += u32::from(!result.is_home_run() && result.distance().value() > 280.0);
+                pop += u32::from(result.hit_type() == Some(HitType::PopUp));
+                distance += result.distance().value();
+            }
+            let share = |x: u32| 100.0 * x as f32 / n as f32;
+            println!(
+                "  ±{offset}: {:>5.1}% HR, {:>5.1}% track, {:>4.1}% pop, {:>4.0} ft",
+                share(hr),
+                share(track),
+                share(pop),
+                distance / n as f32
+            );
+        }
         for (name, (distance, n, hr)) in ["ideal |0-6|", "mid |7-11|", "outer |12-15|"]
             .iter()
             .zip(by_band)

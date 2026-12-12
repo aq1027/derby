@@ -37,6 +37,11 @@ validated by the seeded tests below.
 | `LAUNCH_SD_MISHIT_DEG` | 18 unloaded, 24 loaded | Extra deviation at quality 0 |
 | `LAUNCH_SD_MISLOAD_DEG` | 12 | Extra deviation at load quality 0 |
 | `SWEET_SPOT_LAUNCH_DEG` | 24 ± 3, clamped 15 to 32 | |
+| `PERFECT_BAND_STEPS` | 2 | Perfect band half-width in steps (research R14) |
+| `PERFECT_LAUNCH_DEG` | 28 ± 2.5, clamped 22 to 34 | Unloaded perfect-band launch |
+| `PERFECT_SPEED` | 97% to 100% of unloaded top | Unloaded perfect-band exit speed |
+| `IDEAL_INNER_POWER` | 0.86 | Power just outside the perfect band (±3) |
+| `IDEAL_EDGE_POWER` | 0.78 | Power at the ideal band's edges (±6) |
 | `SWEET_SPOT_SPEED` | 97% to 100% of loaded top | |
 | `LOAD_FULL_STEPS`, `LOAD_HOLD_STEPS`, `LOAD_FADE_STEPS` | 42, 36, 48 | Load timeline |
 | `K_DRAG` | 0.0014 per foot | Air resistance |
@@ -59,7 +64,8 @@ validated by the seeded tests below.
 | Timing matters | Ideal-band points ≥ 2× outer-quarter points; ≥ 90% of ideal-band swings fair (SC-004) | 400 swings |
 | Load pays | Full-load well-timed distance ≥ 1.15× unloaded; mistimed load grounder+pop-up rate ≥ 1.5× unloaded (SC-005) | 400 swings |
 | Sweet spot | Longest mean distance; ≥ 90% fair line drives or fly balls (SC-006) | 200 sweet-spot swings |
-| Home-run balance | All sweet spot 5 to 9 HR per round; ideal unloaded 1 to 4; mistimed load between (SC-007) | 200 seeded rounds each |
+| Home-run balance | All sweet spot 6 to 10 HR per round; ideal unloaded (evenly across the band) 3 to 7; mistimed load between (SC-007) | 200 seeded rounds each |
+| Perfect band | ≥ 90% of perfect-band unloaded swings are home runs; 25% to 75% of other ideal-band swings are; ≥ 10% of those home runs in each of left-center and right-center (SC-012) | 500 swings each |
 | Visible curve | ≥ 10% of line-side flies and liners curve ≥ 0.24 ft (one ball-width) per second of flight; no path reverses or jitters (SC-008) | 200 swings |
 | Grounders stop | Every grounder's scored distance ≤ 180 ft | 500 swings |
 | Flights end | Every flight ends within 2,000 steps and 600 ft | 1,000 swings |

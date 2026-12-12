@@ -113,6 +113,28 @@ drives and long fly balls, and some balls visibly curve.
 
 ---
 
+## Phase 4b: US2 Playtest Revision - Perfect Band and Ideal Power
+
+**Goal**: The playtest found a dead zone in the ideal band (0% home runs at ±4 to ±6) and only
+centered home runs. A perfect band at the center is almost always a home run; the rest of the ideal
+band keeps strong power, so slightly early or late ideal swings can leave the park to the gaps
+(spec FR-027 to FR-029, SC-007 revised, SC-012; research R14).
+
+**Independent Test**: Swings in the perfect band nearly always homer; other ideal swings often do,
+toward left-center and right-center; the meter shows the perfect band and labels it.
+
+- [X] T058 [US2] Record the playtest clarification and update spec.md (FR-027 to FR-029, SC-007, SC-012), research R14, data-model.md `Contact`, contracts/hitting-model.md, and contracts/hit-readout.md, in `specs/003-hitting-model/`
+- [X] T059 [P] [US2] Add `Contact` tests for `power` and `in_perfect_band` at offsets 0, ±2, ±3, ±6, ±7, and ±15 (data-model.md `Contact`), in `src/game/hitting.rs`
+- [X] T060 [P] [US2] Add seeded SC-012 tests (perfect-band home-run rate, other ideal-band rate, gap home runs) and a per-offset table in `report_distribution`, in `src/game/hitting.rs`
+- [X] T061 [US2] Add `Contact.power` and `Contact.in_perfect_band`, the perfect-band launch, and use `power` for exit speed and launch spread (research R14), in `src/game/hitting.rs`
+- [X] T062 [US2] Retune the R14 constants until T012, T022-T024, and T060 pass, in `src/game/hitting.rs`
+- [X] T063 [P] [US2] Draw the perfect band inside the meter's ideal band and label perfect-band swings `Perfect`, with tests, per contracts/hit-readout.md, in `src/presentation/ui/hud.rs`
+- [ ] T064 [US2] Record the revision's browser check (perfect swings homer, gap homers on slightly early and late ideal swings, the meter's perfect band in all four themes) in `tests/browser-smoke.md`
+
+**Checkpoint**: Ideal swings feel rewarded; perfect swings nearly always leave the park.
+
+---
+
 ## Phase 5: User Story 3 - Time the Load for Power (Priority: P2)
 
 **Goal**: A held load control with its own timeline adds power or risk; a full load on an ideal swing
@@ -125,7 +147,7 @@ load and swing gives the sweet spot.
 
 - [ ] T034 [P] [US3] Add `LoadState` tests at every boundary of data-model.md `LoadState` (held 0, 1, 41, 42, 77, 78, 126 steps; load later than the swing; power and quality values) and the `LoadTiming` mapping, in `src/game/hitting.rs`
 - [ ] T035 [P] [US3] Add input tests per contracts/load-input.md: Shift or right button press records the step; release clears it; pause, title, and pitch resolution clear it; key repeat never restarts it; load and swing on the same step give an unloaded swing; a held load through the window gives a no-swing, in `src/presentation/input.rs`
-- [ ] T036 [P] [US3] Add seeded tests for SC-005 (full-load well-timed distance ≥ 1.15× unloaded; mistimed-load grounder+pop-up rate ≥ 1.5× unloaded), SC-006 (sweet spots have the longest mean distance and ≥ 90% are fair liners or fly balls), SC-007 (home runs per round: all sweet spot 5-9, ideal unloaded 1-4, mistimed load between, over 200 seeded rounds each), and extend SC-002's mix to mixed load, in `src/game/hitting.rs`
+- [ ] T036 [P] [US3] Add seeded tests for SC-005 (full-load well-timed distance ≥ 1.15× unloaded; mistimed-load grounder+pop-up rate ≥ 1.5× unloaded), SC-006 (sweet spots have the longest mean distance and ≥ 90% are fair liners or fly balls), SC-007 (home runs per round: all sweet spot 6-10, ideal unloaded evenly across the band 3-7, mistimed load between, over 200 seeded rounds each; revised in Phase 4b), and extend SC-002's mix to mixed load, in `src/game/hitting.rs`
 
 ### Implementation for User Story 3
 
@@ -187,6 +209,7 @@ themes.
 - US1 (Phase 3) depends only on Foundation. It is the MVP.
 - US2 (Phase 4) depends on US1: it replaces the launch speed and angle that US1 left as today's
   values, and shares `hitting.rs`, `ball_flight.rs`, and `swing.rs`.
+- Phase 4b (playtest revision) depends on US2 and comes before US3, whose load tuning builds on it.
 - US3 (Phase 5) depends on US2 (load changes the launch model US2 builds). T040-T042 touch other files
   and can start any time after Foundation.
 - US4 (Phase 6) depends on US1 for zones and on US3 for load timing; its table and callout work can

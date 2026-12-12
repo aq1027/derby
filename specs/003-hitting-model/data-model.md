@@ -38,8 +38,10 @@ player.
 | Field | Type | Notes |
 |-------|------|-------|
 | `offset` | i64 | `contact_step - 72`, from -15 to +15 inside the window (unchanged meaning) |
-| `quality` | f32 | `1 - |offset| / 15`, from 0 to 1 |
+| `quality` | f32 | `1 - |offset| / 15`, from 0 to 1; sets the spray jitter |
+| `power` | f32 | 1 in the perfect band; 0.86 at ±3 falling to 0.78 at the ideal band's edges, then to 0 at the window's edges (research R14); sets exit speed, and launch spread inside the ideal band |
 | `in_ideal_band` | bool | `|offset| ≤ 6` |
+| `in_perfect_band` | bool | `|offset| ≤ 2` (research R14) |
 | `forced_foul` | bool | contact at the window's first step |
 
 ## Launch

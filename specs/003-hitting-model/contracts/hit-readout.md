@@ -20,6 +20,11 @@ The TV Broadcast banner (spec 002 layout token) shows the same headline in its t
 its bar. The timing meter keeps its marker and label and adds the load timing on its label row:
 `Load: none`, `Load: early`, `Load: full`, or `Load: late`.
 
+The meter track draws the perfect band (research R14) as a nested region on the accent surface,
+centered inside the ideal band, `PERFECT_BAND_STEPS / 15` of the half-track either side of center.
+For a swing in the perfect band the meter label reads `Perfect` instead of `Ideal`; the marker color
+and the callout headline stay those of an ideal swing (FR-029).
+
 ## Sweet-spot effects (FR-017, clarification 3)
 
 - Plays `sweet_spot.wav` in place of `contact.wav`.

@@ -20,7 +20,9 @@ use crate::app::{
     Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
     SwingLogEntry,
 };
+use crate::game::hitting::PERFECT_BAND_STEPS;
 use crate::game::state::RoundState;
+use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
 use crate::presentation::theme::{ActiveTheme, HudLayout, TimingKind, TypeSize, zones};
 
@@ -375,6 +377,8 @@ pub fn update_hud(
 pub const WINDOW_HALF_STEPS: i64 = (PITCH_WINDOW_END - PITCH_IDEAL_CONTACT_STEP) as i64;
 /// Meter positions within this distance of the center are the ideal band (data-model.md).
 pub const IDEAL_BAND: f32 = 0.4;
+/// Meter positions within this distance of the center are the perfect band (research R14).
+pub const PERFECT_BAND: f32 = PERFECT_BAND_STEPS as f32 / WINDOW_HALF_STEPS as f32;
 /// The callout scales in over at most this long, or appears at once with reduced motion (FR-017).
 pub const CALLOUT_ENTRANCE_SECONDS: f32 = 0.15;
 /// Callout scale when its entrance starts.
@@ -411,6 +415,11 @@ impl TimingReading {
         matches!(self, TimingReading::InWindow { position } if position.abs() <= IDEAL_BAND)
     }
 
+    /// Within the perfect band at the center of the ideal band (FR-029).
+    pub fn in_perfect_band(self) -> bool {
+        matches!(self, TimingReading::InWindow { position } if position.abs() <= PERFECT_BAND + 1e-6)
+    }
+
     /// Marker `left` as a share of the track, or `None` when no marker is drawn. Outside-window
     /// markers are pinned just past the edge they missed.
     pub fn marker_left(self) -> Option<f32> {
@@ -429,6 +438,11 @@ pub fn meter_label(entry: &SwingLogEntry) -> &'static str {
         TimingReading::NoSwing => "No swing",
         TimingReading::OutsideEarly => "Too early",
         TimingReading::OutsideLate => "Too late",
+        reading @ TimingReading::InWindow { .. }
+            if entry.timing == TimingClass::Ideal && reading.in_perfect_band() =>
+        {
+            "Perfect"
+        }
         TimingReading::InWindow { .. } => timing_text(entry.timing),
     }
 }
@@ -670,6 +684,10 @@ fn spawn_callout(commands: &mut Commands) {
         });
 }
 
+/// The perfect band region on a meter track.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PerfectBand;
+
 /// The meter track: a raised bar with the ideal band and one marker, which starts centered in
 /// the band. `tag` goes on every entity and `marker` on the marker only, so the Settings preview
 /// can draw the same meter without the HUD's live components.
@@ -708,6 +726,20 @@ pub fn meter_track<T: Bundle + Clone>(
             },
         )
         .insert(tag.clone());
+        // The perfect band: a narrower accent region centered inside the ideal band (FR-029).
+        widgets::panel(
+            track,
+            SurfaceRole::Accent,
+            SpacingRole::gap(SpaceSize::Xs),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Percent(zones::HALF * (1.0 - PERFECT_BAND)),
+                width: Val::Percent(zones::FULL * PERFECT_BAND),
+                height: Val::Percent(zones::FULL),
+                ..default()
+            },
+        )
+        .insert((tag.clone(), PerfectBand));
         track.spawn((
             tag,
             marker,
@@ -1049,8 +1081,8 @@ mod tests {
     // --- US3: timing reading (T035) -------------------------------------------------------
 
     use super::{
-        CalloutRoot, IDEAL_BAND, MeterRoot, ResultFeedback, TimingReading, WINDOW_HALF_STEPS,
-        callout_detail, callout_headline, meter_label,
+        CalloutRoot, IDEAL_BAND, MeterRoot, PERFECT_BAND, ResultFeedback, TimingReading,
+        WINDOW_HALF_STEPS, callout_detail, callout_headline, meter_label,
     };
     use crate::app::{Outcome, SwingLogEntry};
     use crate::game::hitting::LoadTiming;
@@ -1125,6 +1157,31 @@ mod tests {
             "rule ideal band is 6 steps"
         );
         assert!(!TimingReading::OutsideEarly.in_ideal_band());
+    }
+
+    #[test]
+    fn the_perfect_band_sits_inside_the_ideal_band_and_reads_perfect() {
+        assert!(
+            (PERFECT_BAND - 2.0 / 15.0).abs() < 1e-6,
+            "rule perfect band is 2 steps"
+        );
+        const { assert!(PERFECT_BAND < IDEAL_BAND) };
+        for offset in [-2, 0, 2] {
+            assert!(reading(offset).in_perfect_band());
+            let entry = swing(offset, TimingClass::Ideal, Outcome::HomeRun);
+            assert_eq!(meter_label(&entry), "Perfect");
+            assert_eq!(
+                callout_headline(&entry),
+                "HOME RUN!",
+                "the callout is unchanged"
+            );
+        }
+        for offset in [-3, 3, 6] {
+            assert!(!reading(offset).in_perfect_band());
+            let entry = swing(offset, TimingClass::Ideal, Outcome::InPlay);
+            assert_eq!(meter_label(&entry), "Ideal");
+        }
+        assert!(!TimingReading::NoSwing.in_perfect_band());
     }
 
     #[test]
