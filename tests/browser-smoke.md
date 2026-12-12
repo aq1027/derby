@@ -284,7 +284,11 @@ states), T061 (layout matrix and Edge/Firefox), and the T062 frame-rate sample a
 switch. Automated gates pass (T058-T060). The spec is marked Complete on this acceptance; any issue
 found later is fixed under a follow-up.
 
-## Spec 003 US1: Hits Go Where the Timing Sends Them (T021) - pending
+## Spec 003 US1: Hits Go Where the Timing Sends Them (T021) - played, items not itemized
+
+Recorded 2026-12-12: the project owner played the US1 build (commit `b159272`) and reported that it
+plays OK. Browser, viewport, input method, theme, and size were not recorded, and the items below
+were not confirmed one by one, so they stay unchecked; re-run them with the US2 check (T033).
 
 Quickstart steps 1-3, direction only (hit types, curve, and callout zones come in US2 and US4).
 Ballpark theme, Medium size, 1280x720, Chrome; record browser, viewport, input method, and result.

@@ -77,7 +77,7 @@ reach all five zones; window-start contact is always foul.
 - [X] T018 [US1] Replace spec 001 hit-value assertions with direction-based ones that keep each test's intent (an ideal swing scores, a miss scores zero, an expired pitch is a no-swing), in `src/game/swing.rs` and `tests/round_flow.rs`
 - [X] T019 [P] [US1] Add a landing marker at `SwingLogEntry.landing`, themed from existing roles, shown from first landing until the next pitch and hidden for a miss or no-swing (contracts/hit-readout.md, single shape for now), in `src/presentation/animation.rs`
 - [X] T020 [P] [US1] Extend the camera test so landings at ±45° and 325 feet stay in view (research R8), in `src/presentation/camera.rs`
-- [ ] T021 [US1] Record the US1 browser check (quickstart steps 1-3, direction only) in `tests/browser-smoke.md`
+- [X] T021 [US1] Record the US1 browser check (quickstart steps 1-3, direction only) in `tests/browser-smoke.md`
 
 **Checkpoint**: Hits spread across the field by timing; the MVP.
 
