@@ -95,9 +95,10 @@ fn camera_tracking_offset(ball: BallPresentation) -> Vec3 {
 
     let rotation = gameplay_camera_transform().rotation;
     let position = rotation.inverse() * (ball_scene_position(ball) - CAMERA_LOOK_AT);
-    // Let contact play out in the infield before panning to keep the hit below the HUD.
+    // Let contact play out in the infield before panning to keep the hit below the HUD. The
+    // lower limit leaves room for the landing marker, which sits on the grass below the ball.
     let framed_position = position.truncate().clamp(
-        Vec2::new(-FIELD_VIEW_SIZE.x * 0.3, -FIELD_VIEW_SIZE.y * 0.4),
+        Vec2::new(-FIELD_VIEW_SIZE.x * 0.3, -FIELD_VIEW_SIZE.y * 0.38),
         Vec2::new(FIELD_VIEW_SIZE.x * 0.3, FIELD_VIEW_SIZE.y * 0.15),
     );
     rotation * (position.truncate() - framed_position).extend(0.0)
@@ -165,7 +166,7 @@ mod tests {
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::swing::SwingResult;
-    use crate::presentation::animation::flight_scene_position;
+    use crate::presentation::animation::{flight_scene_position, landing_marker_position};
     use crate::presentation::stadium::{BATTER_POSITION, StadiumPart, spawn_stadium};
 
     #[test]
@@ -251,7 +252,7 @@ mod tests {
 
     #[test]
     fn camera_tracks_a_home_run_without_losing_the_ball() {
-        let hit = SwingResult::resolve(6, 72, 72, 57..=87);
+        let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
         assert!(hit.is_home_run());
         let (_, path) =
             simulate_flight(hit.launch().exit_speed(), hit.launch().direction()).unwrap();
@@ -273,6 +274,37 @@ mod tests {
                 max_tracking_distance > 20.0,
                 "follow the hit into the outfield"
             );
+        }
+    }
+
+    #[test]
+    fn landings_on_the_foul_lines_at_the_fence_stay_in_view() {
+        for spray_deg in [45.0_f32, -45.0, 0.0] {
+            let spray = spray_deg.to_radians();
+            let landing = Vec3::new(spray.sin(), 0.0, spray.cos()) * 325.0;
+            let offset_feet = landing - CONTACT_ORIGIN_FEET;
+            let tracking = camera_tracking_offset(BallPresentation::Flight { offset_feet });
+
+            for viewport in [
+                Vec2::new(1280.0, 720.0),
+                Vec2::new(960.0, 540.0),
+                Vec2::new(390.0, 844.0),
+            ] {
+                let mut transform = gameplay_camera_transform();
+                transform.translation += tracking;
+                let clip_from_world =
+                    viewport_projection(viewport) * transform.to_matrix().inverse();
+                for (what, point) in [
+                    ("landing marker", landing_marker_position(landing)),
+                    ("ball", flight_scene_position(offset_feet)),
+                ] {
+                    let ndc = clip_from_world.project_point3(point);
+                    assert!(
+                        ndc.x.abs() < 0.95 && ndc.y.abs() < 0.95,
+                        "{spray_deg}° at {viewport}: {what} off screen at {ndc}"
+                    );
+                }
+            }
         }
     }
 

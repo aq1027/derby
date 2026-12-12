@@ -283,3 +283,24 @@ T062. Not recorded item by item: T052 (settings walkthrough above), T057 (keyboa
 states), T061 (layout matrix and Edge/Firefox), and the T062 frame-rate sample and interface-size
 switch. Automated gates pass (T058-T060). The spec is marked Complete on this acceptance; any issue
 found later is fixed under a follow-up.
+
+## Spec 003 US1: Hits Go Where the Timing Sends Them (T021) - pending
+
+Quickstart steps 1-3, direction only (hit types, curve, and callout zones come in US2 and US4).
+Ballpark theme, Medium size, 1280x720, Chrome; record browser, viewport, input method, and result.
+
+The gameplay camera sits on the first-base side, so left field is the far side of the field (away
+from the camera) and right field the near side. The batter now stands in the right-handed box, on the
+far side of the plate.
+
+- [ ] The batter stands on the far (third-base) side of the plate and still turns and steps on a swing.
+- [ ] Ten swings spread from early to late inside the window: landings move steadily from left field
+      (far side) through center to right field (near side).
+- [ ] An ideal swing goes up the middle (left-center to right-center).
+- [ ] A swing at the very start of the window: foul past the left-field line, scored `FOUL` with +0.
+- [ ] A very late swing: down or past the right-field line; one that lands outside the line reads `FOUL`
+      with +0.
+- [ ] A flat ring marks the landing spot from the moment the ball lands until the next pitch; it sits
+      where the ball came down, and a home run's ring sits at the fence where the ball left.
+- [ ] No ring after a miss or a no-swing; the ring takes the result's timing color in each theme.
+- [ ] Landings near either foul line at the fence stay on screen as the camera follows the ball.

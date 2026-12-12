@@ -65,18 +65,18 @@ reach all five zones; window-start contact is always foul.
 
 ### Tests for User Story 1
 
-- [ ] T012 [P] [US1] Add seeded tests for SC-001 (mean landing spray falls monotonically over 31 offsets × 20 seeds; each zone ≥ 10% of fair hits over 100 evenly timed swings) and the forced-foul rule over 50 seeds, in `src/game/hitting.rs`
-- [ ] T013 [P] [US1] Add fair-and-foul tests with constructed flights: a landing exactly on ±45° is fair (data-model.md `Flight.fair`), zone boundaries follow data-model.md `FieldZone`, and a fence crossing is judged at the crossing, in `src/game/ball_flight.rs`
+- [X] T012 [P] [US1] Add seeded tests for SC-001 (mean landing spray falls monotonically over 31 offsets × 20 seeds; each zone ≥ 10% of fair hits over 100 evenly timed swings) and the forced-foul rule over 50 seeds, in `src/game/hitting.rs`
+- [X] T013 [P] [US1] Add fair-and-foul tests with constructed flights: a landing exactly on ±45° is fair (data-model.md `Flight.fair`), zone boundaries follow data-model.md `FieldZone`, and a fence crossing is judged at the crossing, in `src/game/ball_flight.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T014 [US1] Implement the spray angle and its jitter, and the forced-foul spray for window-start contact (research R2; data-model.md `Launch.spray_deg`), in `src/game/hitting.rs`
-- [ ] T015 [US1] Launch the flight along the spray angle (positive toward +X, left field) instead of the fixed per-class lateral values, keeping today's speeds and vertical angles for now, in `src/game/swing.rs`
-- [ ] T016 [US1] Record the landing point and its spray angle, judge fair or foul there (or at the fence crossing), and assign the `FieldZone` (data-model.md `Flight.landing`, `Flight.landing_spray_deg`, `Flight.fair`), in `src/game/ball_flight.rs`
-- [ ] T017 [US1] Make `Outcome::Foul` cover balls that land foul as well as window-start contact, with zero points (data-model.md `SwingResult` invariants), in `src/app.rs`
-- [ ] T018 [US1] Replace spec 001 hit-value assertions with direction-based ones that keep each test's intent (an ideal swing scores, a miss scores zero, an expired pitch is a no-swing), in `src/game/swing.rs` and `tests/round_flow.rs`
-- [ ] T019 [P] [US1] Add a landing marker at `SwingLogEntry.landing`, themed from existing roles, shown from first landing until the next pitch and hidden for a miss or no-swing (contracts/hit-readout.md, single shape for now), in `src/presentation/animation.rs`
-- [ ] T020 [P] [US1] Extend the camera test so landings at ±45° and 325 feet stay in view (research R8), in `src/presentation/camera.rs`
+- [X] T014 [US1] Implement the spray angle and its jitter, and the forced-foul spray for window-start contact (research R2; data-model.md `Launch.spray_deg`), in `src/game/hitting.rs`
+- [X] T015 [US1] Launch the flight along the spray angle (positive toward +X, left field) instead of the fixed per-class lateral values, keeping today's speeds and vertical angles for now, in `src/game/swing.rs`
+- [X] T016 [US1] Record the landing point and its spray angle, judge fair or foul there (or at the fence crossing), and assign the `FieldZone` (data-model.md `Flight.landing`, `Flight.landing_spray_deg`, `Flight.fair`), in `src/game/ball_flight.rs`
+- [X] T017 [US1] Make `Outcome::Foul` cover balls that land foul as well as window-start contact, with zero points (data-model.md `SwingResult` invariants), in `src/app.rs`
+- [X] T018 [US1] Replace spec 001 hit-value assertions with direction-based ones that keep each test's intent (an ideal swing scores, a miss scores zero, an expired pitch is a no-swing), in `src/game/swing.rs` and `tests/round_flow.rs`
+- [X] T019 [P] [US1] Add a landing marker at `SwingLogEntry.landing`, themed from existing roles, shown from first landing until the next pitch and hidden for a miss or no-swing (contracts/hit-readout.md, single shape for now), in `src/presentation/animation.rs`
+- [X] T020 [P] [US1] Extend the camera test so landings at ±45° and 325 feet stay in view (research R8), in `src/presentation/camera.rs`
 - [ ] T021 [US1] Record the US1 browser check (quickstart steps 1-3, direction only) in `tests/browser-smoke.md`
 
 **Checkpoint**: Hits spread across the field by timing; the MVP.

@@ -56,12 +56,13 @@ impl Outcome {
     pub fn of(result: &SwingResult) -> Self {
         if result.is_home_run() {
             Outcome::HomeRun
+        } else if result.timing_class() == TimingClass::Miss {
+            Outcome::Miss
+        } else if result.fair() {
+            Outcome::InPlay
         } else {
-            match result.timing_class() {
-                TimingClass::Foul => Outcome::Foul,
-                TimingClass::Miss => Outcome::Miss,
-                TimingClass::Early | TimingClass::Ideal | TimingClass::Late => Outcome::InPlay,
-            }
+            // Window-start contact, or any ball that lands or leaves the field foul.
+            Outcome::Foul
         }
     }
 }
@@ -199,8 +200,6 @@ pub struct FixedRoundSeed(pub u64);
 #[derive(Resource, Debug)]
 struct GameplaySession {
     round: Round,
-    // Read by the hitting model from T030; until then only the seed tests read it.
-    #[cfg_attr(not(test), allow(dead_code))]
     round_seed: RoundSeed,
     /// Rounds started or restarted this session; mixed into the seed so two never share one.
     rounds_seeded: u64,
@@ -538,12 +537,13 @@ fn advance_rules(
                 position: pitch.position_at(pitch.elapsed_steps()),
             };
             if pitch.is_expired() {
-                let (pitch_id, elapsed) = (pitch.id(), pitch.elapsed_steps());
+                let elapsed = pitch.elapsed_steps();
                 let miss = SwingResult::resolve(
-                    pitch_id,
+                    u64::from(session.round.swings_taken()) + 1,
                     elapsed,
                     PITCH_IDEAL_CONTACT_STEP,
                     PITCH_WINDOW_START..=PITCH_WINDOW_END,
+                    session.round_seed.0,
                 );
                 record_result(
                     &mut session,
@@ -746,6 +746,8 @@ fn resolve_swing_requests(
 
     for swing in swing_requests.read() {
         let launch_step = session.launch_step;
+        let pitch_number = u64::from(session.round.swings_taken()) + 1;
+        let seed = session.round_seed.0;
         let Some(pitch) = session.pitch.as_mut() else {
             break;
         };
@@ -756,10 +758,11 @@ fn resolve_swing_requests(
         // Out-of-window swings are not recorded on the pitch but still resolve as a single Miss.
         pitch.try_swing(contact_step);
         let result = SwingResult::resolve(
-            pitch.id(),
+            pitch_number,
             contact_step,
             pitch.ideal_contact_step(),
             pitch.valid_window().clone(),
+            seed,
         );
         if record_result(
             &mut session,
@@ -823,7 +826,7 @@ mod tests {
 
     use super::{
         AssetLoadOutcome, AssetsFailed, AssetsReady, FixedRoundSeed, GameplaySession,
-        Initialization, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
+        Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
         RetryLoading, RoundSeed, RuleClock, StartRound, SwingLogEntry, build_app,
         combine_load_states, pitch_number,
     };
@@ -992,8 +995,28 @@ mod tests {
     }
 
     #[test]
+    fn outcome_is_foul_for_any_ball_ruled_foul() {
+        let window_start = SwingResult::resolve(1, 57, 72, 57..=87, 0);
+        assert_eq!(Outcome::of(&window_start), Outcome::Foul);
+
+        let landed_foul = (0..200)
+            .map(|seed| SwingResult::resolve(1, 87, 72, 57..=87, seed))
+            .find(|result| !result.fair())
+            .expect("some late swings slice foul");
+        assert_eq!(landed_foul.timing_class(), TimingClass::Late);
+        assert_eq!(Outcome::of(&landed_foul), Outcome::Foul);
+        assert_eq!(landed_foul.points(), 0);
+
+        let fair = SwingResult::resolve(1, 80, 72, 57..=87, 0);
+        assert!(fair.fair());
+        assert_eq!(Outcome::of(&fair), Outcome::InPlay);
+        let miss = SwingResult::resolve(1, 99, 72, 57..=87, 0);
+        assert_eq!(Outcome::of(&miss), Outcome::Miss);
+    }
+
+    #[test]
     fn swing_log_entry_copies_the_hit_fields_from_the_result() {
-        let hit = SwingResult::resolve(1, 72, 72, 57..=87);
+        let hit = SwingResult::resolve(1, 72, 72, 57..=87, 0);
         let entry = SwingLogEntry::new(3, &hit, true);
         assert_eq!(entry.pitch_number, 3);
         assert_eq!(entry.hit_type, hit.hit_type());
@@ -1004,7 +1027,7 @@ mod tests {
         assert_eq!(entry.landing, hit.landing());
         assert!(entry.landing.is_some());
 
-        let miss = SwingResult::resolve(2, 99, 72, 57..=87);
+        let miss = SwingResult::resolve(2, 99, 72, 57..=87, 0);
         let entry = SwingLogEntry::new(4, &miss, false);
         assert_eq!(entry.hit_type, None);
         assert_eq!(entry.zone, None);

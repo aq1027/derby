@@ -304,7 +304,13 @@ mod tests {
         round.start();
         assert!(!round.advance_after_result());
         round.set_active_pitch(1);
-        round.record_result(crate::game::swing::SwingResult::resolve(1, 0, 60, 45..=75));
+        round.record_result(crate::game::swing::SwingResult::resolve(
+            1,
+            0,
+            60,
+            45..=75,
+            0,
+        ));
 
         assert!(round.advance_after_result());
         assert_eq!(round.state(), RoundState::Ready);

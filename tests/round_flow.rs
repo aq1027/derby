@@ -1,8 +1,9 @@
 use bevy::app::FixedUpdate;
 use bevy::math::Vec3;
 use derby::app::{
-    AssetsReady, BallPresentation, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP,
-    PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock, build_app,
+    AssetsReady, BallPresentation, FixedRoundSeed, Initialization, Outcome,
+    PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock,
+    build_app,
 };
 use derby::game::Feet;
 use derby::game::hitting::Launch;
@@ -58,8 +59,8 @@ fn swings_outside_the_window_are_rejected() {
 
 #[test]
 fn identical_pitch_inputs_are_deterministic() {
-    let first = SwingResult::resolve(1, 58, 60, 45..=75);
-    let second = SwingResult::resolve(1, 58, 60, 45..=75);
+    let first = SwingResult::resolve(1, 58, 60, 45..=75, 0);
+    let second = SwingResult::resolve(1, 58, 60, 45..=75, 0);
 
     assert_eq!(first, second);
 }
@@ -110,8 +111,12 @@ fn run_fixed_steps(app: &mut bevy::app::App, steps: u64) {
 }
 
 /// Starts a round and advances the Ready dwell; returns the pitch launch step.
+/// Round seed fixed in app tests so a rule-resolved swing can be compared with the app's.
+const TEST_SEED: u64 = 0x5EED;
+
 fn app_with_pitch_in_flight() -> (bevy::app::App, u64) {
     let mut app = build_app();
+    app.insert_resource(FixedRoundSeed(TEST_SEED));
     app.world_mut().write_message(AssetsReady);
     app.update();
     app.world_mut().write_message(StartRound);
@@ -144,6 +149,7 @@ fn snapshot_reports_rule_owned_contact_result() {
         PITCH_IDEAL_CONTACT_STEP,
         PITCH_IDEAL_CONTACT_STEP,
         57..=87,
+        TEST_SEED,
     );
 
     let snapshot = swing_and_snapshot(&mut app, launch_step + PITCH_IDEAL_CONTACT_STEP);
@@ -152,6 +158,9 @@ fn snapshot_reports_rule_owned_contact_result() {
     assert_eq!(snapshot.pitch_number, 1);
     assert_eq!(last.timing, TimingClass::Ideal);
     assert!(last.swung);
+    assert!(expected.points() > 0, "an ideal swing scores");
+    assert_eq!(last.zone, expected.zone());
+    assert_eq!(last.landing, expected.landing());
     assert_eq!(snapshot.score, expected.points());
     assert_eq!(last.points, expected.points());
     assert_eq!(snapshot.home_runs, u32::from(expected.is_home_run()));
@@ -336,6 +345,8 @@ const SC008_SWINGS: [Option<i64>; 10] = [
 
 fn play_scripted_round(settings: PlayerSettings) -> PresentationSnapshot {
     let mut app = build_app();
+    // Hits are random per round; one seed isolates the effect of the settings.
+    app.insert_resource(FixedRoundSeed(TEST_SEED));
     app.insert_resource(settings);
     app.world_mut().write_message(AssetsReady);
     app.update();

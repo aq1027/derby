@@ -160,6 +160,13 @@ pub const FOUL_LINE_DEG: f32 = 45.0;
 pub const CENTER_ZONE_DEG: f32 = 9.0;
 /// Outer edge of the left-center and right-center zones, in degrees.
 pub const GAP_ZONE_DEG: f32 = 27.0;
+/// Angles this close to a line or zone edge count as on it (float rounding, not tuning).
+pub const ANGLE_TOLERANCE_DEG: f32 = 0.01;
+
+/// On the line is fair (FR-009).
+pub fn is_fair_spray(spray_deg: f32) -> bool {
+    spray_deg.is_finite() && spray_deg.abs() <= FOUL_LINE_DEG + ANGLE_TOLERANCE_DEG
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HitType {
@@ -199,11 +206,11 @@ impl FieldZone {
     pub fn from_spray_deg(spray_deg: f32) -> Option<Self> {
         let magnitude = spray_deg.abs();
         let left = spray_deg > 0.0;
-        if !spray_deg.is_finite() || magnitude > FOUL_LINE_DEG {
+        if !is_fair_spray(spray_deg) {
             None
-        } else if magnitude <= CENTER_ZONE_DEG {
+        } else if magnitude <= CENTER_ZONE_DEG + ANGLE_TOLERANCE_DEG {
             Some(Self::Center)
-        } else if magnitude <= GAP_ZONE_DEG {
+        } else if magnitude <= GAP_ZONE_DEG + ANGLE_TOLERANCE_DEG {
             Some(if left {
                 Self::LeftCenter
             } else {
@@ -342,6 +349,22 @@ impl Launch {
     pub fn sweet_spot(&self) -> bool {
         self.sweet_spot
     }
+}
+
+// --- Spray direction (research R2) ---
+
+/// Launch spray angle in degrees for a contact: a straight line from the pull-side edge
+/// (+`SPRAY_RANGE_DEG`, early) to the opposite edge (late), plus jitter that grows for poorer
+/// contact. Window-start contact is pulled beyond the left-field line. Uses one draw.
+pub fn spray_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
+    if contact.forced_foul {
+        let span = FORCED_FOUL_SPRAY_MAX_DEG - FORCED_FOUL_SPRAY_MIN_DEG;
+        return FORCED_FOUL_SPRAY_MIN_DEG + span * rng.uniform();
+    }
+    // 1 - quality is |offset| as a share of the half window, so this is -RANGE x offset / 15.
+    let aim = -SPRAY_RANGE_DEG * contact.offset.signum() as f32 * (1.0 - contact.quality);
+    let deviation = SPRAY_JITTER_DEG * (2.0 - contact.quality);
+    aim + deviation * rng.normal()
 }
 
 // --- Controlled randomness (research R4) ---
@@ -572,5 +595,88 @@ mod tests {
             Launch::new(0.0, 0.0, f32::NAN, 0.0, 0.0, false).exit_speed(),
             0.0
         );
+    }
+
+    // --- US1: spray direction from timing (SC-001, FR-001 to FR-003) ---
+
+    use super::spray_deg_of as landing_spray;
+    use crate::game::swing::{SwingResult, TimingClass};
+
+    fn swing(pitch_number: u64, contact_step: u64, seed: u64) -> SwingResult {
+        SwingResult::resolve(pitch_number, contact_step, IDEAL, WINDOW, seed)
+    }
+
+    #[test]
+    fn mean_landing_spray_falls_steadily_from_early_to_late() {
+        let means: Vec<f32> = WINDOW
+            .map(|step| {
+                let total: f32 = (0..20)
+                    .map(|seed| landing_spray(swing(1, step, seed).landing().expect("contact")))
+                    .sum();
+                total / 20.0
+            })
+            .collect();
+        for (offset, pair) in (-15..).zip(means.windows(2)) {
+            assert!(
+                pair[1] < pair[0],
+                "offset {offset} -> {}: mean spray {} then {}",
+                offset + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(
+            means[1] > 27.0,
+            "early contact pulls toward the left-field line"
+        );
+        assert!(means[15].abs() < 9.0, "ideal contact goes up the middle");
+        assert!(
+            means[30] < -27.0,
+            "late contact goes toward the right-field line"
+        );
+    }
+
+    #[test]
+    fn evenly_timed_swings_reach_every_zone() {
+        let mut counts = std::collections::HashMap::new();
+        let mut fair = 0;
+        for i in 0..100u64 {
+            let step = WINDOW.start() + (i * 30 + 49) / 99;
+            let result = swing(i % 10 + 1, step, 1_000 + i);
+            if let Some(zone) = result.zone() {
+                fair += 1;
+                *counts.entry(zone).or_insert(0) += 1;
+            }
+        }
+        for zone in [
+            FieldZone::LeftLine,
+            FieldZone::LeftCenter,
+            FieldZone::Center,
+            FieldZone::RightCenter,
+            FieldZone::RightLine,
+        ] {
+            let count = counts.get(&zone).copied().unwrap_or(0);
+            assert!(
+                count * 10 >= fair,
+                "{zone:?}: {count} of {fair} fair hits, fewer than 10%"
+            );
+        }
+    }
+
+    #[test]
+    fn window_start_contact_is_always_foul() {
+        for seed in 0..50 {
+            let result = swing(seed % 10 + 1, *WINDOW.start(), seed);
+            assert_eq!(result.timing_class(), TimingClass::Foul);
+            assert!(!result.fair(), "seed {seed}");
+            assert_eq!(result.zone(), None);
+            assert_eq!(result.points(), 0);
+            assert!(!result.is_home_run());
+            let spray = landing_spray(result.landing().expect("contact"));
+            assert!(
+                spray > 45.0,
+                "seed {seed}: pulled foul past the left line, got {spray}"
+            );
+        }
     }
 }
