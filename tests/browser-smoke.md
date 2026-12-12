@@ -241,3 +241,27 @@ text use the built-in face.
       `derby.settings`) loads as muted with reduced motion on.
 - [ ] Pause mid-flight, change the theme in Settings, go Back and resume: the pitch number, score,
       and pitch continue unchanged.
+
+## Spec 002 Performance: Frame Rate and Switch Time (T062) - partial
+
+Recorded 2026-12-12 by the project owner with `tests/t062-perf-console.js` (method in the file
+header: requestAnimationFrame intervals, input to the frame after the next for drawn feedback, and a
+`derby.settings` write marking the frame a theme or size change was applied). Chrome 159 on
+Windows 10, viewport 2005x1305, device pixel ratio 1, screen 2560x1440, **over Remote Desktop**.
+An earlier run the same day was discarded: the script timed mouse switches from the previous click's
+release (game buttons fire on press) and did not count click swings.
+
+| Check | Result | Measurement |
+|-------|--------|-------------|
+| Frame rate, every theme | Not measurable in this session | 32.00 FPS in all four themes (102.7 s total; p50 31.2 ms, p95 31.6 ms), the same Remote Desktop cap as spec 001 (blank page 32.05 FPS). Needs a run on the desktop itself. |
+| Swing input to drawn frame, Clean Minimal | Pass | 16 clicks; p50 50.7 ms, max 61.1 ms |
+| Swing input to drawn frame, Retro Arcade | Pass | 6 clicks; p50 56.4 ms, max 57.8 ms |
+| Swing input to drawn frame, Ballpark | Pass | 6 clicks; p50 45.7 ms, max 56.3 ms |
+| Swing input to drawn frame, TV Broadcast | Pass | 6 clicks; p50 49.5 ms, max 53.1 ms |
+| Theme switch, input to visible (SC-010), all four themes in turn by mouse | Pass | 82.5-88.2 ms (applied 52.1-57.7 ms); longest frame in the next second 31.7 ms, so no hitch |
+| Interface-size switch (SC-010) | Not recorded | No size change in this run |
+| Partially restyled frame seen by eye (SC-010) | Not recorded | |
+
+At the 32 FPS cap each frame is about 31 ms, so these latencies are close to the worst a supported
+display would show; at 60 FPS or more they shrink in step with the frame time. Still open for T062:
+a frame-rate sample on the desktop itself, an interface-size switch, and the by-eye check.
