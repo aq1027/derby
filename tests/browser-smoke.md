@@ -273,3 +273,13 @@ release (game buttons fire on press) and did not count click swings.
 At the 32 FPS cap each frame is about 31 ms, so these latencies are close to the worst a supported
 display would show; at 60 FPS or more they shrink in step with the frame time. Still open for T062:
 a frame-rate sample on the desktop itself, an interface-size switch, and the by-eye check.
+
+## Spec 002 Owner Sign-off (T064)
+
+Recorded 2026-12-12. The project owner played the feature through on the desktop itself (not over
+Remote Desktop) and accepted it: "its good to me". This is a general playthrough, not the itemized
+checklists. Passed and recorded: T040 (timing meter) and the swing and theme-switch latency part of
+T062. Not recorded item by item: T052 (settings walkthrough above), T057 (keyboard-only and mouse
+states), T061 (layout matrix and Edge/Firefox), and the T062 frame-rate sample and interface-size
+switch. Automated gates pass (T058-T060). The spec is marked Complete on this acceptance; any issue
+found later is fixed under a follow-up.

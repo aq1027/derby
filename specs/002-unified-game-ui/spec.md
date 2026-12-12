@@ -4,7 +4,8 @@
 
 **Created**: 2026-12-10
 
-**Status**: Draft
+**Status**: Complete (accepted by the project owner 2026-12-12; the itemized browser checks T052, T057,
+T061, and the frame-rate part of T062 were not recorded, see `tests/browser-smoke.md`)
 
 **Input**: User description: "Review spec 001 and the current state of the game and find improvements. Gameplay feels good, but the UI is very basic with no uniformity. Give every screen and in-round display one consistent, readable visual language without changing how the game plays."
 

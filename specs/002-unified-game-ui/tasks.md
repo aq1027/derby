@@ -171,7 +171,7 @@ the round resumes unchanged.
 - [X] T049 [US4] Play the contact cue at the new level when volume changes in settings, unless muted, in `src/presentation/animation.rs`
 - [X] T050 [US4] Add CSS custom properties and `@font-face` rules for all four themes to `web/index.html`, and extend the T026 parity test to every theme in `src/presentation/theme.rs`
 - [X] T051 [US4] Add the bundled font files to the precached `SHELL_URLS` list in `web/service-worker.js` so theme switching and the loading page work offline
-- [ ] T052 [US4] Record settings checks (each theme on every screen, each size, reload restore, offline relaunch restore, spec 001 settings migration, theme switch while paused mid-flight) in `tests/browser-smoke.md`
+- [ ] T052 [US4] Record settings checks (each theme on every screen, each size, reload restore, offline relaunch restore, spec 001 settings migration, theme switch while paused mid-flight) in `tests/browser-smoke.md` (2026-12-12: not itemized; the project owner accepted the feature after a full playthrough, see the sign-off in `tests/browser-smoke.md`)
 
 - [X] T052a [US4] Playtest revision: retune Clean Minimal to dark slate (tokens and web shell CSS) in `src/presentation/theme.rs` and `web/index.html`
 - [X] T052b [US4] Playtest revision: add the `layout` and `secondary` tokens and give TV Broadcast a score bug and tagged result banner, in `src/presentation/theme.rs`, `src/presentation/ui/roles.rs`, and `src/presentation/ui/hud.rs`
@@ -197,7 +197,7 @@ then confirm hover and pressed states with the mouse.
 - [X] T054 [US5] Give every menu panel a `TabGroup`, every action and setting a `TabIndex` in visual order, and initial focus on the primary action, in `src/presentation/ui/screens.rs` and `src/presentation/ui/settings.rs`
 - [X] T055 [US5] Show the `focus_ring` outline only while `InputFocusVisible` is set, in `src/presentation/ui/widgets.rs`
 - [X] T056 [US5] Map Up/Down to focus movement and Left/Right to stepping the focused stepper, and make Enter and Space activate the focused action without also producing a swing, in `src/presentation/ui/input_map.rs`
-- [ ] T057 [US5] Record a keyboard-only walkthrough and a mouse hover and pressed check in every theme in `tests/browser-smoke.md`
+- [ ] T057 [US5] Record a keyboard-only walkthrough and a mouse hover and pressed check in every theme in `tests/browser-smoke.md` (2026-12-12: not itemized; the project owner accepted the feature after a full playthrough, see the sign-off in `tests/browser-smoke.md`)
 
 **Checkpoint**: All five stories are complete.
 
@@ -210,10 +210,10 @@ then confirm hover and pressed states with the mouse.
 - [X] T058 Run the theme audit grep from `specs/002-unified-game-ui/quickstart.md` and fix any literal left under `src/presentation/ui/` (SC-001)
 - [X] T059 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/002-unified-game-ui/quickstart.md` (SC-008)
 - [X] T060 Measure `.wasm` file-size growth (already compressed; do not re-gzip) plus font bytes against the T001 baseline, and record the result against the 5% budget in `specs/002-unified-game-ui/quickstart.md` (SC-007)
-- [ ] T061 Run the browser walkthrough matrix for SC-006 (four themes × three interface sizes × 960x540, 1280x720, 1920x1080, and 2560x1440, in Chrome; spot-check Edge and Firefox at 1280x720 Medium in every theme) and record it in `tests/browser-smoke.md` (SC-004, SC-006)
-- [ ] T062 Measure frame rate and swing feedback latency in the heaviest theme as in spec 001 T063, and time a theme switch and an interface-size switch against SC-010, recording the results in `tests/browser-smoke.md`
+- [ ] T061 Run the browser walkthrough matrix for SC-006 (four themes × three interface sizes × 960x540, 1280x720, 1920x1080, and 2560x1440, in Chrome; spot-check Edge and Firefox at 1280x720 Medium in every theme) and record it in `tests/browser-smoke.md` (SC-004, SC-006) (2026-12-12: not itemized; the project owner accepted the feature after a full playthrough, see the sign-off in `tests/browser-smoke.md`)
+- [ ] T062 Measure frame rate and swing feedback latency in the heaviest theme as in spec 001 T063, and time a theme switch and an interface-size switch against SC-010, recording the results in `tests/browser-smoke.md` (2026-12-12: not itemized; the project owner accepted the feature after a full playthrough, see the sign-off in `tests/browser-smoke.md`)
 - [X] T063 Remove dead code left from the spec 001 UI (unused `UiAction` variants, string helpers) in `src/presentation/ui/mod.rs` and `src/presentation/animation.rs` (2026-12-11: nothing left; every `UiAction` variant has a producer, the spec 001 status/summary/hint text, action buttons, result banner, and string-keyed feedback helpers were already removed, and the R1 `bevy_ui_widgets`/`ui_picking` features are not enabled)
-- [ ] T064 Set the spec status to Complete after the gates pass in `specs/002-unified-game-ui/spec.md`
+- [X] T064 Set the spec status to Complete after the gates pass in `specs/002-unified-game-ui/spec.md` (2026-12-12: set to Complete on owner acceptance; automated gates T058-T060 pass, browser gates partly recorded)
 
 ---
 
