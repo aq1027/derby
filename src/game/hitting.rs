@@ -9,7 +9,11 @@
 //! `specs/003-hitting-model/contracts/hitting-model.md`. Units: degrees, feet, feet per second,
 //! revolutions per minute, and 120 Hz fixed rule steps.
 
-use super::ball_flight;
+use std::ops::RangeInclusive;
+
+use bevy::math::Vec3;
+
+use super::{NormalizedDirection, ball_flight};
 
 // --- Spray direction (research R2) ---
 
@@ -105,3 +109,468 @@ pub const GROUNDER_MAX_FEET: f32 = 180.0;
 pub const FENCE_FEET: f32 = ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 /// Fence height in feet; a ball crossing above it in fair territory is a home run.
 pub const FENCE_HEIGHT_FEET: f32 = ball_flight::HOME_RUN_HEIGHT_FEET;
+
+// --- Contact (data-model.md Contact) ---
+
+/// Contact within this many steps of the ideal step is in the ideal band (spec 001 rule).
+pub const IDEAL_BAND_STEPS: i64 = 6;
+
+/// Where in the swing window the bat met the ball.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Contact {
+    /// Steps from the ideal contact step: -15 at the window start, +15 at its end.
+    pub offset: i64,
+    /// 1 at the ideal step, falling linearly to 0 at the window edges.
+    pub quality: f32,
+    pub in_ideal_band: bool,
+    /// Contact at the window's first step, which always goes foul.
+    pub forced_foul: bool,
+}
+
+impl Contact {
+    /// Contact for a swing at `contact_step`, or `None` outside the window (a miss).
+    pub fn new(contact_step: u64, ideal_step: u64, window: &RangeInclusive<u64>) -> Option<Self> {
+        if !window.contains(&contact_step) {
+            return None;
+        }
+        let offset = contact_step as i64 - ideal_step as i64;
+        let half_window = (ideal_step.saturating_sub(*window.start()))
+            .max(window.end().saturating_sub(ideal_step))
+            .max(1) as f32;
+        Some(Self {
+            offset,
+            quality: (1.0 - offset.unsigned_abs() as f32 / half_window).clamp(0.0, 1.0),
+            in_ideal_band: offset.abs() <= IDEAL_BAND_STEPS,
+            forced_foul: contact_step == *window.start(),
+        })
+    }
+}
+
+// --- Hit types and field zones (research R2, R3) ---
+
+/// Launch angles below this, in degrees, are grounders.
+pub const GROUNDER_BELOW_DEG: f32 = 10.0;
+/// Launch angles from the grounder limit up to this, in degrees, are line drives.
+pub const LINE_DRIVE_BELOW_DEG: f32 = 25.0;
+/// Launch angles from the line-drive limit up to this, in degrees, are fly balls; above are pop-ups.
+pub const FLY_BALL_UP_TO_DEG: f32 = 50.0;
+/// Fair territory: a landing spray angle up to this, in degrees, either side of center.
+pub const FOUL_LINE_DEG: f32 = 45.0;
+/// Outer edge of the center zone, in degrees either side of straight away.
+pub const CENTER_ZONE_DEG: f32 = 9.0;
+/// Outer edge of the left-center and right-center zones, in degrees.
+pub const GAP_ZONE_DEG: f32 = 27.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HitType {
+    Grounder,
+    LineDrive,
+    FlyBall,
+    PopUp,
+}
+
+impl HitType {
+    pub fn from_launch_deg(launch_deg: f32) -> Self {
+        if launch_deg < GROUNDER_BELOW_DEG {
+            Self::Grounder
+        } else if launch_deg < LINE_DRIVE_BELOW_DEG {
+            Self::LineDrive
+        } else if launch_deg <= FLY_BALL_UP_TO_DEG {
+            Self::FlyBall
+        } else {
+            Self::PopUp
+        }
+    }
+}
+
+/// Fair-territory zone by landing spray angle; boundaries belong to the zone nearer center,
+/// except the foul lines (±45°), which belong to the line zones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FieldZone {
+    LeftLine,
+    LeftCenter,
+    Center,
+    RightCenter,
+    RightLine,
+}
+
+impl FieldZone {
+    /// The zone for a landing spray angle, or `None` in foul territory.
+    pub fn from_spray_deg(spray_deg: f32) -> Option<Self> {
+        let magnitude = spray_deg.abs();
+        let left = spray_deg > 0.0;
+        if !spray_deg.is_finite() || magnitude > FOUL_LINE_DEG {
+            None
+        } else if magnitude <= CENTER_ZONE_DEG {
+            Some(Self::Center)
+        } else if magnitude <= GAP_ZONE_DEG {
+            Some(if left {
+                Self::LeftCenter
+            } else {
+                Self::RightCenter
+            })
+        } else {
+            Some(if left {
+                Self::LeftLine
+            } else {
+                Self::RightLine
+            })
+        }
+    }
+}
+
+/// Spray angle in degrees of a point in the flight frame: 0 toward center field (+Z), positive
+/// toward left field (+X).
+pub fn spray_deg_of(point: Vec3) -> f32 {
+    point.x.atan2(point.z).to_degrees()
+}
+
+/// How the load was timed, as shown to the player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum LoadTiming {
+    /// No load held at the swing.
+    #[default]
+    None,
+    /// Held too long: the load went stale.
+    Early,
+    Full,
+    /// Swung before the load was full.
+    Late,
+}
+
+// --- Launch (data-model.md Launch) ---
+
+/// Lowest launch angle in degrees.
+pub const LAUNCH_MIN_DEG: f32 = -20.0;
+/// Highest launch angle in degrees.
+pub const LAUNCH_MAX_DEG: f32 = 80.0;
+/// Highest exit speed in feet per second.
+pub const EXIT_SPEED_MAX: f32 = 170.0;
+
+/// The ball as it leaves the bat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Launch {
+    spray_deg: f32,
+    launch_deg: f32,
+    exit_speed: f32,
+    backspin_rpm: f32,
+    sidespin_rpm: f32,
+    sweet_spot: bool,
+}
+
+impl Launch {
+    /// No launch, for a miss.
+    pub const NONE: Self = Self {
+        spray_deg: 0.0,
+        launch_deg: 0.0,
+        exit_speed: 0.0,
+        backspin_rpm: 0.0,
+        sidespin_rpm: 0.0,
+        sweet_spot: false,
+    };
+
+    /// A launch with angles and speed clamped to their ranges; non-finite values become 0.
+    pub fn new(
+        spray_deg: f32,
+        launch_deg: f32,
+        exit_speed: f32,
+        backspin_rpm: f32,
+        sidespin_rpm: f32,
+        sweet_spot: bool,
+    ) -> Self {
+        let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
+        Self {
+            spray_deg: finite(spray_deg).clamp(-180.0, 180.0),
+            launch_deg: finite(launch_deg).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG),
+            exit_speed: finite(exit_speed).clamp(0.0, EXIT_SPEED_MAX),
+            backspin_rpm: finite(backspin_rpm),
+            sidespin_rpm: finite(sidespin_rpm),
+            sweet_spot,
+        }
+    }
+
+    /// A spinless launch along `direction` (spec 001 launches).
+    pub fn from_direction(exit_speed: f32, direction: NormalizedDirection) -> Self {
+        let vector = direction.value();
+        let launch_deg = vector.y.atan2(vector.x.hypot(vector.z)).to_degrees();
+        Self::new(
+            spray_deg_of(vector),
+            launch_deg,
+            exit_speed,
+            0.0,
+            0.0,
+            false,
+        )
+    }
+
+    /// Unit launch direction in the flight frame.
+    pub fn direction(&self) -> NormalizedDirection {
+        let (spray, launch) = (self.spray_deg.to_radians(), self.launch_deg.to_radians());
+        NormalizedDirection::try_from_vec(Vec3::new(
+            launch.cos() * spray.sin(),
+            launch.sin(),
+            launch.cos() * spray.cos(),
+        ))
+        .expect("a unit vector from two angles is non-zero")
+    }
+
+    /// Horizontal angle from center field in degrees; positive toward left field.
+    pub fn spray_deg(&self) -> f32 {
+        self.spray_deg
+    }
+
+    /// Vertical angle above horizontal in degrees.
+    pub fn launch_deg(&self) -> f32 {
+        self.launch_deg
+    }
+
+    /// Feet per second.
+    pub fn exit_speed(&self) -> f32 {
+        self.exit_speed
+    }
+
+    /// Negative values are topspin.
+    pub fn backspin_rpm(&self) -> f32 {
+        self.backspin_rpm
+    }
+
+    /// Positive curves toward left field.
+    pub fn sidespin_rpm(&self) -> f32 {
+        self.sidespin_rpm
+    }
+
+    pub fn sweet_spot(&self) -> bool {
+        self.sweet_spot
+    }
+}
+
+// --- Controlled randomness (research R4) ---
+
+/// SplitMix64 increment (the 64-bit golden ratio).
+const SPLITMIX_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// SplitMix64 output mix: a bijection on `u64` that spreads every input bit across the output.
+pub fn mix64(value: u64) -> u64 {
+    let mut z = value;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Seeded random stream for one pitch. Each pitch derives its own stream from the round seed and
+/// its pitch number, so a pitch's draws never depend on how many draws earlier pitches made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HitRng {
+    state: u64,
+}
+
+impl HitRng {
+    pub fn for_pitch(seed: u64, pitch_number: u64) -> Self {
+        // Mixing the pitch number first keeps neighbouring pitches' streams far apart.
+        let pitch_key = mix64(pitch_number.wrapping_add(1).wrapping_mul(SPLITMIX_GAMMA));
+        Self {
+            state: mix64(seed ^ pitch_key),
+        }
+    }
+
+    /// Next raw 64-bit draw.
+    pub fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(SPLITMIX_GAMMA);
+        mix64(self.state)
+    }
+
+    /// Uniform draw in [0, 1).
+    pub fn uniform(&mut self) -> f32 {
+        // The top 24 bits fill an f32 mantissa exactly, so the result never rounds up to 1.
+        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Standard normal draw (mean 0, deviation 1), by Box-Muller on two uniform draws.
+    pub fn normal(&mut self) -> f32 {
+        let u1 = 1.0 - f64::from(self.uniform()); // (0, 1], so the logarithm is finite
+        let u2 = f64::from(self.uniform());
+        ((-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::math::Vec3;
+
+    use super::{Contact, FieldZone, HitRng, HitType, Launch, spray_deg_of};
+    use crate::game::NormalizedDirection;
+
+    fn draws(seed: u64, pitch_number: u64, count: usize) -> Vec<u64> {
+        let mut rng = HitRng::for_pitch(seed, pitch_number);
+        (0..count).map(|_| rng.next_u64()).collect()
+    }
+
+    #[test]
+    fn same_seed_and_pitch_give_the_same_draws() {
+        assert_eq!(draws(42, 3, 64), draws(42, 3, 64));
+        let (mut a, mut b) = (HitRng::for_pitch(7, 1), HitRng::for_pitch(7, 1));
+        for _ in 0..64 {
+            assert_eq!(a.uniform().to_bits(), b.uniform().to_bits());
+            assert_eq!(a.normal().to_bits(), b.normal().to_bits());
+        }
+    }
+
+    #[test]
+    fn different_pitches_and_seeds_give_independent_streams() {
+        let mut firsts: Vec<u64> = (1..=200).map(|pitch| draws(42, pitch, 1)[0]).collect();
+        firsts.sort_unstable();
+        firsts.dedup();
+        assert_eq!(firsts.len(), 200, "every pitch starts its own stream");
+        assert_ne!(draws(1, 1, 8), draws(2, 1, 8));
+
+        // Paired uniforms from neighbouring pitches are uncorrelated.
+        let samples = 10_000;
+        let (mut a, mut b) = (HitRng::for_pitch(9, 1), HitRng::for_pitch(9, 2));
+        let pairs: Vec<(f64, f64)> = (0..samples)
+            .map(|_| (f64::from(a.uniform()), f64::from(b.uniform())))
+            .collect();
+        let mean_a = pairs.iter().map(|p| p.0).sum::<f64>() / samples as f64;
+        let mean_b = pairs.iter().map(|p| p.1).sum::<f64>() / samples as f64;
+        let covariance = pairs
+            .iter()
+            .map(|(x, y)| (x - mean_a) * (y - mean_b))
+            .sum::<f64>()
+            / samples as f64;
+        // A uniform's variance is 1/12, so this is the correlation coefficient.
+        assert!(
+            (covariance * 12.0).abs() < 0.05,
+            "correlation {}",
+            covariance * 12.0
+        );
+    }
+
+    #[test]
+    fn uniform_draws_stay_in_the_unit_interval() {
+        let mut rng = HitRng::for_pitch(123, 4);
+        let values: Vec<f32> = (0..10_000).map(|_| rng.uniform()).collect();
+        assert!(values.iter().all(|v| (0.0..1.0).contains(v)));
+        let mean = values.iter().sum::<f32>() / values.len() as f32;
+        assert!((mean - 0.5).abs() < 0.02, "mean {mean}");
+    }
+
+    #[test]
+    fn normal_draws_have_unit_spread_around_zero() {
+        let mut rng = HitRng::for_pitch(2026, 10);
+        let values: Vec<f64> = (0..10_000).map(|_| f64::from(rng.normal())).collect();
+        assert!(values.iter().all(|v| v.is_finite()));
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        let variance = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64;
+        assert!(mean.abs() < 0.05, "mean {mean}");
+        assert!(
+            (variance.sqrt() - 1.0).abs() < 0.05,
+            "deviation {}",
+            variance.sqrt()
+        );
+    }
+
+    const IDEAL: u64 = 72;
+    const WINDOW: std::ops::RangeInclusive<u64> = 57..=87;
+
+    fn contact(step: u64) -> Contact {
+        Contact::new(step, IDEAL, &WINDOW).expect("inside the window")
+    }
+
+    #[test]
+    fn contact_at_the_window_start_is_a_forced_foul_at_quality_zero() {
+        let start = contact(57);
+        assert_eq!(start.offset, -15);
+        assert_eq!(start.quality, 0.0);
+        assert!(start.forced_foul);
+        assert!(!start.in_ideal_band);
+        assert!(!contact(58).forced_foul);
+    }
+
+    #[test]
+    fn contact_at_the_ideal_step_is_perfect() {
+        let ideal = contact(72);
+        assert_eq!(ideal.offset, 0);
+        assert_eq!(ideal.quality, 1.0);
+        assert!(ideal.in_ideal_band);
+        assert!(!ideal.forced_foul);
+    }
+
+    #[test]
+    fn contact_at_the_window_end_is_quality_zero_but_not_forced_foul() {
+        let end = contact(87);
+        assert_eq!(end.offset, 15);
+        assert_eq!(end.quality, 0.0);
+        assert!(!end.forced_foul);
+        assert!(!end.in_ideal_band);
+    }
+
+    #[test]
+    fn contact_quality_falls_linearly_and_the_ideal_band_is_six_steps() {
+        assert!((contact(67).quality - 2.0 / 3.0).abs() < 1e-6);
+        assert!((contact(77).quality - 2.0 / 3.0).abs() < 1e-6);
+        assert!(contact(66).in_ideal_band && contact(78).in_ideal_band);
+        assert!(!contact(65).in_ideal_band && !contact(79).in_ideal_band);
+    }
+
+    #[test]
+    fn contact_outside_the_window_is_none() {
+        assert_eq!(Contact::new(56, IDEAL, &WINDOW), None);
+        assert_eq!(Contact::new(88, IDEAL, &WINDOW), None);
+    }
+
+    #[test]
+    fn hit_type_follows_the_launch_angle_thresholds() {
+        assert_eq!(HitType::from_launch_deg(-5.0), HitType::Grounder);
+        assert_eq!(HitType::from_launch_deg(9.9), HitType::Grounder);
+        assert_eq!(HitType::from_launch_deg(10.0), HitType::LineDrive);
+        assert_eq!(HitType::from_launch_deg(25.0), HitType::FlyBall);
+        assert_eq!(HitType::from_launch_deg(50.0), HitType::FlyBall);
+        assert_eq!(HitType::from_launch_deg(50.1), HitType::PopUp);
+    }
+
+    #[test]
+    fn field_zones_split_fair_territory_by_landing_spray() {
+        assert_eq!(FieldZone::from_spray_deg(45.0), Some(FieldZone::LeftLine));
+        assert_eq!(FieldZone::from_spray_deg(27.0), Some(FieldZone::LeftCenter));
+        assert_eq!(FieldZone::from_spray_deg(9.0), Some(FieldZone::Center));
+        assert_eq!(FieldZone::from_spray_deg(-9.0), Some(FieldZone::Center));
+        assert_eq!(
+            FieldZone::from_spray_deg(-27.0),
+            Some(FieldZone::RightCenter)
+        );
+        assert_eq!(FieldZone::from_spray_deg(-45.0), Some(FieldZone::RightLine));
+        assert_eq!(FieldZone::from_spray_deg(45.1), None);
+        assert_eq!(FieldZone::from_spray_deg(-60.0), None);
+    }
+
+    #[test]
+    fn launch_angles_round_trip_through_the_direction() {
+        let launch = Launch::new(30.0, 20.0, 120.0, 0.0, 0.0, false);
+        let direction = launch.direction().value();
+        assert!(
+            direction.x > 0.0,
+            "positive spray is toward left field (+X)"
+        );
+        assert!((spray_deg_of(direction) - 30.0).abs() < 1e-3);
+        let back = Launch::from_direction(120.0, launch.direction());
+        assert!((back.launch_deg() - 20.0).abs() < 1e-3);
+        assert!((back.spray_deg() - 30.0).abs() < 1e-3);
+
+        let straight = NormalizedDirection::try_from_vec(Vec3::Z).unwrap();
+        assert_eq!(Launch::from_direction(100.0, straight).spray_deg(), 0.0);
+    }
+
+    #[test]
+    fn launch_clamps_its_ranges() {
+        let launch = Launch::new(0.0, 95.0, 500.0, 0.0, 0.0, false);
+        assert_eq!(launch.launch_deg(), 80.0);
+        assert_eq!(launch.exit_speed(), 170.0);
+        assert_eq!(
+            Launch::new(0.0, -40.0, f32::NAN, 0.0, 0.0, false).launch_deg(),
+            -20.0
+        );
+        assert_eq!(
+            Launch::new(0.0, 0.0, f32::NAN, 0.0, 0.0, false).exit_speed(),
+            0.0
+        );
+    }
+}

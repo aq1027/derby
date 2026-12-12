@@ -28,7 +28,18 @@ pub struct StartRound;
 
 #[derive(Debug, Clone, Copy, Message)]
 pub struct SwingRequested {
+    /// Rule-clock step of the swing.
     pub fixed_step: u64,
+    /// Rule-clock step at which the held load control went down; `None` if not held at the swing.
+    pub load_started_step: Option<u64>,
+}
+
+impl SwingRequested {
+    /// The load start the rules may use: one later than the swing is treated as no load.
+    pub fn valid_load_start(&self) -> Option<u64> {
+        self.load_started_step
+            .filter(|&started| started <= self.fixed_step)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Message)]
@@ -97,7 +108,19 @@ pub fn clamp_nonnegative(value: f32, maximum: f32) -> f32 {
 mod tests {
     use bevy::math::Vec3;
 
-    use super::{Feet, NormalizedDirection, clamp_nonnegative};
+    use super::{Feet, NormalizedDirection, SwingRequested, clamp_nonnegative};
+
+    #[test]
+    fn a_load_started_after_the_swing_counts_as_no_load() {
+        let swing = |load_started_step| SwingRequested {
+            fixed_step: 100,
+            load_started_step,
+        };
+        assert_eq!(swing(None).valid_load_start(), None);
+        assert_eq!(swing(Some(40)).valid_load_start(), Some(40));
+        assert_eq!(swing(Some(100)).valid_load_start(), Some(100));
+        assert_eq!(swing(Some(101)).valid_load_start(), None);
+    }
 
     #[test]
     fn clamps_invalid_numeric_inputs() {

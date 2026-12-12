@@ -7,7 +7,7 @@ use crate::app::{
 };
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::PlayerSettings;
-use crate::presentation::stadium::StadiumPart;
+use crate::presentation::stadium::{BATTER_POSITION, StadiumPart};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 const SWING_FEEDBACK_STEPS: u64 = 12;
@@ -252,6 +252,11 @@ pub fn flight_scene_position(offset_feet: Vec3) -> Vec3 {
     PITCH_CONTACT_POSITION + offset_feet * SCENE_UNITS_PER_FOOT
 }
 
+/// Batter turn during the swing feedback, in radians about the vertical axis.
+const BATTER_SWING_TURN_RADIANS: f32 = 0.35;
+/// Batter step away from the plate during the swing feedback, in scene units.
+const BATTER_SWING_STEP: f32 = 0.15;
+
 fn animate_batter_swing(
     clock: Res<RuleClock>,
     mut batter: ResMut<BatterSwing>,
@@ -272,12 +277,13 @@ fn animate_batter_swing(
             now >= swing_step && now - swing_step <= SWING_FEEDBACK_STEPS
         });
 
+        // A right-handed batter turns and steps toward +X, away from the plate.
         if is_swinging {
-            transform.rotation = Quat::from_rotation_y(-0.35);
-            transform.translation.x = -0.95;
+            transform.rotation = Quat::from_rotation_y(BATTER_SWING_TURN_RADIANS);
+            transform.translation.x = BATTER_POSITION.x + BATTER_SWING_STEP;
         } else {
             transform.rotation = Quat::IDENTITY;
-            transform.translation.x = -0.8;
+            transform.translation.x = BATTER_POSITION.x;
         }
     }
 }
@@ -388,6 +394,7 @@ mod tests {
         PITCH_IDEAL_CONTACT_STEP, PITCH_RELEASE_POSITION, READY_DWELL_STEPS, RuleClock,
         SwingLogEntry, build_app,
     };
+    use crate::game::hitting::LoadTiming;
     use crate::game::swing::TimingClass;
     use crate::game::{StartRound, SwingRequested};
     use crate::platform::persistence::PlayerSettings;
@@ -416,7 +423,10 @@ mod tests {
             app.world_mut().run_schedule(FixedUpdate);
         }
         let fixed_step = app.world().resource::<RuleClock>().step();
-        app.world_mut().write_message(SwingRequested { fixed_step });
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
         app.update();
 
         let cues = &app.world().resource::<CapturedSounds>().0;
@@ -533,6 +543,11 @@ mod tests {
             points: 0,
             contact_offset: 0,
             swung: true,
+            hit_type: None,
+            zone: None,
+            load_timing: LoadTiming::None,
+            sweet_spot: false,
+            landing: None,
         };
         assert!(result_sound_cues(&entry(TimingClass::Miss, Outcome::Miss)).is_empty());
         assert_eq!(

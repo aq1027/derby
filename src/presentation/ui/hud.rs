@@ -1053,6 +1053,7 @@ mod tests {
         callout_detail, callout_headline, meter_label,
     };
     use crate::app::{Outcome, SwingLogEntry};
+    use crate::game::hitting::LoadTiming;
     use crate::game::swing::TimingClass;
 
     fn swing(offset: i64, timing: TimingClass, outcome: Outcome) -> SwingLogEntry {
@@ -1064,6 +1065,11 @@ mod tests {
             points: if outcome == Outcome::Miss { 0 } else { 95 },
             contact_offset: offset,
             swung: true,
+            hit_type: None,
+            zone: None,
+            load_timing: LoadTiming::None,
+            sweet_spot: false,
+            landing: None,
         }
     }
 
@@ -1250,7 +1256,10 @@ mod tests {
             app.world_mut().run_schedule(FixedUpdate);
         }
         let fixed_step = app.world().resource::<RuleClock>().step();
-        app.world_mut().write_message(SwingRequested { fixed_step });
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
         app.update();
         assert_eq!(state(app), RoundState::Result);
     }
@@ -1377,6 +1386,7 @@ mod tests {
     fn broadcast_banner_reads_distance_and_points_in_capitals() {
         use super::banner_stats;
         use crate::app::{Outcome, SwingLogEntry};
+        use crate::game::hitting::LoadTiming;
         use crate::game::swing::TimingClass;
 
         let mut entry = SwingLogEntry {
@@ -1387,6 +1397,11 @@ mod tests {
             points: 203,
             contact_offset: 0,
             swung: true,
+            hit_type: None,
+            zone: None,
+            load_timing: LoadTiming::None,
+            sweet_spot: false,
+            landing: None,
         };
         assert_eq!(banner_stats(&entry), "412 FT  +203 PTS");
         entry.outcome = Outcome::Miss;

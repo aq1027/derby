@@ -5,6 +5,7 @@ use derby::app::{
     PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock, build_app,
 };
 use derby::game::Feet;
+use derby::game::hitting::Launch;
 use derby::game::pitch::Pitch;
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
@@ -28,8 +29,10 @@ fn result(timing_class: TimingClass, distance: f32, home_run: bool, points: u32)
     SwingResult::new(
         timing_class,
         0,
-        1.0,
-        NormalizedDirection::try_from_vec(Vec3::Z).expect("non-zero direction"),
+        Launch::from_direction(
+            1.0,
+            NormalizedDirection::try_from_vec(Vec3::Z).expect("non-zero direction"),
+        ),
         Feet::from_value(distance),
         home_run,
         points,
@@ -124,7 +127,10 @@ fn app_with_pitch_in_flight() -> (bevy::app::App, u64) {
 }
 
 fn swing_and_snapshot(app: &mut bevy::app::App, fixed_step: u64) -> PresentationSnapshot {
-    app.world_mut().write_message(SwingRequested { fixed_step });
+    app.world_mut().write_message(SwingRequested {
+        fixed_step,
+        load_started_step: None,
+    });
     app.update();
     assert_eq!(state(app), RoundState::Result);
     app.world().resource::<PresentationSnapshot>().clone()
@@ -206,6 +212,7 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
         }
         app.world_mut().write_message(SwingRequested {
             fixed_step: contact,
+            load_started_step: None,
         });
         app.update();
         let snapshot = app.world().resource::<PresentationSnapshot>();
@@ -351,6 +358,7 @@ fn play_scripted_round(settings: PlayerSettings) -> PresentationSnapshot {
                 }
                 app.world_mut().write_message(SwingRequested {
                     fixed_step: contact,
+                    load_started_step: None,
                 });
                 app.update();
             }

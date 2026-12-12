@@ -614,6 +614,7 @@ mod tests {
         results_rows, spawn_screens,
     };
     use crate::app::{Outcome, PresentationSnapshot, SwingLogEntry};
+    use crate::game::hitting::LoadTiming;
     use crate::game::swing::TimingClass;
     use crate::presentation::theme::TimingKind;
     use crate::presentation::ui::UiScreen;
@@ -633,6 +634,11 @@ mod tests {
             },
             contact_offset: 0,
             swung: true,
+            hit_type: None,
+            zone: None,
+            load_timing: LoadTiming::None,
+            sweet_spot: false,
+            landing: None,
         }
     }
 

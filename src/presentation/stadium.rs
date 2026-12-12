@@ -13,6 +13,13 @@ const ARC_SEGMENTS: usize = 64;
 const BASE_PATH: f32 = 90.0 * SCENE_UNITS_PER_FOOT;
 const BASE_CORNER: f32 = BASE_PATH * std::f32::consts::FRAC_1_SQRT_2;
 const HOME: Vec3 = Vec3::new(0.0, 0.0, PITCH_CONTACT_POSITION.z);
+/// A right-handed batter stands in the +X box: looking out from home along +Z, +X is the
+/// third-base (left-field) side, so pulled hits go toward +X (spec 003 research R1).
+pub const BATTER_POSITION: Vec3 = Vec3::new(0.8, 0.93, -0.9);
+const _: () = assert!(
+    BATTER_POSITION.x > 0.0,
+    "the batter is right-handed (+X box)"
+);
 const MOUND: Vec3 = Vec3::new(0.0, 0.0, PITCH_RELEASE_POSITION.z);
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
@@ -227,7 +234,7 @@ pub fn spawn_stadium(
         StadiumPart::Batter,
         Mesh3d(meshes.add(Cuboid::new(0.5, 1.7, 0.5))),
         MeshMaterial3d(batter),
-        Transform::from_xyz(-0.8, 0.93, -0.9),
+        Transform::from_translation(BATTER_POSITION),
     ));
     commands.spawn((
         StadiumPart::Pitcher,

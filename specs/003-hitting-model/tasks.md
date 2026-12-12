@@ -41,15 +41,15 @@ batter. After this phase the game plays exactly as before, apart from the batter
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T003 [P] Add tests for `HitRng`: the same `(seed, pitch_number)` gives the same draws, different pitch numbers give independent streams, uniform draws stay in [0, 1), and normal draws have mean near 0 and deviation near 1 over 10,000 samples, in `src/game/hitting.rs`
-- [ ] T004 Implement `HitRng` (SplitMix64, `for_pitch(seed, pitch_number)`, `uniform()`, `normal()` by Box-Muller) per research R4 in `src/game/hitting.rs`
-- [ ] T005 [P] Add tests that a new `RoundSeed` is chosen on start and on restart, that two rounds in one session get different seeds, and that a test can set the seed, in `src/app.rs`
-- [ ] T006 Add `RoundSeed` (data-model.md `RoundSeed.0`) to `GameplaySession`, chosen in `apply_start_round_requests` and `apply_restart_requests` from `bevy::platform::time::Instant` elapsed time mixed with a session round counter, with a test hook to fix it, in `src/app.rs`
-- [ ] T007 Add `load_started_step: Option<u64>` to `SwingRequested` (data-model.md `SwingRequested.load_started_step`, including its validation rule), set it to `None` at every existing sender, in `src/game/mod.rs`, `src/presentation/input.rs`, `src/app.rs`, and `tests/round_flow.rs`
-- [ ] T008 Add `Contact` (data-model.md `Contact.offset`, `Contact.quality`, `Contact.in_ideal_band`, `Contact.forced_foul`) with a constructor from the contact step and window, plus unit tests for the window start, the ideal step, and both edges, in `src/game/hitting.rs`
-- [ ] T009 Add `HitType`, `FieldZone`, `LoadTiming`, and `Launch` types (data-model.md `HitType`, `FieldZone`, `LoadState`/`LoadTiming`, `Launch.*`) and widen `SwingResult` with the fields in data-model.md `SwingResult` (filled with today's values for now), keeping its invariants, in `src/game/swing.rs` and `src/game/hitting.rs`
-- [ ] T010 Widen `SwingLogEntry` with data-model.md `SwingLogEntry` fields (`hit_type`, `zone`, `load_timing`, `sweet_spot`, `landing`), copied from `SwingResult`, and update its tests, in `src/app.rs`
-- [ ] T011 [P] Move the batter to the right-handed (+X) batter's box per research R1, and update the camera test that checks the batter is in view, in `src/presentation/stadium.rs` and `src/presentation/camera.rs`
+- [X] T003 [P] Add tests for `HitRng`: the same `(seed, pitch_number)` gives the same draws, different pitch numbers give independent streams, uniform draws stay in [0, 1), and normal draws have mean near 0 and deviation near 1 over 10,000 samples, in `src/game/hitting.rs`
+- [X] T004 Implement `HitRng` (SplitMix64, `for_pitch(seed, pitch_number)`, `uniform()`, `normal()` by Box-Muller) per research R4 in `src/game/hitting.rs`
+- [X] T005 [P] Add tests that a new `RoundSeed` is chosen on start and on restart, that two rounds in one session get different seeds, and that a test can set the seed, in `src/app.rs`
+- [X] T006 Add `RoundSeed` (data-model.md `RoundSeed.0`) to `GameplaySession`, chosen in `apply_start_round_requests` and `apply_restart_requests` from `bevy::platform::time::Instant` elapsed time mixed with a session round counter, with a test hook to fix it, in `src/app.rs`
+- [X] T007 Add `load_started_step: Option<u64>` to `SwingRequested` (data-model.md `SwingRequested.load_started_step`, including its validation rule), set it to `None` at every existing sender, in `src/game/mod.rs`, `src/presentation/input.rs`, `src/app.rs`, and `tests/round_flow.rs`
+- [X] T008 Add `Contact` (data-model.md `Contact.offset`, `Contact.quality`, `Contact.in_ideal_band`, `Contact.forced_foul`) with a constructor from the contact step and window, plus unit tests for the window start, the ideal step, and both edges, in `src/game/hitting.rs`
+- [X] T009 Add `HitType`, `FieldZone`, `LoadTiming`, and `Launch` types (data-model.md `HitType`, `FieldZone`, `LoadState`/`LoadTiming`, `Launch.*`) and widen `SwingResult` with the fields in data-model.md `SwingResult` (filled with today's values for now), keeping its invariants, in `src/game/swing.rs` and `src/game/hitting.rs`
+- [X] T010 Widen `SwingLogEntry` with data-model.md `SwingLogEntry` fields (`hit_type`, `zone`, `load_timing`, `sweet_spot`, `landing`), copied from `SwingResult`, and update its tests, in `src/app.rs`
+- [X] T011 [P] Move the batter to the right-handed (+X) batter's box per research R1, and update the camera test that checks the batter is in view, in `src/presentation/stadium.rs` and `src/presentation/camera.rs`
 
 **Checkpoint**: All tests pass; the game plays as before with the batter in the other box.
 

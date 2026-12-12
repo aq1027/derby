@@ -166,7 +166,7 @@ mod tests {
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::swing::SwingResult;
     use crate::presentation::animation::flight_scene_position;
-    use crate::presentation::stadium::{StadiumPart, spawn_stadium};
+    use crate::presentation::stadium::{BATTER_POSITION, StadiumPart, spawn_stadium};
 
     #[test]
     fn reduced_motion_disables_camera_shake() {
@@ -224,6 +224,12 @@ mod tests {
                 "{viewport}: infield bounds {min} to {max}"
             );
 
+            let batter_body = clip_from_world.project_point3(BATTER_POSITION);
+            assert!(
+                batter_body.truncate().abs().cmple(Vec2::splat(0.985)).all(),
+                "{viewport}: the right-handed batter stays in view at {batter_body}"
+            );
+
             let batter = clip_from_world.project_point3(PITCH_CONTACT_POSITION);
             let pitcher = clip_from_world.project_point3(PITCH_RELEASE_POSITION);
             assert!(
@@ -247,7 +253,8 @@ mod tests {
     fn camera_tracks_a_home_run_without_losing_the_ball() {
         let hit = SwingResult::resolve(6, 72, 72, 57..=87);
         assert!(hit.is_home_run());
-        let (_, path) = simulate_flight(hit.launch_speed(), hit.launch_direction()).unwrap();
+        let (_, path) =
+            simulate_flight(hit.launch().exit_speed(), hit.launch().direction()).unwrap();
 
         for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(390.0, 844.0)] {
             let projection = viewport_projection(viewport);

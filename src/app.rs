@@ -1,4 +1,5 @@
 use bevy::asset::{AssetMetaCheck, RecursiveDependencyLoadState};
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::time::Fixed;
 
@@ -6,6 +7,7 @@ use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
     SuspendRequested, SwingRequested,
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
+    hitting::{FieldZone, HitType, LoadTiming, mix64},
     pitch::Pitch,
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
@@ -65,7 +67,7 @@ impl Outcome {
 }
 
 /// One resolved pitch of the current round, as shown in the results table and timing meter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwingLogEntry {
     pub pitch_number: u32,
     pub timing: TimingClass,
@@ -75,6 +77,14 @@ pub struct SwingLogEntry {
     pub contact_offset: i64,
     /// `false` when the pitch window expired without a swing.
     pub swung: bool,
+    /// `None` for a miss or no-swing.
+    pub hit_type: Option<HitType>,
+    /// `None` for a miss, no-swing, or foul.
+    pub zone: Option<FieldZone>,
+    pub load_timing: LoadTiming,
+    pub sweet_spot: bool,
+    /// First ground contact in the flight frame (feet), for the landing marker.
+    pub landing: Option<Vec3>,
 }
 
 impl SwingLogEntry {
@@ -87,12 +97,17 @@ impl SwingLogEntry {
             points: result.points(),
             contact_offset: result.contact_offset(),
             swung,
+            hit_type: result.hit_type(),
+            zone: result.zone(),
+            load_timing: result.load_timing(),
+            sweet_spot: result.sweet_spot(),
+            landing: result.landing(),
         }
     }
 }
 
 /// Rule-owned values for presentation; UI code never recalculates them.
-#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone, PartialEq)]
 pub struct PresentationSnapshot {
     /// The pitch being played or just played (1-10); 0 outside a round.
     pub pitch_number: u32,
@@ -172,9 +187,24 @@ pub enum BallPresentation {
     },
 }
 
+/// Seed of the current round's hitting randomness; the rules derive each pitch's stream from it.
+/// Chosen by the app on start and restart, never shown to the player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RoundSeed(pub u64);
+
+/// Test hook: when present, every round uses this seed instead of a time-mixed one.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedRoundSeed(pub u64);
+
 #[derive(Resource, Debug)]
 struct GameplaySession {
     round: Round,
+    // Read by the hitting model from T030; until then only the seed tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    round_seed: RoundSeed,
+    /// Rounds started or restarted this session; mixed into the seed so two never share one.
+    rounds_seeded: u64,
+    created_at: Instant,
     next_pitch_id: u64,
     record_submitted: bool,
     pitch: Option<Pitch>,
@@ -191,6 +221,9 @@ impl Default for GameplaySession {
     fn default() -> Self {
         Self {
             round: Round::new(),
+            round_seed: RoundSeed::default(),
+            rounds_seeded: 0,
+            created_at: Instant::now(),
             next_pitch_id: 1,
             record_submitted: false,
             pitch: None,
@@ -207,6 +240,21 @@ impl Default for GameplaySession {
 impl GameplaySession {
     fn begin_phase(&mut self, step: u64) {
         self.phase_started_step = step;
+    }
+
+    /// Chooses the seed for a round that is starting or restarting.
+    fn choose_round_seed(&mut self, fixed: Option<&FixedRoundSeed>) {
+        self.rounds_seeded += 1;
+        self.round_seed = match fixed {
+            Some(fixed) => RoundSeed(fixed.0),
+            None => {
+                let elapsed_nanos = self.created_at.elapsed().as_nanos() as u64;
+                // mix64 is a bijection, so distinct round counts give distinct seeds for one time.
+                RoundSeed(mix64(
+                    elapsed_nanos ^ mix64(self.rounds_seeded.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                ))
+            }
+        };
     }
 
     fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
@@ -538,7 +586,7 @@ fn record_result(
     let Some(pitch_id) = session.round.active_pitch() else {
         return false;
     };
-    let flight_path = simulate_flight(result.launch_speed(), result.launch_direction())
+    let flight_path = simulate_flight(result.launch().exit_speed(), result.launch().direction())
         .map(|(_, path)| path)
         .unwrap_or_default();
     if !session.round.record_result(result) {
@@ -595,6 +643,7 @@ fn apply_asset_loading_result(
 
 fn apply_start_round_requests(
     clock: Res<RuleClock>,
+    fixed_seed: Option<Res<FixedRoundSeed>>,
     mut initialization: ResMut<Initialization>,
     mut session: ResMut<GameplaySession>,
     mut ball: ResMut<BallPresentation>,
@@ -609,6 +658,7 @@ fn apply_start_round_requests(
         RoundState::Title | RoundState::Complete
     ) && session.round.start()
     {
+        session.choose_round_seed(fixed_seed.as_deref());
         session.swing_log.clear();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
@@ -641,6 +691,7 @@ fn apply_pause_requests(
 
 fn apply_restart_requests(
     clock: Res<RuleClock>,
+    fixed_seed: Option<Res<FixedRoundSeed>>,
     mut initialization: ResMut<Initialization>,
     mut session: ResMut<GameplaySession>,
     mut ball: ResMut<BallPresentation>,
@@ -651,6 +702,7 @@ fn apply_restart_requests(
     }
 
     if session.round.restart() {
+        session.choose_round_seed(fixed_seed.as_deref());
         session.swing_log.clear();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
@@ -770,12 +822,14 @@ mod tests {
     use bevy::app::{App, FixedUpdate};
 
     use super::{
-        AssetLoadOutcome, AssetsFailed, AssetsReady, GameplaySession, Initialization,
-        PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot, RetryLoading, RuleClock,
-        StartRound, build_app, combine_load_states, pitch_number,
+        AssetLoadOutcome, AssetsFailed, AssetsReady, FixedRoundSeed, GameplaySession,
+        Initialization, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
+        RetryLoading, RoundSeed, RuleClock, StartRound, SwingLogEntry, build_app,
+        combine_load_states, pitch_number,
     };
+    use crate::game::hitting::{FieldZone, LoadTiming};
     use crate::game::state::RoundState;
-    use crate::game::swing::TimingClass;
+    use crate::game::swing::{SwingResult, TimingClass};
     use crate::game::{PauseRequested, RestartRound, ReturnToTitle, SwingRequested};
 
     fn state(app: &App) -> RoundState {
@@ -814,6 +868,7 @@ mod tests {
             }
             app.world_mut().write_message(SwingRequested {
                 fixed_step: contact,
+                load_started_step: None,
             });
             app.update();
         } else {
@@ -934,6 +989,78 @@ mod tests {
         app.update();
         assert!(snapshot(&app).swing_log.is_empty());
         assert_eq!(snapshot(&app).pitch_number, 1);
+    }
+
+    #[test]
+    fn swing_log_entry_copies_the_hit_fields_from_the_result() {
+        let hit = SwingResult::resolve(1, 72, 72, 57..=87);
+        let entry = SwingLogEntry::new(3, &hit, true);
+        assert_eq!(entry.pitch_number, 3);
+        assert_eq!(entry.hit_type, hit.hit_type());
+        assert!(entry.hit_type.is_some());
+        assert_eq!(entry.zone, Some(FieldZone::Center));
+        assert_eq!(entry.load_timing, LoadTiming::None);
+        assert!(!entry.sweet_spot);
+        assert_eq!(entry.landing, hit.landing());
+        assert!(entry.landing.is_some());
+
+        let miss = SwingResult::resolve(2, 99, 72, 57..=87);
+        let entry = SwingLogEntry::new(4, &miss, false);
+        assert_eq!(entry.hit_type, None);
+        assert_eq!(entry.zone, None);
+        assert_eq!(entry.landing, None);
+    }
+
+    fn round_seed(app: &App) -> RoundSeed {
+        app.world().resource::<GameplaySession>().round_seed
+    }
+
+    #[test]
+    fn a_new_round_seed_is_chosen_on_start_and_restart() {
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        let before_start = round_seed(&app);
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let first = round_seed(&app);
+        assert_ne!(first, before_start, "starting a round chooses a seed");
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_eq!(state(&app), RoundState::Ready);
+        let restarted = round_seed(&app);
+        assert_ne!(restarted, first, "restarting chooses a new seed");
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let second_round = round_seed(&app);
+        assert_ne!(second_round, first);
+        assert_ne!(second_round, restarted);
+    }
+
+    #[test]
+    fn a_test_can_fix_the_round_seed() {
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(0xDEC0DE));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_eq!(round_seed(&app), RoundSeed(0xDEC0DE));
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_eq!(round_seed(&app), RoundSeed(0xDEC0DE));
     }
 
     #[test]

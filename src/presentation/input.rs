@@ -27,6 +27,7 @@ fn map_swing_input(
     if requested && initialization.state() == RoundState::PitchInFlight {
         swing_writer.write(SwingRequested {
             fixed_step: clock.step(),
+            load_started_step: None,
         });
     }
 }
