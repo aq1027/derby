@@ -194,27 +194,35 @@ viewports, and input method were not recorded. Theme Ballpark, size Medium.
 - [x] Results: score, home runs, longest hit, NEW BEST badge or best line, ten-row table, Play again
       and Title.
 
-## Spec 002 US3: Timing Meter Walkthrough (T040) - pending
+## Spec 002 US3: Timing Meter Walkthrough (T040) - passed
+
+Recorded 2026-12-12 by the project owner: Chrome 159 on Windows 10 over Remote Desktop, screen
+2560x1440 (browser viewport 2005x1305), Ballpark Scoreboard theme, Medium size; plus 960x540 and
+2560x1440 in the DevTools device toolbar. Swing input method not recorded; V toggled reduced motion.
+Every check below passed. The first attempt found that "Too late" never shows; the table and
+data-model.md were corrected (a late press reads as No swing) before this pass.
 
 Record browser, viewport, input method, theme (Ballpark), and size (Medium). The meter track runs
 EARLY (left) to LATE (right); the darker middle band is the ideal zone.
 
 | Swing | Callout headline | Meter marker | Meter label |
 |-------|------------------|--------------|-------------|
-| Well before the window | `MISS` | Bar pinned left of the track | Too early |
+| Soon after the release, well before the plate | `MISS` | Bar pinned left of the track | Too early |
 | Early inside the window | `EARLY` | Circle left of the band | Early |
 | At the plate | `IDEAL` or `HOME RUN!` | Diamond inside the band | Ideal |
 | Late inside the window | `LATE` | Square right of the band | Late |
-| After the window | `MISS` | Bar pinned right of the track | Too late |
-| No swing | `NO SWING` | No marker | No swing |
+| No swing, or a press after the ball passes | `NO SWING` | No marker | No swing |
+| A press before the pitcher releases | `NO SWING` | No marker | No swing |
 
-- [ ] Each row above matches; markers for a very early and a slightly early swing land in that order.
-- [ ] Nothing (callout or meter) shows in Ready or while the pitch is in flight.
-- [ ] The callout scales in quickly (at most 150 ms) and the contact flash matches the timing color.
-- [ ] Timing meter Off (until the Settings menu lands in US4, set `"timing_meter": false` in
-      `derby.settings`): the callout still shows, the meter does not.
-- [ ] Reduced motion on (V): the callout appears at once, with no scale-in.
-- [ ] The callout and meter do not cover the pitch path or the batter at 960x540 and 2560x1440.
+A late press can never show "Too late": the pitch expires unswung when the window ends, under the
+unchanged spec 001 rules (data-model.md TimingReading note).
+
+- [x] Each row above matches; markers for a very early and a slightly early swing land in that order.
+- [x] Nothing (callout or meter) shows in Ready or while the pitch is in flight.
+- [x] The callout scales in quickly (at most 150 ms) and the contact flash matches the timing color.
+- [x] Timing meter Off (Settings > Timing meter): the callout still shows, the meter does not.
+- [x] Reduced motion on (V): the callout appears at once, with no scale-in.
+- [x] The callout and meter do not cover the pitch path or the batter at 960x540 and 2560x1440.
 
 ## Spec 002 US4: Settings and Themes (T052) - pending
 

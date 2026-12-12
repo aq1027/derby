@@ -109,8 +109,17 @@ Pure function of a `SwingLogEntry` plus constant window bounds, used by the mete
 |---------|-----------|-----------------|
 | `NoSwing` | `!swung` | "No swing" label, no marker |
 | `OutsideEarly` | `swung` and offset < -15 | Marker pinned past the early edge, "Too early" |
-| `OutsideLate` | `swung` and offset > 15 | Marker pinned past the late edge, "Too late" |
+| `OutsideLate` | `swung` and offset > 15 | Marker pinned past the late edge, "Too late" (never reached in play; see note) |
 | `InWindow { position }` | otherwise | `position = offset / 15` in [-1, 1]; ideal band is |position| ≤ 0.4 |
+
+**Note (2026-12-12, T040 playtest)**: `OutsideLate` cannot occur under the spec 001 rules, which
+this feature does not change (SC-008). The pitch expires as an unswung Miss on the first step after
+the window ends (step 88), and swing input is read only while the pitch is in flight, so a press after
+the window never becomes a swing. A late swing therefore reads as `NoSwing` ("No swing", headline
+`NO SWING`). The variant stays as a total, defensive mapping of `contact_offset` and keeps its unit
+test; it needs no browser check. `OutsideEarly` is reachable: a swing after the pitch is released but
+before step 57 (the first ~0.47 s of the 0.6 s pitch). A press during Ready, before the release, is
+ignored, and that pitch also ends as `NoSwing`.
 
 ## PresentationSnapshot (revised)
 

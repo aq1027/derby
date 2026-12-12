@@ -145,7 +145,9 @@ use percentage widths with max-width tokens so Large at 960x540 still fits.
 **Decision**: The meter reads the rule-owned `SwingResult::contact_offset()` (fixed steps from ideal)
 plus the constant window bounds (start 57, ideal 72, end 87, ideal band ±6). Marker position =
 `clamp(offset / 15, -1, 1)`: -1 is the early edge, +1 the late edge. Swings outside the window render
-an "outside window" marker pinned beyond the edge. Pitches taken without a swing set a `swung = false`
+an "outside window" marker pinned beyond the edge. Only the early side occurs in play: after the
+window the pitch expires unswung, so a late press reads as "no swing" (see data-model.md
+TimingReading note, 2026-12-12). Pitches taken without a swing set a `swung = false`
 flag on the swing log entry and render the "no swing" state. The flag is recorded by `app.rs` where it
 already knows whether a result came from a swing request or window expiry, so `SwingResult` and the
 rules are untouched (FR-020).
