@@ -10,10 +10,11 @@
 //! pointer hit test ignores them and every click during a pitch stays a swing (FR-005).
 
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use super::roles::{
     FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
-    TextTone,
+    TextTone, text_color,
 };
 use super::{load_timing_text, outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
@@ -23,9 +24,10 @@ use crate::app::{
 use crate::game::hitting::{HitType, LoadState, PERFECT_BAND_STEPS};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, TouchZones};
 use crate::presentation::input::LoadControl;
 use crate::presentation::theme::{ActiveTheme, HudLayout, TimingKind, TypeSize, zones};
+use crate::presentation::touch::InputMode;
 
 /// Marks every HUD entity: display only, never a pointer target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1317,6 +1319,169 @@ pub fn update_load_gauge(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Touch zone labels (spec 006 US2, contracts/touch-ui.md `Zone labels`)
+
+/// Zone labels show at this share of the muted text tone's opacity.
+pub const ZONE_LABEL_OPACITY: f32 = 0.6;
+/// How long the zone labels take to fade out from the first pitch past the last shown one.
+pub const ZONE_LABEL_FADE_SECONDS: f32 = 0.5;
+/// Zone labels show for pitches 1 to this one.
+pub const ZONE_LABEL_PITCHES: u32 = 3;
+
+/// The full-width row holding both zone labels.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZoneLabelRoot;
+
+/// One zone caption; `left` is the half it sits in. Its text follows `TouchZones`.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZoneLabel {
+    pub left: bool,
+}
+
+/// The in-round states the labels can show in: before, during, and right after a pitch.
+fn zone_labels_can_show(state: RoundState) -> bool {
+    matches!(
+        state,
+        RoundState::Ready | RoundState::PitchInFlight | RoundState::Result
+    )
+}
+
+/// What the label in the left or right half reads.
+pub fn zone_label_text(left: bool, zones: TouchZones) -> &'static str {
+    let loads = match zones {
+        TouchZones::LeftLoads => left,
+        TouchZones::RightLoads => !left,
+    };
+    if loads { "Load" } else { "Swing" }
+}
+
+/// Seconds since the zone labels began fading (data-model.md `Zone label visibility`).
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct ZoneLabelFade {
+    pub elapsed: f32,
+}
+
+impl ZoneLabelFade {
+    /// Zero through pitch 3; counts up from the 4th pitch; held while paused; back to zero
+    /// outside a round.
+    pub fn advance(&mut self, state: RoundState, pitch: u32, delta: f32) {
+        if zone_labels_can_show(state) && pitch > ZONE_LABEL_PITCHES {
+            self.elapsed += delta;
+        } else if state != RoundState::Paused {
+            self.elapsed = 0.0;
+        }
+    }
+}
+
+/// The labels' share of the muted tone's opacity; 0 hides them. `touch_ui` is false while touch
+/// controls are off or the rotate overlay is up.
+pub fn zone_label_opacity(
+    touch_ui: bool,
+    state: RoundState,
+    pitch: u32,
+    fade_elapsed: f32,
+    reduced_motion: bool,
+) -> f32 {
+    if !touch_ui || !zone_labels_can_show(state) {
+        return 0.0;
+    }
+    if pitch <= ZONE_LABEL_PITCHES {
+        return ZONE_LABEL_OPACITY;
+    }
+    if reduced_motion {
+        return 0.0;
+    }
+    let left = 1.0 - (fade_elapsed / ZONE_LABEL_FADE_SECONDS).clamp(0.0, 1.0);
+    ZONE_LABEL_OPACITY * left
+}
+
+/// "Load" and "Swing", centred in each half, their lower edge on the load gauge row's lower edge.
+/// They sit beside the centred gauge, below the batter, the pitcher, and the pitch.
+pub fn spawn_zone_labels(mut commands: Commands) {
+    commands
+        .spawn((
+            HudElement,
+            ZoneLabelRoot,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Percent(zones::FULL - zones::METER_BOTTOM),
+                width: Val::Percent(zones::FULL),
+                flex_direction: FlexDirection::Row,
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for left in [true, false] {
+                row.spawn((
+                    HudElement,
+                    Node {
+                        width: Val::Percent(zones::HALF),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
+                ))
+                .with_child((
+                    HudElement,
+                    ZoneLabel { left },
+                    Text::new(zone_label_text(left, TouchZones::default())),
+                    TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body),
+                ));
+            }
+        });
+}
+
+/// Shows, names, and fades the zone labels. Runs after `restyle`, which paints the muted tone at
+/// full opacity; this sets the label's share of it.
+#[allow(clippy::too_many_arguments)]
+pub fn update_zone_labels(
+    initialization: Res<Initialization>,
+    snapshot: Res<PresentationSnapshot>,
+    settings: Res<PlayerSettings>,
+    system_motion: Option<Res<SystemMotionPreference>>,
+    mode: Option<Res<InputMode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    time: Res<Time>,
+    active: Res<ActiveTheme>,
+    mut fade: ResMut<ZoneLabelFade>,
+    mut roots: Query<&mut Visibility, With<ZoneLabelRoot>>,
+    mut labels: Query<(&ZoneLabel, &mut Text, &mut TextColor)>,
+) {
+    let state = initialization.state();
+    let pitch = snapshot.pitch_number;
+    fade.advance(state, pitch, time.delta_secs());
+
+    let mode = mode.as_deref().copied().unwrap_or_default();
+    let portrait = windows
+        .single()
+        .is_ok_and(|window| mode.portrait(window.size()));
+    let reduced_motion = settings
+        .effective_reduced_motion(system_motion.is_some_and(|pref| pref.prefers_reduced_motion));
+    let opacity = zone_label_opacity(
+        mode.touch_controls() && !portrait,
+        state,
+        pitch,
+        fade.elapsed,
+        reduced_motion,
+    );
+    for mut visibility in &mut roots {
+        set_visible(&mut visibility, opacity > 0.0);
+    }
+    if opacity <= 0.0 {
+        return;
+    }
+    let muted = text_color(active.tokens(), TextTone::Muted);
+    let color = TextColor(muted.with_alpha(muted.alpha() * opacity));
+    for (label, mut text, mut text_color) in &mut labels {
+        let value = zone_label_text(label.left, settings.touch_zones);
+        if text.0 != value {
+            text.0 = value.to_owned();
+        }
+        text_color.set_if_neq(color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
@@ -2253,5 +2418,243 @@ mod tests {
         app.update();
         assert_eq!(state(&app), RoundState::Paused);
         no_touch_piece_shows(&mut app, "the pause menu");
+    }
+
+    // --- Spec 006 US2: zone labels (T027) ---------------------------------------------------
+
+    use super::{
+        ZONE_LABEL_FADE_SECONDS, ZONE_LABEL_OPACITY, ZoneLabel, ZoneLabelFade, ZoneLabelRoot,
+        zone_label_opacity, zone_label_text,
+    };
+    use crate::platform::persistence::TouchZones;
+    use crate::presentation::touch::InputMode;
+    use crate::presentation::ui::roles::{TextTone as Tone, text_color};
+    use bevy::time::TimeUpdateStrategy;
+    use bevy::window::{PrimaryWindow, WindowResolution};
+
+    const IN_ROUND: [RoundState; 3] = [
+        RoundState::Ready,
+        RoundState::PitchInFlight,
+        RoundState::Result,
+    ];
+
+    #[test]
+    fn zone_labels_show_faintly_for_the_first_three_pitches_in_a_round() {
+        for pitch in 1..=3 {
+            for state in IN_ROUND {
+                let opacity = zone_label_opacity(true, state, pitch, 0.0, false);
+                assert_eq!(opacity, ZONE_LABEL_OPACITY, "pitch {pitch} {state:?}");
+                // Elapsed fade time never matters before the 4th pitch.
+                assert_eq!(zone_label_opacity(true, state, pitch, 9.0, true), opacity);
+            }
+        }
+        assert!((ZONE_LABEL_OPACITY - 0.6).abs() < 1e-6, "60% opacity");
+    }
+
+    #[test]
+    fn zone_labels_fade_over_half_a_second_from_the_fourth_pitch() {
+        assert!((ZONE_LABEL_FADE_SECONDS - 0.5).abs() < 1e-6);
+        let at = |elapsed: f32| zone_label_opacity(true, RoundState::Ready, 4, elapsed, false);
+        assert_eq!(at(0.0), ZONE_LABEL_OPACITY);
+        assert!((at(0.25) - ZONE_LABEL_OPACITY / 2.0).abs() < 1e-6);
+        assert_eq!(at(0.5), 0.0);
+        assert_eq!(at(3.0), 0.0);
+        for pitch in 4..=10 {
+            for state in IN_ROUND {
+                assert_eq!(
+                    zone_label_opacity(true, state, pitch, 0.0, true),
+                    0.0,
+                    "reduced motion hides them at once, pitch {pitch} {state:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zone_labels_hide_outside_a_round_and_without_touch_ui() {
+        for state in [
+            RoundState::Loading,
+            RoundState::LoadFailure,
+            RoundState::Title,
+            RoundState::Paused,
+            RoundState::Complete,
+        ] {
+            assert_eq!(
+                zone_label_opacity(true, state, 1, 0.0, false),
+                0.0,
+                "{state:?}"
+            );
+        }
+        for state in IN_ROUND {
+            assert_eq!(
+                zone_label_opacity(false, state, 1, 0.0, false),
+                0.0,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_fade_clock_restarts_before_the_fourth_pitch_and_holds_while_paused() {
+        let mut fade = ZoneLabelFade::default();
+        fade.advance(RoundState::Ready, 3, 0.2);
+        assert_eq!(fade.elapsed, 0.0, "pitches 1-3 keep it at zero");
+        fade.advance(RoundState::Ready, 4, 0.2);
+        fade.advance(RoundState::PitchInFlight, 4, 0.1);
+        assert!((fade.elapsed - 0.3).abs() < 1e-6);
+        fade.advance(RoundState::Paused, 4, 5.0);
+        assert!((fade.elapsed - 0.3).abs() < 1e-6, "held while paused");
+        fade.advance(RoundState::Title, 0, 0.1);
+        assert_eq!(fade.elapsed, 0.0, "a new round starts over");
+    }
+
+    #[test]
+    fn zone_label_sides_follow_the_touch_zones_setting() {
+        assert_eq!(zone_label_text(true, TouchZones::LeftLoads), "Load");
+        assert_eq!(zone_label_text(false, TouchZones::LeftLoads), "Swing");
+        assert_eq!(zone_label_text(true, TouchZones::RightLoads), "Swing");
+        assert_eq!(zone_label_text(false, TouchZones::RightLoads), "Load");
+    }
+
+    /// The whole UI on a phone held sideways (touch-primary), in a round.
+    fn phone_app(width: u32, height: u32, settings: PlayerSettings) -> App {
+        let mut app = build_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .add_message::<PlaySound>()
+            .add_plugins(GameplayUiPlugin)
+            .insert_resource(InputMode::new(true))
+            .insert_resource(settings);
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(width, height),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.update();
+        app
+    }
+
+    /// Each shown zone label: its text, whether it sits in the left half, and its alpha.
+    fn zone_labels(app: &mut App) -> Vec<(String, bool, f32)> {
+        let world = app.world_mut();
+        let labels: Vec<(Entity, ZoneLabel, String, f32)> = world
+            .query::<(Entity, &ZoneLabel, &Text, &TextColor)>()
+            .iter(world)
+            .map(|(entity, label, text, color)| (entity, *label, text.0.clone(), color.0.alpha()))
+            .collect();
+        let mut shown_labels: Vec<(String, bool, f32)> = labels
+            .into_iter()
+            .filter(|(entity, ..)| shown(world, *entity))
+            .map(|(_, label, text, alpha)| (text, label.left, alpha))
+            .collect();
+        shown_labels.sort_by_key(|(_, left, _)| !*left);
+        shown_labels
+    }
+
+    fn muted_alpha(app: &App) -> f32 {
+        text_color(app.world().resource::<ActiveTheme>().tokens(), Tone::Muted).alpha()
+    }
+
+    fn to_next_ready(app: &mut App) {
+        while state(app) == RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        while state(app) != RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+    }
+
+    #[test]
+    fn on_a_phone_the_zone_labels_show_in_each_half_then_fade_from_pitch_four() {
+        let mut app = phone_app(844, 390, PlayerSettings::default());
+        assert_eq!(state(&app), RoundState::Ready);
+        let faint = ZONE_LABEL_OPACITY * muted_alpha(&app);
+        for pitch in 1..=3 {
+            let labels = zone_labels(&mut app);
+            assert_eq!(labels.len(), 2, "pitch {pitch}");
+            assert_eq!((labels[0].0.as_str(), labels[0].1), ("Load", true));
+            assert_eq!((labels[1].0.as_str(), labels[1].1), ("Swing", false));
+            for (text, _, alpha) in &labels {
+                assert!((alpha - faint).abs() < 1e-3, "{text} at pitch {pitch}");
+            }
+            to_next_ready(&mut app);
+        }
+        assert_eq!(
+            app.world().resource::<PresentationSnapshot>().pitch_number,
+            4
+        );
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(100),
+        ));
+        app.update();
+        let fading = zone_labels(&mut app);
+        assert_eq!(fading.len(), 2, "still fading");
+        assert!(fading.iter().all(|(_, _, alpha)| *alpha < faint));
+        for _ in 0..6 {
+            app.update();
+        }
+        assert!(zone_labels(&mut app).is_empty(), "gone after 0.5 s");
+    }
+
+    #[test]
+    fn with_reduced_motion_the_zone_labels_vanish_at_once_on_pitch_four() {
+        let settings = PlayerSettings {
+            reduced_motion: Some(true),
+            ..PlayerSettings::default()
+        };
+        let mut app = phone_app(844, 390, settings);
+        assert_eq!(zone_labels(&mut app).len(), 2);
+        for _ in 1..=3 {
+            to_next_ready(&mut app);
+        }
+        assert!(zone_labels(&mut app).is_empty());
+    }
+
+    #[test]
+    fn right_loads_swaps_the_zone_labels() {
+        let settings = PlayerSettings {
+            touch_zones: TouchZones::RightLoads,
+            ..PlayerSettings::default()
+        };
+        let mut app = phone_app(844, 390, settings);
+        let labels = zone_labels(&mut app);
+        assert_eq!((labels[0].0.as_str(), labels[0].1), ("Swing", true));
+        assert_eq!((labels[1].0.as_str(), labels[1].1), ("Load", false));
+    }
+
+    #[test]
+    fn zone_labels_hide_on_the_title_the_pause_menu_and_in_portrait() {
+        let mut app = phone_app(844, 390, PlayerSettings::default());
+        assert_eq!(zone_labels(&mut app).len(), 2);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        assert!(zone_labels(&mut app).is_empty(), "paused");
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Title);
+        assert!(zone_labels(&mut app).is_empty(), "title");
+
+        let mut app = phone_app(390, 844, PlayerSettings::default());
+        assert!(zone_labels(&mut app).is_empty(), "portrait");
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<(), With<ZoneLabelRoot>>()
+                .iter(world)
+                .count(),
+            1
+        );
     }
 }
