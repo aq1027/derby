@@ -566,9 +566,10 @@ pub const BAT_TOP_HAND: f32 = 0.14;
 
 /// Elbow bend directions (spine frame, `[left, right]`) through the swing: both elbows down.
 pub const SWING_ELBOWS: [Vec3; 2] = [Vec3::new(0.4, -1.0, -0.3), Vec3::new(-0.4, -1.0, -0.3)];
-/// Elbow bend directions in the stance and the load: the front (left) elbow down across the
-/// chest, the back (right) elbow raised and pointing back toward the catcher.
-pub const LOAD_ELBOWS: [Vec3; 2] = [Vec3::new(0.2, -1.0, 0.35), Vec3::new(-1.0, 0.05, -0.25)];
+/// Elbow bend directions in the stance and the load, in the figure's axes (x toward the
+/// pitcher, y up, z toward the plate), `[left, right]`: the front (left) elbow down in front
+/// of the chest, the back (right) elbow cocked straight back toward the backstop and up.
+pub const LOAD_ELBOWS: [Vec3; 2] = [Vec3::new(0.0, -1.0, 0.25), Vec3::new(-1.0, 0.8, 0.3)];
 
 /// Puts both hands on the bat, the left by the knob and the right just above it, each elbow
 /// bending toward its hint (spine frame, `[left, right]`).
@@ -593,10 +594,11 @@ fn settle_batter(mut pose: Pose) -> Pose {
     pose
 }
 
-/// `settle_batter` for the stance and the load, with the back elbow up.
+/// `settle_batter` for the stance and the load, with the back elbow cocked back.
 fn settle_load(mut pose: Pose) -> Pose {
     plant_feet(&mut pose);
-    grip_bat_with(&mut pose, LOAD_ELBOWS);
+    let spine = forward_kinematics(Transform::IDENTITY, &pose)[Joint::Spine.index()].rotation;
+    grip_bat_with(&mut pose, LOAD_ELBOWS.map(|hint| spine.inverse() * hint));
     pose
 }
 
@@ -616,9 +618,10 @@ struct BatterKey {
     pelvis_turn: f32,
     spine_turn: f32,
     lean: f32,
-    /// The knob, in the spine's frame.
-    grip: Vec3,
-    /// The bat's direction, in the spine's frame.
+    /// The knob, from the back (right) shoulder, in the figure's axes (x toward the pitcher,
+    /// y up, z toward the plate).
+    knob: Vec3,
+    /// The bat's direction, in the figure's axes.
     bat: Vec3,
 }
 
@@ -634,8 +637,11 @@ impl BatterKey {
             Joint::Neck,
             turn(BATTER_HEAD_TO_PITCHER - self.pelvis_turn - self.spine_turn) * lean(-8.0),
         );
-        pose.grip = self.grip;
-        pose.set(Joint::Grip, aim_bat(self.bat));
+        let joints = forward_kinematics(Transform::IDENTITY, &pose);
+        let spine = joints[Joint::Spine.index()];
+        let knob = joints[Joint::ShoulderR.index()].translation + self.knob;
+        pose.grip = spine.rotation.inverse() * (knob - spine.translation);
+        pose.set(Joint::Grip, aim_bat(spine.rotation.inverse() * self.bat));
         settle_load(pose)
     }
 }
@@ -647,10 +653,10 @@ pub fn batter_stance() -> Pose {
         root: Vec3::new(0.0, -0.08, 0.0),
         feet: BATTER_STANCE_FEET,
         pelvis_turn: -10.0,
-        spine_turn: -10.0,
+        spine_turn: -18.0,
         lean: 14.0,
-        grip: Vec3::new(-0.20, 0.42, 0.24),
-        bat: Vec3::new(0.38, 0.90, 0.0),
+        knob: Vec3::new(-0.06, -0.02, 0.12),
+        bat: Vec3::new(0.38, 0.86, -0.36),
     }
     .pose()
 }
@@ -891,8 +897,8 @@ pub fn batter_coil() -> Pose {
         pelvis_turn: -25.0,
         spine_turn: -20.0,
         lean: 14.0,
-        grip: Vec3::new(-0.28, 0.46, 0.22),
-        bat: Vec3::new(0.48, 0.86, -0.02),
+        knob: Vec3::new(-0.08, 0.02, 0.12),
+        bat: Vec3::new(0.50, 0.80, -0.32),
     }
     .pose()
 }
@@ -905,8 +911,8 @@ pub fn batter_sag() -> Pose {
         pelvis_turn: -5.0,
         spine_turn: 0.0,
         lean: 8.0,
-        grip: Vec3::new(-0.12, 0.32, 0.26),
-        bat: Vec3::new(0.10, 0.97, 0.05),
+        knob: Vec3::new(0.0, -0.14, 0.14),
+        bat: Vec3::new(0.18, 0.92, -0.34),
     }
     .pose()
 }
@@ -2525,13 +2531,17 @@ mod tests {
             );
             let elbow = joints[Joint::ElbowR.index()].translation;
             let shoulder = joints[Joint::ShoulderR.index()].translation;
+            let upper_arm = (elbow - shoulder).normalize();
+            assert!(upper_arm.y > -0.2, "{context}: the back elbow is up");
             assert!(
-                elbow.y > shoulder.y - 0.1,
-                "{context}: the back elbow is up"
+                upper_arm.x < -0.7,
+                "{context}: and cocked back toward the backstop"
             );
+            let front = joints[Joint::ShoulderL.index()].translation;
+            let bottom_hand = bat_point(&joints, BAT_BOTTOM_HAND);
             assert!(
-                elbow.x < shoulder.x,
-                "{context}: and back toward the catcher"
+                front.distance(bottom_hand) < UPPER_ARM_LENGTH + HAND_REACH - 0.03,
+                "{context}: the front arm is bent across the chest, not stretched"
             );
         }
     }
