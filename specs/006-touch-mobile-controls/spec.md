@@ -19,6 +19,20 @@
   "rotate your device" message, and a round in progress pauses.
 - Q: Which devices are supported and validated? → A: Android phones and tablets in Chrome, and iPhone and
   iPad in Safari. Each is tested before release.
+- Q: If the left thumb is already resting on the load zone when the next pitch gets ready, does that count
+  as a load? → A: No, the same as a Shift press held from before the pitch is ready. The player lifts and
+  touches the load zone again after the pitch is ready. One rule for every input; spec 007 may revisit it
+  for all inputs together.
+- Q: When do the touch controls (pause control, zone labels, touch wording) first appear? → A: From the
+  start on phones and tablets, whose main input is touch. A computer with a touchscreen shows them after
+  its first touch. A keyboard-and-mouse computer never shows them.
+- Q: How big is the load zone compared with the swing zone? → A: Half and half: the screen is split down
+  the middle, the left half loads and the right half swings.
+- Q: Should there be a setting to swap the zones? → A: Yes. A "Touch zones" row in Settings switches
+  between "Left loads" (the default) and "Right loads". It is saved like the other settings and shown only
+  while the touch controls are shown.
+- Q: How long do the touch zones stay marked during a round? → A: Faint "Load" and "Swing" labels show at
+  the start of each round and fade out after the first 3 pitches.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -28,7 +42,7 @@ A player opens the game in their phone's browser. They tap Start, tap the screen
 10 pitches, see their results, and tap to play again, all without a keyboard or mouse. The game fills the
 screen, the browser does not zoom, scroll, select text, or open menus while they play, and every swing
 shows on screen as quickly as a keyboard swing does on a computer. The phone is held sideways (landscape):
-the right thumb swings and the left thumb loads (US2).
+by default the right thumb swings and the left thumb loads (US2).
 
 **Why this priority**: Today the game cannot be played at all without a keyboard or mouse. A full touch
 round is the smallest slice that makes the game playable on a phone, so it is the MVP.
@@ -41,7 +55,7 @@ page never zooms, scrolls or shows a browser menu.
 
 1. **Given** the title screen on a phone, **When** the player taps Start, **Then** a round begins, and that
    tap does not also count as a swing.
-2. **Given** a pitch in flight, **When** the player touches the swing zone (the right side of the screen), **Then** the batter swings and the
+2. **Given** a pitch in flight, **When** the player touches the swing zone (the right half of the screen by default), **Then** the batter swings and the
    swing is judged on the moment the touch is made, by the same timing rules as a Space press or click.
 3. **Given** a round in progress, **When** the player taps quickly, holds a finger still, or touches with two
    fingers, **Then** the page does not zoom, scroll, refresh, select text, or open a browser menu.
@@ -59,9 +73,11 @@ load rules, and its Load column reads the same values (None, Late, Full, Early).
 
 The gesture uses two thumbs and two zones, like Shift plus Space. The player holds their left thumb on the
 load zone (the left side of the screen) to load, and touches the swing zone (the right side) with their
-right thumb to swing. A swing with nothing on the load zone is an unloaded swing, and touching the load
-zone alone never swings. On a touch device, the two zones are marked lightly on screen so a new player can
-find them, without hiding the pitch.
+right thumb to swing. A Touch zones setting swaps the two sides for players who prefer to load with the
+right thumb. A swing with nothing on the load zone is an unloaded swing, and touching the load
+zone alone never swings. On a touch device, faint "Load" and "Swing" labels mark the two zones at the start
+of each round and fade out after the first 3 pitches, so a new player can find them without the marks
+covering the field for the whole round.
 
 **Why this priority**: The load is a core hitting choice from specs 003 and 004, and the sweet spot needs a
 full load. Without it, touch players can never reach the best hits, so touch play would be a weaker game
@@ -84,6 +100,9 @@ same timings as on PC.
    **Then** the load ends, as releasing Shift does.
 6. **Given** no thumb on the load zone, **When** the player touches the swing zone during a pitch, **Then**
    the swing is unloaded, and its Load column reads None.
+7. **Given** a thumb resting on the load zone from before the next pitch is ready, **When** the pitch
+   becomes ready and the player swings without lifting it, **Then** no load is gauged and the swing's Load
+   column reads None; lifting and touching the load zone again after the pitch is ready starts a load.
 
 ---
 
@@ -114,6 +133,9 @@ tapping.
    by mistake.
 4. **Given** the title screen or pause menu on a touch device, **When** the controls list is shown, **Then**
    it describes the touch controls rather than keys only.
+5. **Given** the Settings panel on a touch device, **When** the player changes Touch zones to "Right loads",
+   **Then** the right half loads and the left half swings from the next round or resume, the choice is
+   kept after a reload, and Restore defaults sets it back to "Left loads".
 
 ---
 
@@ -177,13 +199,16 @@ play a round full screen; then turn on airplane mode, open it again, and play an
   never starts a load.
 - **Both zones touched on the same moment** counts as an unloaded swing, the same as Shift and Space
   pressed together (spec 003 rule).
-- **A touch that starts before the next pitch is ready** behaves the same as a Shift press held from
-  before the pitch is ready: it does not start a load (spec 003 rule; spec 007 may change this).
+- **A thumb resting on the load zone from before the next pitch is ready** behaves the same as a Shift
+  press held from before the pitch is ready: it never starts a load, however long it stays down. Only a
+  touch that starts after the pitch is ready loads (spec 003 rule; spec 007 may change it for all inputs).
 - **Touch cancelled by the system** (incoming call, notification pull-down, the browser taking the
   gesture) ends any load with no swing.
 - **Rotating to portrait**: the game shows a "rotate your device" message instead of the game, and a round
   in progress pauses (ending any load). Rotating back to landscape shows the pause menu, and the player
   resumes by tapping.
+- **Swapping the zones while paused**: the new sides apply when play resumes; any load in progress
+  already ended when the round paused.
 - **Opening the game in portrait** shows the rotate message until the phone is turned sideways.
 - **Small screens and notches**: the scoreboard, controls reminder, load gauge and on-screen controls stay
   inside the visible, unobstructed area (clear of notches, rounded corners and the home indicator).
@@ -191,9 +216,11 @@ play a round full screen; then turn on airplane mode, open it again, and play an
   needing a scroll.
 - **Sound on mobile**: phones only allow sound after the player touches the page; sound starts with the
   first tap, and nothing breaks if it is blocked.
-- **Mixed input on one device**: touch controls appear once touch is used; if the player then uses only
-  keyboard and mouse, PC controls keep working (the touch controls may stay shown for the rest of the
-  visit).
+- **Mixed input on one device**: on a computer with a touchscreen, touch controls appear after the first
+  touch; if the player then uses only keyboard and mouse, PC controls keep working (the touch controls stay
+  shown for the rest of the visit).
+- **A phone or tablet with a keyboard or mouse attached** still shows the touch controls from the start,
+  and its keyboard and mouse work as on PC.
 - **A slow phone**: if the phone cannot keep up, swings are still judged on when the touch happened, not
   on when the frame was drawn.
 
@@ -207,13 +234,21 @@ play a round full screen; then turn on airplane mode, open it again, and play an
   return to title) using touch alone.
 - **FR-002**: A touch swing MUST be judged by the same timing, contact and scoring rules as a keyboard or
   mouse swing, using the moment of the touch as the swing time.
-- **FR-003**: In landscape on a touch device, the left side of the screen MUST be the load zone and the right
-  side the swing zone. A touch held on the load zone MUST load the swing and follow the same load rules,
+- **FR-003**: In landscape on a touch device, the screen MUST be split down the middle into a load zone and a
+  swing zone. By default the left half is the load zone and the right half the swing zone; the Touch zones
+  setting (FR-003d) swaps them. A touch held on the load zone MUST load the swing and follow the same load rules,
   timings and gauge as a Shift or right-button load, and a touch on the swing zone MUST swing.
 - **FR-003a**: A touch MUST belong to the zone where it started for as long as it lasts. Touching the load
   zone MUST never swing, and lifting the load thumb MUST end the load, as releasing Shift does.
-- **FR-003b**: On a touch device, the two zones MUST be marked on screen during a round, lightly enough that
-  the batter, pitcher and pitch stay clearly visible.
+- **FR-003b**: Only a load-zone touch that starts while the next pitch is ready or in flight MUST start a
+  load, the same rule as a Shift press; a touch already down before then MUST NOT load until it is lifted
+  and made again.
+- **FR-003c**: On a touch device, faint "Load" and "Swing" labels MUST mark the two zones from the start of
+  each round and fade out after the first 3 pitches of that round. They MUST never hide the batter, pitcher
+  or pitch, and with reduced motion they disappear without a fade.
+- **FR-003d**: Settings MUST have a "Touch zones" row with the values "Left loads" (default) and "Right
+  loads". It MUST be saved and restored like the other settings, reset to "Left loads" by Restore defaults,
+  and shown only while the touch controls are shown (FR-018), so the PC Settings panel is unchanged.
 - **FR-004**: A touch that is cancelled by the system MUST end any load in progress without swinging.
 - **FR-005**: Only one swing MUST count per pitch, however many fingers touch the screen.
 - **FR-006**: A tap that starts, resumes, or restarts play, or that lands on a control, MUST NOT also count
@@ -247,8 +282,10 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 **PC play unchanged**
 
 - **FR-017**: All keyboard and mouse controls MUST keep working exactly as in spec 005.
-- **FR-018**: Touch-only elements (such as the on-screen pause control, the zone markings and touch wording) MUST NOT be shown
-  until touch input is used, so a keyboard-and-mouse player sees the same screens as before.
+- **FR-018**: Touch-only elements (the on-screen pause control, the zone labels and touch wording) MUST be
+  shown from the start on devices whose main input is touch (phones and tablets). On other devices they
+  MUST appear only after the first touch in a visit, so a keyboard-and-mouse player sees the same screens
+  as before.
 - **FR-019**: On a device with both touch and keyboard or mouse, all of them MUST work in the same visit,
   and none may disable the others.
 - **FR-020**: For the same inputs, game results MUST be identical to those before this feature (the fixed
@@ -268,10 +305,12 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 
 - **Touch input**: a finger touching the screen; has a start moment, an optional end or cancel moment, and
   where it started: on a control, in the load zone, or in the swing zone.
-- **Touch zones**: the load zone (left side) and the swing zone (right side) of the play area during a
-  round, on touch devices only.
-- **Input mode**: whether touch input has been used in this visit, which decides whether touch-only
-  controls and wording are shown. It is not saved between visits.
+- **Touch zones**: the load zone and the swing zone, the two halves of the play area during a round, on
+  touch devices only (left loads and right swings unless the Touch zones setting swaps them).
+- **Touch zone side**: a saved player setting, "Left loads" or "Right loads", that decides which half of
+  the screen is the load zone. It is kept with the other player settings and defaults to "Left loads".
+- **Input mode**: whether touch-only controls and wording are shown: on from the start when the device's
+  main input is touch, otherwise turned on by the first touch in a visit. It is not saved between visits.
 
 ## Success Criteria *(mandatory)*
 
@@ -302,16 +341,14 @@ play a round full screen; then turn on airplane mode, open it again, and play an
   devices may work but are not tested.
 - The swing is judged on the moment the swing-zone touch starts, recorded on the same rule clock as keyboard
   input, not on when the frame is drawn.
-- The zones split the screen at its middle, with the load zone on the left and the swing zone on the right.
-  There is no setting to swap them (for example for left-handed players) in this spec.
+- Swapping the zones changes only which thumb loads and swings; the batter stays right-handed.
 - On-screen controls such as the pause control sit outside both zones' active area, or take priority over
   them, so tapping a control never loads or swings.
 - Tablets follow the same rules, zones and landscape-only rule as phones, scaled to their larger screen; there is no separate
   tablet layout.
 - The interface size setting (spec 002) still applies on touch devices, and its default is chosen so
   controls meet the minimum touch size.
-- Touch-only controls appear once touch is used in a visit and are not saved; there is no setting to force
-  them on or off.
+- The input mode is not saved, and there is no setting to force the touch controls on or off.
 - Gamepads, on-screen keyboards, haptic feedback (vibration), and swipe gestures for menus are out of
   scope.
 - The load rules themselves do not change here; spec 007 (the load timing tradeoff) builds on whatever
