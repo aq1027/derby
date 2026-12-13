@@ -4,7 +4,9 @@
 
 **Created**: 2026-12-12
 
-**Status**: Draft
+**Status**: Complete (2026-12-13; all tasks done, release gates pass, and the owner's browser checks
+and playtest are recorded in `tests/browser-smoke.md`. The playtest's one critique, some balls looking
+"pinball" fast, is a follow-up: a physics-grounded flight trial on its own branch)
 
 **Input**: User description: "Make the hitting much better. Late and early hits seem to land in the same spot; we want hits up the line, center field, right center, and left center, with more trajectory. Add more randomness to the hitting: grounders, hard line drives, pop flies. Maybe a load option: loading gives more power and more chance of a pop-up, grounder, or hard liner; not loading gives a safer fly ball with less distance. Give the ball some physics, such as curving foul pop flies and line drives: not the most complicated thing, but a somewhat real, arcade-style trajectory system we can build on. (Player models with arms, throwing and hitting animations, and a catcher-view camera with a transition on contact are planned as later features.)"
 

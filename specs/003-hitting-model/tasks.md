@@ -196,7 +196,7 @@ themes.
 - [X] T054 Measure `.wasm` and audio growth against the T001 baseline and record it against the 2% budget in `specs/003-hitting-model/quickstart.md` (SC-010)
 - [X] T055 Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself and record frame rate and swing latency in `tests/browser-smoke.md` (SC-010)
 - [X] T056 Run a short playtest for SC-009 (do hits feel more varied; can players say where early and late swings go) and record it in `tests/browser-smoke.md`
-- [ ] T057 Set the spec status to Complete after the gates pass in `specs/003-hitting-model/spec.md`
+- [X] T057 Set the spec status to Complete after the gates pass in `specs/003-hitting-model/spec.md`
 
 ---
 
