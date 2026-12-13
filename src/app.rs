@@ -7,7 +7,7 @@ use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
     SuspendRequested, SwingRequested,
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
-    hitting::{FieldZone, HitType, LoadTiming, mix64},
+    hitting::{FieldZone, HitType, LoadState, LoadTiming, mix64},
     pitch::Pitch,
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
@@ -758,9 +758,12 @@ fn resolve_swing_requests(
         let contact_step = swing.fixed_step.saturating_sub(launch_step);
         // Out-of-window swings are not recorded on the pitch but still resolve as a single Miss.
         pitch.try_swing(contact_step);
-        let result = SwingResult::resolve(
+        // The load is timed on the rule clock, so it may have started before the pitch.
+        let load = LoadState::at(swing.fixed_step, swing.valid_load_start());
+        let result = SwingResult::resolve_loaded(
             pitch_number,
             contact_step,
+            load,
             pitch.ideal_contact_step(),
             pitch.valid_window().clone(),
             seed,
@@ -1085,6 +1088,52 @@ mod tests {
         app.world_mut().write_message(RestartRound);
         app.update();
         assert_eq!(round_seed(&app), RoundSeed(0xDEC0DE));
+    }
+
+    #[test]
+    fn a_load_timed_on_the_rule_clock_reaches_the_swing_log() {
+        let mut app = started_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let contact = app.world().resource::<RuleClock>().step() + PITCH_IDEAL_CONTACT_STEP;
+        while app.world().resource::<RuleClock>().step() < contact {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        // Held for 60 steps, so it went down before the pitch was released: a full load.
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: contact,
+            load_started_step: Some(contact - 60),
+        });
+        app.update();
+
+        let entry = snapshot(&app).last_result.expect("the swing resolved");
+        assert_eq!(entry.load_timing, LoadTiming::Full);
+        assert!(entry.sweet_spot, "an ideal swing with a full load");
+    }
+
+    #[test]
+    fn a_load_held_through_the_window_is_a_no_swing() {
+        use bevy::input::{ButtonInput, keyboard::KeyCode, mouse::MouseButton};
+
+        let mut app = started_app();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_plugins(crate::presentation::input::GameplayInputPlugin);
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.update();
+        let load = *app
+            .world()
+            .resource::<crate::presentation::input::LoadControl>();
+        assert!(load.started_step().is_some(), "the load is held");
+        for _ in 0..=PITCH_WINDOW_END {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(state(&app), RoundState::Result);
+        let entry = snapshot(&app).last_result.expect("the pitch expired");
+        assert!(!entry.swung, "loading is never a swing");
     }
 
     #[test]

@@ -4,7 +4,7 @@ use bevy::math::Vec3;
 
 use super::Feet;
 use super::ball_flight::{Flight, simulate_flight};
-use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadTiming};
+use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadState, LoadTiming};
 use super::scoring::calculate_points;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +91,50 @@ impl SwingResult {
         self
     }
 
-    /// Resolves a swing. `pitch_number` (1 to 10 within the round) and the round `seed` choose
-    /// the pitch's random stream, so the same inputs always give the same result.
+    /// Resolves an unloaded swing; see `resolve_loaded`.
     pub fn resolve(
         pitch_number: u64,
         contact_step: u64,
+        ideal_contact_step: u64,
+        valid_window: RangeInclusive<u64>,
+        seed: u64,
+    ) -> Self {
+        Self::resolve_loaded(
+            pitch_number,
+            contact_step,
+            LoadState::None,
+            ideal_contact_step,
+            valid_window,
+            seed,
+        )
+    }
+
+    /// Resolves a swing with the load state it carried. `pitch_number` (1 to 10 within the
+    /// round) and the round `seed` choose the pitch's random stream, so the same inputs always
+    /// give the same result.
+    pub fn resolve_loaded(
+        pitch_number: u64,
+        contact_step: u64,
+        load: LoadState,
+        ideal_contact_step: u64,
+        valid_window: RangeInclusive<u64>,
+        seed: u64,
+    ) -> Self {
+        Self::resolve_contact(
+            pitch_number,
+            contact_step,
+            load,
+            ideal_contact_step,
+            valid_window,
+            seed,
+        )
+        .with_load_timing(load.timing())
+    }
+
+    fn resolve_contact(
+        pitch_number: u64,
+        contact_step: u64,
+        load: LoadState,
         ideal_contact_step: u64,
         valid_window: RangeInclusive<u64>,
         seed: u64,
@@ -123,7 +162,7 @@ impl SwingResult {
         };
 
         let mut rng = HitRng::for_pitch(seed, pitch_number);
-        let launch = hitting::launch(&contact, &mut rng);
+        let launch = hitting::launch(&contact, load, &mut rng);
         let Some(flight) = simulate_flight(&launch) else {
             return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0);
         };

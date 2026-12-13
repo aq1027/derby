@@ -32,7 +32,7 @@ validated by the seeded tests below.
 | `V_FLOOR`, `V_TOP` | 70, 140 ft/s | Unloaded exit speed at quality 0 and 1 |
 | `LOAD_POWER_GAIN` | 0.18 | Full-load exit speed multiplier minus 1 |
 | `LAUNCH_MEAN_DEG` | 30 | Unloaded mean launch angle |
-| `LOAD_LAUNCH_DROP_DEG` | 10 | Mean launch drop at full load power |
+| `LOAD_LAUNCH_DROP_DEG` | 6 (was 10; US3 tuning, research R6) | Mean launch drop at full load power |
 | `LAUNCH_SD_BASE_DEG` | 6 | Launch deviation at perfect contact |
 | `LAUNCH_SD_MISHIT_DEG` | 18 unloaded, 24 loaded | Extra deviation at quality 0 |
 | `LAUNCH_SD_MISLOAD_DEG` | 12 | Extra deviation at load quality 0 |

@@ -53,7 +53,7 @@ where it goes" lesson); a lookup table per timing class (the current problem).
   × q^1.3`, then multiplied by the load power (R6), with ±3% jitter. Starting values: `V_FLOOR = 70`,
   `V_TOP = 140` unloaded; a full load multiplies by 1.18 (about 165 ft/s, roughly 112 mph).
 - **Launch angle** (degrees above horizontal): `α = μ + σ × z`, with `z` a standard normal draw from
-  the round stream (R4). Unloaded: `μ = 30°`, `σ = 6° + 18° × (1 - q)`. Loaded: `μ = 30° - 10° × power`,
+  the round stream (R4). Unloaded: `μ = 30°`, `σ = 6° + 18° × (1 - q)`. Loaded: `μ = 30° - 6° × power` (10° before US3 tuning, see R6),
   `σ = 6° + 24° × (1 - q) + 12° × (1 - load_quality)`. Poor contact therefore spreads both ways, into
   grounders (topped) and pop-ups (under the ball). Clamped to -20° to 80°.
 - **Hit type** by launch angle, using the common broadcast thresholds: grounder below 10°, line drive
@@ -142,6 +142,15 @@ uses exit speed at 97% to 100% of the loaded top speed and a launch angle drawn 
 The load may start any time from the Ready state onward. Releasing the control clears the recorded
 step (a later swing is unloaded). Pausing clears it. Only `just_pressed` starts a load, so key repeat
 never restarts it.
+
+**Tuning result** (US3, `report_distribution` and the SC-005 to SC-007 tests): with the R3 starting
+drop of 10°, a nearly full building load (41 steps) still homered only 65% of the time on ideal
+swings, against 63% unloaded, because its mean launch fell to about 20°; mistimed-load rounds averaged
+5.95 home runs, below the 6.3 of unloaded rounds, so SC-007's "in between" failed. `LOAD_LAUNCH_DROP_DEG`
+is now 6°: mistimed loads average 6.66 home runs per round, between unloaded (6.3) and sweet-spot
+rounds (9.995), and a mistimed load still tops or pops up the ball at least 1.5 times as often as an
+unloaded swing (SC-005). A drop of 4° also passed; 6° is the smaller change. The sweet spot's 165 ft/s
+at 24° homers on almost every swing, inside SC-007's 6 to 10 but at its top.
 
 **Rationale**: Passing the load start as a rule-clock step keeps the whole load calculation inside
 the deterministic rules and testable without input devices. The full window (0.3 s) is wide enough

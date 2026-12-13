@@ -145,16 +145,16 @@ load and swing gives the sweet spot.
 
 ### Tests for User Story 3
 
-- [ ] T034 [P] [US3] Add `LoadState` tests at every boundary of data-model.md `LoadState` (held 0, 1, 41, 42, 77, 78, 126 steps; load later than the swing; power and quality values) and the `LoadTiming` mapping, in `src/game/hitting.rs`
-- [ ] T035 [P] [US3] Add input tests per contracts/load-input.md: Shift or right button press records the step; release clears it; pause, title, and pitch resolution clear it; key repeat never restarts it; load and swing on the same step give an unloaded swing; a held load through the window gives a no-swing, in `src/presentation/input.rs`
-- [ ] T036 [P] [US3] Add seeded tests for SC-005 (full-load well-timed distance ≥ 1.15× unloaded; mistimed-load grounder+pop-up rate ≥ 1.5× unloaded), SC-006 (sweet spots have the longest mean distance and ≥ 90% are fair liners or fly balls), SC-007 (home runs per round: all sweet spot 6-10, ideal unloaded evenly across the band 3-7, mistimed load between, over 200 seeded rounds each; revised in Phase 4b), and extend SC-002's mix to mixed load, in `src/game/hitting.rs`
+- [X] T034 [P] [US3] Add `LoadState` tests at every boundary of data-model.md `LoadState` (held 0, 1, 41, 42, 77, 78, 126 steps; load later than the swing; power and quality values) and the `LoadTiming` mapping, in `src/game/hitting.rs`
+- [X] T035 [P] [US3] Add input tests per contracts/load-input.md: Shift or right button press records the step; release clears it; pause, title, and pitch resolution clear it; key repeat never restarts it; load and swing on the same step give an unloaded swing; a held load through the window gives a no-swing, in `src/presentation/input.rs`
+- [X] T036 [P] [US3] Add seeded tests for SC-005 (full-load well-timed distance ≥ 1.15× unloaded; mistimed-load grounder+pop-up rate ≥ 1.5× unloaded), SC-006 (sweet spots have the longest mean distance and ≥ 90% are fair liners or fly balls), SC-007 (home runs per round: all sweet spot 6-10, ideal unloaded evenly across the band 3-7, mistimed load between, over 200 seeded rounds each; revised in Phase 4b), and extend SC-002's mix to mixed load, in `src/game/hitting.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T037 [US3] Implement `LoadState::at(swing_step, load_started_step)` and its power and quality (data-model.md `LoadState`, `SwingRequested.load_started_step` validation), in `src/game/hitting.rs`
-- [ ] T038 [US3] Apply load power and quality to exit speed and launch angle, and implement the sweet spot (data-model.md `Launch.sweet_spot`; research R6), then retune until T036 passes, in `src/game/hitting.rs`
-- [ ] T039 [US3] Track the load control (Shift either side, right mouse button) on the rule clock and attach `load_started_step` to swings, clearing it on release, pause, title, and pitch resolution (contracts/load-input.md lifecycle), in `src/presentation/input.rs`
-- [ ] T040 [P] [US3] Cancel the browser `contextmenu` event on the game canvas (research R7), in `web/index.html`
+- [X] T037 [US3] Implement `LoadState::at(swing_step, load_started_step)` and its power and quality (data-model.md `LoadState`, `SwingRequested.load_started_step` validation), in `src/game/hitting.rs`
+- [X] T038 [US3] Apply load power and quality to exit speed and launch angle, and implement the sweet spot (data-model.md `Launch.sweet_spot`; research R6), then retune until T036 passes, in `src/game/hitting.rs`
+- [X] T039 [US3] Track the load control (Shift either side, right mouse button) on the rule clock and attach `load_started_step` to swings, clearing it on release, pause, title, and pitch resolution (contracts/load-input.md lifecycle), in `src/presentation/input.rs`
+- [X] T040 [P] [US3] Cancel the browser `contextmenu` event on the game canvas (research R7), in `web/index.html`
 - [ ] T041 [P] [US3] Build the load gauge (Building, Full, Stale phases with text and pattern, bottom-center zone, existing roles, sizes as named constants) per contracts/load-input.md, in `src/presentation/ui/hud.rs` and `src/presentation/theme.rs`
 - [ ] T042 [P] [US3] Synthesize the original `sweet_spot.wav` (mono, 16-bit PCM, 22,050 Hz, at most 30 KB; research R9), add it to the sound cues and loader, and record its provenance, in `assets/audio/sweet_spot.wav`, `assets/README.md`, `src/presentation/animation.rs`, and `src/app.rs`
 - [ ] T043 [US3] Play the sweet-spot sound instead of contact, and show the 1.6× larger, 50% longer flash unless reduced motion is on (contracts/hit-readout.md sweet-spot effects), in `src/presentation/animation.rs`

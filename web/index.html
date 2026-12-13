@@ -240,6 +240,13 @@
     <noscript>Derby needs JavaScript and WebAssembly to run.</noscript>
     <script>
       document.getElementById("retry").addEventListener("click", () => location.reload());
+      // The right button is the load control: keep the context menu off the game canvas, which
+      // the game creates after this script runs.
+      document.addEventListener("contextmenu", (event) => {
+        if (event.target instanceof HTMLCanvasElement) {
+          event.preventDefault();
+        }
+      });
       // Offline caching is optional: only register where service workers are allowed.
       if ("serviceWorker" in navigator && window.isSecureContext) {
         window.addEventListener("load", () => {

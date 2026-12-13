@@ -44,7 +44,7 @@ pub const EXIT_SPEED_JITTER: f32 = 0.03;
 /// Unloaded mean launch angle in degrees above horizontal.
 pub const LAUNCH_MEAN_DEG: f32 = 30.0;
 /// Drop in mean launch angle, in degrees, at full load power.
-pub const LOAD_LAUNCH_DROP_DEG: f32 = 10.0;
+pub const LOAD_LAUNCH_DROP_DEG: f32 = 6.0;
 /// Launch angle standard deviation in degrees at perfect contact.
 pub const LAUNCH_SD_BASE_DEG: f32 = 6.0;
 /// Extra launch deviation in degrees at contact quality 0, unloaded swing.
@@ -98,6 +98,8 @@ pub const LOAD_FULL_STEPS: u64 = 42;
 pub const LOAD_HOLD_STEPS: u64 = 36;
 /// Steps over which a stale load fades from power 1 to 0.5 (0.40 s).
 pub const LOAD_FADE_STEPS: u64 = 48;
+/// Power a stale load loses by the end of its fade (1 falls to 0.5).
+pub const LOAD_STALE_POWER_DROP: f32 = 0.5;
 
 // --- Flight forces (research R5) ---
 
@@ -295,6 +297,84 @@ pub enum LoadTiming {
     Late,
 }
 
+// --- Load state at the swing (data-model.md LoadState, research R6) ---
+
+/// How far along the held load was when the swing went off.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum LoadState {
+    /// No load held, or the load went down on the swing's own step.
+    #[default]
+    None,
+    /// Still filling: `fraction` of the way to full, above 0 and below 1.
+    Building {
+        fraction: f32,
+    },
+    Full,
+    /// Held past full: `fade` from 0 (just stale) to 1 (faded to half power).
+    Stale {
+        fade: f32,
+    },
+}
+
+impl LoadState {
+    /// The load state for a swing at rule step `swing_step` with the load control down since
+    /// `load_started_step`. A load started after the swing counts as no load.
+    pub fn at(swing_step: u64, load_started_step: Option<u64>) -> Self {
+        load_started_step
+            .filter(|&started| started <= swing_step)
+            .map_or(Self::None, |started| Self::from_held(swing_step - started))
+    }
+
+    /// The load state after holding the control for `held` rule steps.
+    pub fn from_held(held: u64) -> Self {
+        let stale_at = LOAD_FULL_STEPS + LOAD_HOLD_STEPS;
+        if held < 1 {
+            Self::None
+        } else if held < LOAD_FULL_STEPS {
+            Self::Building {
+                fraction: held as f32 / LOAD_FULL_STEPS as f32,
+            }
+        } else if held < stale_at {
+            Self::Full
+        } else {
+            Self::Stale {
+                fade: ((held - stale_at) as f32 / LOAD_FADE_STEPS as f32).min(1.0),
+            }
+        }
+    }
+
+    /// Extra power the load adds: 0 unloaded, 1 at full, partial while building or stale.
+    pub fn power(&self) -> f32 {
+        match *self {
+            Self::None => 0.0,
+            Self::Building { fraction } => fraction,
+            Self::Full => 1.0,
+            Self::Stale { fade } => 1.0 - LOAD_STALE_POWER_DROP * fade,
+        }
+    }
+
+    /// How cleanly the load was timed, from 0 to 1; `None` for an unloaded swing. Widens the
+    /// launch spread as it falls.
+    pub fn quality(&self) -> Option<f32> {
+        (*self != Self::None).then(|| self.power())
+    }
+
+    /// The load timing shown to the player.
+    pub fn timing(&self) -> LoadTiming {
+        match self {
+            Self::None => LoadTiming::None,
+            Self::Building { .. } => LoadTiming::Late,
+            Self::Full => LoadTiming::Full,
+            Self::Stale { .. } => LoadTiming::Early,
+        }
+    }
+}
+
+/// A sweet spot is an ideal-band swing with a full load (FR-017).
+pub fn is_sweet_spot(contact: &Contact, load: LoadState) -> bool {
+    contact.in_ideal_band && !contact.forced_foul && load == LoadState::Full
+}
+
 // --- Launch (data-model.md Launch) ---
 
 /// Lowest launch angle in degrees.
@@ -419,26 +499,37 @@ pub fn spray_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
 
 // --- Exit speed, launch angle, and spin (research R3, R5) ---
 
-/// Unloaded exit speed in feet per second for a contact: from `V_FLOOR` at power 0 to `V_TOP`
-/// at power 1 along a `power^EXIT_SPEED_CURVE` curve, with uniform jitter; the perfect band
-/// draws from the top of the range instead. Uses one draw.
-pub fn exit_speed(contact: &Contact, rng: &mut HitRng) -> f32 {
+/// Exit speed in feet per second for a contact: from `V_FLOOR` at power 0 to `V_TOP` at power 1
+/// along a `power^EXIT_SPEED_CURVE` curve, with uniform jitter; the perfect band draws from the
+/// top of the range instead. The load multiplies it by up to `1 + LOAD_POWER_GAIN`, and a sweet
+/// spot draws from the top of the loaded range. Uses one draw.
+pub fn exit_speed(contact: &Contact, load: LoadState, rng: &mut HitRng) -> f32 {
     let draw = rng.uniform();
+    let load_gain = 1.0 + LOAD_POWER_GAIN * load.power();
+    if is_sweet_spot(contact, load) {
+        let span = SWEET_SPOT_SPEED_MAX_FRACTION - SWEET_SPOT_SPEED_MIN_FRACTION;
+        return V_TOP * load_gain * (SWEET_SPOT_SPEED_MIN_FRACTION + span * draw);
+    }
     if contact.in_perfect_band {
         let span = PERFECT_SPEED_MAX_FRACTION - PERFECT_SPEED_MIN_FRACTION;
-        return V_TOP * (PERFECT_SPEED_MIN_FRACTION + span * draw);
+        return V_TOP * (PERFECT_SPEED_MIN_FRACTION + span * draw) * load_gain;
     }
     let base = V_FLOOR + (V_TOP - V_FLOOR) * contact.power.powf(EXIT_SPEED_CURVE);
-    base * (1.0 + EXIT_SPEED_JITTER * (2.0 * draw - 1.0))
+    base * load_gain * (1.0 + EXIT_SPEED_JITTER * (2.0 * draw - 1.0))
 }
 
-/// Unloaded launch angle in degrees: a normal draw around `LAUNCH_MEAN_DEG` whose spread grows
-/// as power falls, so mishits go both into the ground and under the ball; the perfect band draws
-/// a tight, home-run-friendly angle instead. Clamped to the launch range by `launch`. Uses one
-/// normal draw.
-pub fn launch_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
+/// Launch angle in degrees: a normal draw whose spread grows as power falls, so mishits go both
+/// into the ground and under the ball. Unloaded swings centre on `LAUNCH_MEAN_DEG`, and the
+/// perfect band draws a tight, home-run-friendly angle. A load lowers the mean with its power
+/// and widens the spread as its timing worsens; a sweet spot draws a tight liner-to-deep-fly
+/// angle. Clamped to the launch range by `launch`. Uses one normal draw.
+pub fn launch_deg(contact: &Contact, load: LoadState, rng: &mut HitRng) -> f32 {
     let z = rng.normal();
-    if contact.in_perfect_band {
+    if is_sweet_spot(contact, load) {
+        return (SWEET_SPOT_LAUNCH_DEG + SWEET_SPOT_LAUNCH_SD_DEG * z)
+            .clamp(SWEET_SPOT_LAUNCH_MIN_DEG, SWEET_SPOT_LAUNCH_MAX_DEG);
+    }
+    if contact.in_perfect_band && load == LoadState::None {
         return (PERFECT_LAUNCH_DEG + PERFECT_LAUNCH_SD_DEG * z)
             .clamp(PERFECT_LAUNCH_MIN_DEG, PERFECT_LAUNCH_MAX_DEG);
     }
@@ -449,7 +540,16 @@ pub fn launch_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
     } else {
         1.0 - contact.quality
     };
-    LAUNCH_MEAN_DEG + (LAUNCH_SD_BASE_DEG + LAUNCH_SD_MISHIT_UNLOADED_DEG * miss) * z
+    match load.quality() {
+        None => LAUNCH_MEAN_DEG + (LAUNCH_SD_BASE_DEG + LAUNCH_SD_MISHIT_UNLOADED_DEG * miss) * z,
+        Some(load_quality) => {
+            let mean = LAUNCH_MEAN_DEG - LOAD_LAUNCH_DROP_DEG * load.power();
+            let deviation = LAUNCH_SD_BASE_DEG
+                + LAUNCH_SD_MISHIT_LOADED_DEG * miss
+                + LAUNCH_SD_MISLOAD_DEG * (1.0 - load_quality);
+            mean + deviation * z
+        }
+    }
 }
 
 /// Launch spin in rpm as `(backspin, sidespin)`: backspin grows with the launch angle (topspin
@@ -467,14 +567,15 @@ pub fn spin_rpm(launch_deg: f32, spray_deg: f32, rng: &mut HitRng) -> (f32, f32)
     (backspin, sidespin)
 }
 
-/// The launch for a contact (contracts/hitting-model.md `launch`). Draws in a fixed order
-/// (spray, speed, angle, spin) so a pitch's stream always gives the same launch.
-pub fn launch(contact: &Contact, rng: &mut HitRng) -> Launch {
+/// The launch for a contact and load (contracts/hitting-model.md `launch`). Draws in a fixed
+/// order (spray, speed, angle, spin) so a pitch's stream always gives the same launch.
+pub fn launch(contact: &Contact, load: LoadState, rng: &mut HitRng) -> Launch {
     let spray = spray_deg(contact, rng);
-    let speed = exit_speed(contact, rng);
-    let angle = launch_deg(contact, rng).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
+    let speed = exit_speed(contact, load, rng);
+    let angle = launch_deg(contact, load, rng).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
     let (backspin, sidespin) = spin_rpm(angle, spray, rng);
-    Launch::new(spray, angle, speed, backspin, sidespin, false)
+    let sweet_spot = is_sweet_spot(contact, load);
+    Launch::new(spray, angle, speed, backspin, sidespin, sweet_spot)
 }
 
 // --- Controlled randomness (research R4) ---
@@ -990,6 +1091,251 @@ mod tests {
         );
     }
 
+    // --- US3: the timed load and sweet spot (SC-002, SC-005 to SC-007, research R6) ---
+
+    use super::{LoadState, LoadTiming};
+
+    #[test]
+    fn load_state_follows_the_held_time_at_every_boundary() {
+        assert_eq!(LoadState::from_held(0), LoadState::None);
+        assert_eq!(
+            LoadState::from_held(1),
+            LoadState::Building {
+                fraction: 1.0 / 42.0
+            }
+        );
+        assert_eq!(
+            LoadState::from_held(41),
+            LoadState::Building {
+                fraction: 41.0 / 42.0
+            }
+        );
+        assert_eq!(LoadState::from_held(42), LoadState::Full);
+        assert_eq!(LoadState::from_held(77), LoadState::Full);
+        assert_eq!(LoadState::from_held(78), LoadState::Stale { fade: 0.0 });
+        assert_eq!(LoadState::from_held(102), LoadState::Stale { fade: 0.5 });
+        assert_eq!(LoadState::from_held(126), LoadState::Stale { fade: 1.0 });
+        assert_eq!(LoadState::from_held(500), LoadState::Stale { fade: 1.0 });
+    }
+
+    #[test]
+    fn load_state_at_a_swing_uses_rule_steps_and_ignores_a_later_load() {
+        assert_eq!(LoadState::at(500, None), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(500)), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(501)), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(450)), LoadState::Full);
+        assert!(matches!(
+            LoadState::at(500, Some(480)),
+            LoadState::Building { .. }
+        ));
+        assert!(matches!(
+            LoadState::at(500, Some(400)),
+            LoadState::Stale { .. }
+        ));
+    }
+
+    #[test]
+    fn load_power_quality_and_timing_follow_the_state() {
+        let building = LoadState::from_held(21);
+        assert!((building.power() - 0.5).abs() < 1e-6);
+        assert_eq!(building.quality(), Some(building.power()));
+        assert_eq!(LoadState::Full.power(), 1.0);
+        assert_eq!(LoadState::Full.quality(), Some(1.0));
+        assert_eq!(LoadState::from_held(78).power(), 1.0);
+        assert!((LoadState::from_held(102).power() - 0.75).abs() < 1e-6);
+        assert!((LoadState::from_held(126).power() - 0.5).abs() < 1e-6);
+        assert_eq!(LoadState::None.power(), 0.0);
+        assert_eq!(LoadState::None.quality(), None);
+
+        assert_eq!(LoadState::None.timing(), LoadTiming::None);
+        assert_eq!(building.timing(), LoadTiming::Late);
+        assert_eq!(LoadState::Full.timing(), LoadTiming::Full);
+        assert_eq!(LoadState::from_held(90).timing(), LoadTiming::Early);
+    }
+
+    fn loaded_swing(pitch_number: u64, step: u64, load: LoadState, seed: u64) -> SwingResult {
+        SwingResult::resolve_loaded(pitch_number, step, load, IDEAL, WINDOW, seed)
+    }
+
+    /// Held times that give a building or stale load: 1 to 41 steps, or 78 to 126.
+    fn mistimed_load(rng: &mut HitRng) -> LoadState {
+        let pick = (rng.uniform() * 89.0) as u64;
+        LoadState::from_held(if pick < 41 { pick + 1 } else { pick - 41 + 78 })
+    }
+
+    /// A held time that gives a full load: 42 to 77 steps.
+    fn full_load(rng: &mut HitRng) -> LoadState {
+        LoadState::from_held(42 + (rng.uniform() * 36.0) as u64)
+    }
+
+    /// A contact step spread evenly across the ideal band (offsets -6 to +6).
+    fn ideal_step(index: u64) -> u64 {
+        IDEAL - 6 + index % 13
+    }
+
+    #[test]
+    fn a_full_load_on_an_ideal_swing_is_a_sweet_spot_and_records_its_timing() {
+        let sweet = loaded_swing(1, 75, LoadState::Full, 7);
+        assert!(sweet.sweet_spot());
+        assert_eq!(sweet.load_timing(), LoadTiming::Full);
+        assert!(!loaded_swing(1, 80, LoadState::Full, 7).sweet_spot());
+        assert!(!loaded_swing(1, 75, LoadState::from_held(10), 7).sweet_spot());
+        assert_eq!(
+            loaded_swing(1, 75, LoadState::from_held(10), 7).load_timing(),
+            LoadTiming::Late
+        );
+        assert_eq!(
+            loaded_swing(1, 75, LoadState::from_held(100), 7).load_timing(),
+            LoadTiming::Early
+        );
+        let miss = loaded_swing(1, 99, LoadState::Full, 7);
+        assert!(!miss.sweet_spot());
+        assert_eq!(miss.hit_type(), None);
+    }
+
+    #[test]
+    fn every_hit_type_and_some_fouls_occur_over_mixed_load_swings() {
+        let mut sampler = HitRng::for_pitch(202, 0);
+        let mut types = std::collections::HashMap::new();
+        let mut fouls = 0;
+        for i in 0..200u64 {
+            let load = match i % 4 {
+                0 => LoadState::None,
+                1 => full_load(&mut sampler),
+                _ => mistimed_load(&mut sampler),
+            };
+            let result = loaded_swing(i % 10 + 1, evenly_timed(i, 200), load, 20_000 + i);
+            *types
+                .entry(result.hit_type().expect("contact"))
+                .or_insert(0) += 1;
+            fouls += u32::from(!result.fair());
+        }
+        for hit_type in [
+            HitType::Grounder,
+            HitType::LineDrive,
+            HitType::FlyBall,
+            HitType::PopUp,
+        ] {
+            let count = types.get(&hit_type).copied().unwrap_or(0);
+            assert!(count >= 16, "{hit_type:?}: {count} of 200, under 8%");
+        }
+        assert!(fouls >= 10, "{fouls} fouls of 200, under 5%");
+    }
+
+    #[test]
+    fn a_full_load_on_well_timed_contact_goes_farther() {
+        let mut sampler = HitRng::for_pitch(505, 0);
+        let (mut loaded, mut unloaded) = (0.0, 0.0);
+        for i in 0..200u64 {
+            let step = ideal_step(i);
+            let seed = 50_000 + i;
+            loaded += loaded_swing(i % 10 + 1, step, full_load(&mut sampler), seed)
+                .distance()
+                .value();
+            unloaded += swing(i % 10 + 1, step, seed).distance().value();
+        }
+        assert!(
+            loaded >= 1.15 * unloaded,
+            "full-load mean {} vs unloaded {}",
+            loaded / 200.0,
+            unloaded / 200.0
+        );
+    }
+
+    #[test]
+    fn a_mistimed_load_tops_or_pops_up_more_often() {
+        let mut sampler = HitRng::for_pitch(606, 0);
+        let (mut mistimed, mut unloaded) = (0u32, 0u32);
+        let topped_or_popped = |result: &SwingResult| {
+            u32::from(matches!(
+                result.hit_type(),
+                Some(HitType::Grounder | HitType::PopUp)
+            ))
+        };
+        for i in 0..400u64 {
+            let step = random_step(&mut sampler);
+            let seed = 60_000 + i;
+            let load = mistimed_load(&mut sampler);
+            mistimed += topped_or_popped(&loaded_swing(i % 10 + 1, step, load, seed));
+            unloaded += topped_or_popped(&swing(i % 10 + 1, step, seed));
+        }
+        assert!(
+            mistimed * 2 >= unloaded * 3,
+            "mistimed load {mistimed} grounders and pop-ups vs unloaded {unloaded}"
+        );
+    }
+
+    #[test]
+    fn sweet_spots_go_farthest_and_stay_fair_liners_and_flies() {
+        let mut sampler = HitRng::for_pitch(707, 0);
+        let mean = |results: &[SwingResult]| {
+            results.iter().map(|r| r.distance().value()).sum::<f32>() / results.len() as f32
+        };
+        let (mut sweet, mut unloaded, mut mistimed, mut perfect) = (vec![], vec![], vec![], vec![]);
+        for i in 0..200u64 {
+            let (pitch, step, seed) = (i % 10 + 1, ideal_step(i), 70_000 + i);
+            sweet.push(loaded_swing(pitch, step, full_load(&mut sampler), seed));
+            unloaded.push(swing(pitch, step, seed));
+            mistimed.push(loaded_swing(pitch, step, mistimed_load(&mut sampler), seed));
+            perfect.push(swing(pitch, IDEAL - 2 + i % 5, seed));
+        }
+        assert!(sweet.iter().all(|r| r.sweet_spot()));
+        let sweet_mean = mean(&sweet);
+        for (kind, results) in [
+            ("unloaded ideal", &unloaded),
+            ("mistimed-load ideal", &mistimed),
+            ("unloaded perfect", &perfect),
+        ] {
+            assert!(
+                sweet_mean > mean(results),
+                "sweet spot mean {sweet_mean} vs {kind} {}",
+                mean(results)
+            );
+        }
+        let good = sweet
+            .iter()
+            .filter(|r| {
+                r.fair() && matches!(r.hit_type(), Some(HitType::LineDrive | HitType::FlyBall))
+            })
+            .count();
+        assert!(good * 10 >= 200 * 9, "{good} of 200 fair liners or flies");
+    }
+
+    /// Mean home runs per ten-swing round over 200 seeded rounds of ideal-band swings, with the
+    /// load each swing carries chosen by `load`.
+    fn home_runs_per_round(salt: u64, mut load: impl FnMut(&mut HitRng) -> LoadState) -> f32 {
+        let mut sampler = HitRng::for_pitch(salt, 0);
+        let mut home_runs = 0u32;
+        for round in 0..200u64 {
+            let seed = salt * 1_000 + round;
+            for pitch in 1..=10u64 {
+                let step = ideal_step(round * 10 + pitch);
+                let result = loaded_swing(pitch, step, load(&mut sampler), seed);
+                home_runs += u32::from(result.is_home_run());
+            }
+        }
+        home_runs as f32 / 200.0
+    }
+
+    #[test]
+    fn home_runs_per_round_are_neither_guaranteed_nor_rare() {
+        let sweet = home_runs_per_round(901, full_load);
+        let unloaded = home_runs_per_round(902, |_| LoadState::None);
+        let mistimed = home_runs_per_round(903, mistimed_load);
+        assert!(
+            (6.0..=10.0).contains(&sweet),
+            "sweet spot {sweet} per round"
+        );
+        assert!(
+            (3.0..=7.0).contains(&unloaded),
+            "unloaded ideal {unloaded} per round"
+        );
+        assert!(
+            unloaded <= mistimed && mistimed <= sweet,
+            "mistimed load {mistimed} per round, not between {unloaded} and {sweet}"
+        );
+    }
+
     /// Prints the zone, hit-type, distance, and home-run tables for the current constants.
     /// Run with `cargo test report_distribution -- --ignored --nocapture`.
     #[test]
@@ -1043,6 +1389,29 @@ mod tests {
                 share(hr),
                 share(track),
                 share(pop),
+                distance / n as f32
+            );
+        }
+        println!("ideal band by load: home runs, grounders+pop-ups, mean distance");
+        for held in [0u64, 10, 21, 32, 41, 42, 60, 77, 78, 90, 102, 126] {
+            let n = 1_300u64;
+            let load = LoadState::from_held(held);
+            let (mut hr, mut low_high, mut distance) = (0, 0, 0.0);
+            for seed in 0..n {
+                let result = loaded_swing(seed % 10 + 1, ideal_step(seed), load, 960_000 + seed);
+                hr += u32::from(result.is_home_run());
+                low_high += u32::from(matches!(
+                    result.hit_type(),
+                    Some(HitType::Grounder | HitType::PopUp)
+                ));
+                distance += result.distance().value();
+            }
+            let share = |x: u32| 100.0 * x as f32 / n as f32;
+            println!(
+                "  held {held:>3} ({:?}): {:>5.1}% HR, {:>5.1}% low/high, {:>4.0} ft",
+                load.timing(),
+                share(hr),
+                share(low_high),
                 distance / n as f32
             );
         }
