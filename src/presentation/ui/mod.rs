@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::app::{GameRulesSet, Initialization, Outcome};
+use crate::game::SuspendRequested;
 use crate::game::hitting::{FieldZone, HitType, LoadTiming};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
@@ -18,6 +19,7 @@ use crate::presentation::theme::{
     ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT,
     sync_active_theme,
 };
+use crate::presentation::touch::InputMode;
 use input_map::{UiActionRequested, dispatch_ui_actions, map_ui_keys, navigate_focus};
 use roles::restyle;
 use widgets::{UiFocus, update_buttons};
@@ -123,6 +125,49 @@ fn update_ui_scale(
     }
 }
 
+/// Menus switch to their compact arrangement below this logical window height. Supported desktop
+/// windows start at 540, so desktop layouts never change (research R7).
+pub const COMPACT_BELOW_HEIGHT: f32 = 540.0;
+
+/// Whether a window `logical_height` pixels tall uses the compact menu arrangement.
+pub fn compact(logical_height: f32) -> bool {
+    logical_height < COMPACT_BELOW_HEIGHT
+}
+
+/// Whether the rotate overlay shows: a phone or tablet held upright (`InputMode::portrait`).
+pub fn overlay_shown(
+    mode: Option<&InputMode>,
+    windows: &Query<&Window, With<PrimaryWindow>>,
+) -> bool {
+    mode.is_some_and(|mode| {
+        windows
+            .single()
+            .is_ok_and(|window| mode.portrait(window.size()))
+    })
+}
+
+/// Run condition: menu input runs only while the rotate overlay is hidden.
+fn overlay_hidden(
+    mode: Option<Res<InputMode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) -> bool {
+    !overlay_shown(mode.as_deref(), &windows)
+}
+
+/// Pauses the round once on entering portrait; any load ends with the pause.
+fn suspend_on_entering_portrait(
+    mode: Option<Res<InputMode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut was_shown: Local<bool>,
+    mut suspend: MessageWriter<SuspendRequested>,
+) {
+    let shown = overlay_shown(mode.as_deref(), &windows);
+    if shown && !*was_shown {
+        suspend.write(SuspendRequested);
+    }
+    *was_shown = shown;
+}
+
 pub struct GameplayUiPlugin;
 
 impl Plugin for GameplayUiPlugin {
@@ -156,8 +201,10 @@ impl Plugin for GameplayUiPlugin {
                 dispatch_ui_actions,
             )
                 .chain()
+                .run_if(overlay_hidden)
                 .before(GameRulesSet),
         );
+        app.add_systems(Update, suspend_on_entering_portrait.before(GameRulesSet));
         app.add_systems(
             Update,
             (
@@ -171,6 +218,8 @@ impl Plugin for GameplayUiPlugin {
                 hud::update_load_gauge,
                 screens::update_screens,
                 screens::update_results_table,
+                screens::apply_compact_layout,
+                screens::update_rotate_overlay,
                 settings::update_settings_panel,
                 widgets::update_focus_ring,
                 restyle,

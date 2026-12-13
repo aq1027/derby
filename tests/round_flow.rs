@@ -642,3 +642,180 @@ fn the_golden_round_and_replay_are_the_same_in_both_views() {
         assert_eq!(plate.1, side.1, "seed {seed:#x}: the flights");
     }
 }
+
+// --- Spec 006 US1: a round played by touch (T013) --------------------------------------------
+//
+// The crate's touch test helper is test-only and not visible here, so these tests add Bevy's
+// `Touches` and its update system and write `TouchInput` messages directly.
+
+mod touch_round {
+    use bevy::app::{App, PreUpdate, Update};
+    use bevy::input::touch::{TouchInput, TouchPhase, Touches, touch_screen_input_system};
+    use bevy::input::{ButtonInput, InputSystems, keyboard::KeyCode, mouse::MouseButton};
+    use bevy::math::Vec2;
+    use bevy::prelude::*;
+    use bevy::window::{PrimaryWindow, WindowResolution};
+    use derby::app::{
+        AssetsReady, FixedRoundSeed, GameRulesSet, PITCH_IDEAL_CONTACT_STEP, PresentationSnapshot,
+        build_app,
+    };
+    use derby::game::state::RoundState;
+    use derby::game::{PauseRequested, StartRound, SwingRequested};
+    use derby::platform::persistence::PlayerSettings;
+    use derby::presentation::input::GameplayInputPlugin;
+    use derby::presentation::touch::TouchPlugin;
+
+    use super::{TEST_SEED, rule_step, run_fixed_steps, run_until_complete, state};
+
+    /// A phone held sideways, in logical pixels; the middle line is at x = 422.
+    const WINDOW: (u32, u32) = (844, 390);
+    const SWING_HALF: Vec2 = Vec2::new(700.0, 200.0);
+    /// Where the Start, Resume and Play again buttons would be: the middle of the screen, which
+    /// is in the swing half, so the tap would swing if the guard failed.
+    const MENU_BUTTON: Vec2 = Vec2::new(430.0, 300.0);
+    /// Swing moments relative to each pitch's ideal contact step, all inside the pitch window.
+    const OFFSETS: [i64; 10] = [0, -14, -12, -6, -3, 3, 6, 12, 14, -1];
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Input {
+        Space,
+        Touch,
+    }
+
+    #[derive(Resource, Default)]
+    struct SwingCount(usize);
+
+    fn count_swings(mut swings: MessageReader<SwingRequested>, mut count: ResMut<SwingCount>) {
+        count.0 += swings.read().count();
+    }
+
+    fn app() -> App {
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(TEST_SEED))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<PlayerSettings>()
+            .init_resource::<Touches>()
+            .init_resource::<SwingCount>()
+            .add_message::<TouchInput>()
+            .add_systems(PreUpdate, touch_screen_input_system.in_set(InputSystems))
+            .add_plugins((GameplayInputPlugin, TouchPlugin))
+            .add_systems(Update, count_swings.after(GameRulesSet));
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(WINDOW.0, WINDOW.1),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app
+    }
+
+    fn swings(app: &App) -> usize {
+        app.world().resource::<SwingCount>().0
+    }
+
+    fn touch(app: &mut App, phase: TouchPhase, id: u64, position: Vec2) {
+        app.world_mut().write_message(TouchInput {
+            phase,
+            position,
+            window: Entity::PLACEHOLDER,
+            force: None,
+            id,
+        });
+    }
+
+    /// A finger taps `at` on this frame, alongside `also` (what the tapped button would request).
+    fn tap_with(app: &mut App, id: u64, at: Vec2, also: impl FnOnce(&mut App)) {
+        touch(app, TouchPhase::Started, id, at);
+        touch(app, TouchPhase::Ended, id, at);
+        also(app);
+        app.update();
+    }
+
+    fn press_space(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release_all();
+        keys.clear();
+    }
+
+    fn launch(app: &mut App) {
+        let mut guard = 0;
+        while state(app) != RoundState::PitchInFlight {
+            run_fixed_steps(app, 1);
+            app.update();
+            guard += 1;
+            assert!(guard < 2_000, "pitch never launched");
+        }
+    }
+
+    /// Plays a full round, swinging at `OFFSETS` by Space or by a swing-half touch. The round is
+    /// started, paused and resumed by taps in the swing half (as the menu buttons would be).
+    fn play(input: Input) -> PresentationSnapshot {
+        let mut app = app();
+        tap_with(&mut app, 100, MENU_BUTTON, |app| {
+            app.world_mut().write_message(StartRound);
+        });
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(swings(&app), 0, "the tap on Start does not swing");
+
+        for (pitch, offset) in OFFSETS.into_iter().enumerate() {
+            launch(&mut app);
+            if pitch == 2 {
+                app.world_mut().write_message(PauseRequested);
+                app.update();
+                assert_eq!(state(&app), RoundState::Paused);
+                tap_with(&mut app, 200, MENU_BUTTON, |app| {
+                    app.world_mut().write_message(PauseRequested);
+                });
+                assert_eq!(state(&app), RoundState::PitchInFlight);
+                assert_eq!(swings(&app), pitch, "a tap on Resume does not swing");
+            }
+            let contact = (rule_step(&app) as i64 + PITCH_IDEAL_CONTACT_STEP as i64 + offset)
+                .max(rule_step(&app) as i64) as u64;
+            while rule_step(&app) < contact {
+                run_fixed_steps(&mut app, 1);
+            }
+            match input {
+                Input::Space => press_space(&mut app),
+                Input::Touch => {
+                    let id = pitch as u64;
+                    touch(&mut app, TouchPhase::Started, id, SWING_HALF);
+                    app.update();
+                    touch(&mut app, TouchPhase::Ended, id, SWING_HALF);
+                    app.update();
+                }
+            }
+            assert_eq!(state(&app), RoundState::Result, "pitch {pitch}");
+            assert_eq!(swings(&app), pitch + 1, "pitch {pitch}");
+        }
+        let snapshot = run_until_complete(&mut app);
+        tap_with(&mut app, 300, MENU_BUTTON, |app| {
+            app.world_mut().write_message(StartRound);
+        });
+        assert_eq!(state(&app), RoundState::Ready, "play again");
+        assert_eq!(
+            swings(&app),
+            OFFSETS.len(),
+            "the tap on Play again does not swing"
+        );
+        snapshot
+    }
+
+    #[test]
+    fn a_full_touch_round_matches_the_same_swings_by_space() {
+        let by_touch = play(Input::Touch);
+        let by_space = play(Input::Space);
+        assert_eq!(by_touch.swing_log.len(), 10);
+        assert!(by_touch.swing_log.iter().all(|entry| entry.swung));
+        assert_eq!(by_touch.swing_log, by_space.swing_log);
+        assert_eq!(by_touch.score, by_space.score);
+        assert_eq!(by_touch.home_runs, by_space.home_runs);
+    }
+}

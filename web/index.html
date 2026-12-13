@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0e1a33" />
     <meta name="description" content="A 10-swing home run derby you can play offline in the browser." />
     <meta name="derby-build-version" content="development" />
@@ -41,6 +41,55 @@
           theme = "ballpark";
         }
         document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
+    <script>
+      // Phones start audio suspended until a gesture. Keep every AudioContext the game creates and
+      // resume the suspended ones on the first tap, click or key. Never throws; without
+      // AudioContext nothing changes.
+      (function () {
+        try {
+          var contexts = [];
+          ["AudioContext", "webkitAudioContext"].forEach(function (name) {
+            var Original = window[name];
+            if (typeof Original !== "function") {
+              return;
+            }
+            var Wrapped = function () {
+              var context = new (Function.prototype.bind.apply(
+                Original,
+                [null].concat(Array.prototype.slice.call(arguments))
+              ))();
+              contexts.push(context);
+              return context;
+            };
+            Wrapped.prototype = Original.prototype;
+            window[name] = Wrapped;
+          });
+          var events = ["pointerup", "touchend", "keydown"];
+          var resume = function () {
+            events.forEach(function (type) {
+              window.removeEventListener(type, resume, true);
+            });
+            contexts.forEach(function (context) {
+              try {
+                if (context.state === "suspended") {
+                  var resumed = context.resume();
+                  if (resumed && resumed.catch) {
+                    resumed.catch(function () {});
+                  }
+                }
+              } catch (error) {
+                // Ignore: sound stays off rather than breaking the game.
+              }
+            });
+          };
+          events.forEach(function (type) {
+            window.addEventListener(type, resume, true);
+          });
+        } catch (error) {
+          // Ignore: the game runs as before.
+        }
       })();
     </script>
     <style>
@@ -155,13 +204,31 @@
         color: var(--surface-text);
         font-family: var(--body-font);
       }
+      html,
+      body {
+        /* No pull-to-refresh or bounce on phones. */
+        overscroll-behavior: none;
+      }
       body {
         overflow: hidden;
+        /* Follow the visible height as the address bar moves, and keep clear of notches and the
+           home indicator. Every inset is 0 on desktop, so desktop is unchanged. */
+        height: 100dvh;
+        box-sizing: border-box;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+        /* No text selection, long-press callout or tap flash. */
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
       canvas {
         display: block;
         width: 100%;
         height: 100%;
+        /* Touches are the game's: no scroll, pinch or double-tap zoom. */
+        touch-action: none;
       }
       #loading {
         display: grid;

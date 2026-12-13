@@ -13,9 +13,12 @@ use super::{
     SettingsOverlay, UiScreen, hit_type_text, input_map::UiAction, load_timing_text, outcome_text,
     timing_text, ui_screen, zone_text,
 };
+use bevy::window::PrimaryWindow;
+
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
 use crate::platform::persistence::StorageStatus;
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
+use crate::presentation::touch::InputMode;
 
 pub const TITLE_HEADING: &str = "Home Run Derby";
 pub const SCORING_RULE: &str = "1 point per 4 ft, +100 per home run";
@@ -58,6 +61,60 @@ pub const SWEET_SPOT_MARK: &str = "*";
 
 /// Menus draw above the HUD so the paused scoreboard sits under the dim.
 const MENU_LAYER: i32 = 1;
+/// The rotate overlay covers every screen, menus included.
+const OVERLAY_LAYER: i32 = MENU_LAYER + 1;
+
+pub const ROTATE_HEADING: &str = "Rotate your device";
+pub const ROTATE_LINE: &str = "Derby plays in landscape.";
+
+/// The full-screen rotate overlay (contracts/touch-ui.md `Rotate overlay`).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RotateOverlay;
+
+/// A node whose arrangement changes on short screens (contracts/touch-ui.md `Compact layout`).
+/// Desktop windows are never short, so the normal arrangement is the spec 005 layout.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactPart {
+    /// Stacks its children normally and puts them side by side when compact.
+    SideBySide,
+    /// A row of buttons normally, a column when compact.
+    StackedActions,
+    /// Full width normally; shares the row equally when compact.
+    Half,
+    /// Shown only when compact (the second results table's header).
+    CompactOnly,
+}
+
+impl CompactPart {
+    fn arrange(self, node: &mut Mut<Node>, compact: bool) {
+        match self {
+            CompactPart::SideBySide | CompactPart::StackedActions => {
+                let side_by_side = (self == CompactPart::SideBySide) == compact;
+                let direction = if side_by_side {
+                    FlexDirection::Row
+                } else {
+                    FlexDirection::Column
+                };
+                if node.flex_direction != direction {
+                    node.flex_direction = direction;
+                }
+            }
+            CompactPart::Half => {
+                let (width, grow, basis) = if compact {
+                    (Val::Auto, 1.0, Val::ZERO)
+                } else {
+                    (Val::Percent(zones::FULL), 0.0, Val::Auto)
+                };
+                if node.width != width || node.flex_grow != grow || node.flex_basis != basis {
+                    node.width = width;
+                    node.flex_grow = grow;
+                    node.flex_basis = basis;
+                }
+            }
+            CompactPart::CompactOnly => set_display(node, compact),
+        }
+    }
+}
 
 /// The root backdrop of one menu screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,8 +348,11 @@ pub(super) fn menu_frame(
 }
 
 /// A row of buttons; the first action is primary, the rest secondary.
-pub(super) fn action_row(parent: &mut ChildSpawnerCommands, actions: &[(&str, UiAction)]) {
-    widgets::panel(
+pub(super) fn action_row<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    actions: &[(&str, UiAction)],
+) -> EntityCommands<'a> {
+    let mut row = widgets::panel(
         parent,
         SurfaceRole::Clear,
         SpacingRole::padded(SpaceSize::Sm, SpaceSize::Md),
@@ -301,8 +361,8 @@ pub(super) fn action_row(parent: &mut ChildSpawnerCommands, actions: &[(&str, Ui
             justify_content: JustifyContent::Center,
             ..default()
         },
-    )
-    .with_children(|row| {
+    );
+    row.with_children(|row| {
         for (index, (label, action)) in actions.iter().enumerate() {
             if index == 0 {
                 widgets::primary_button(row, *label, *action);
@@ -311,6 +371,50 @@ pub(super) fn action_row(parent: &mut ChildSpawnerCommands, actions: &[(&str, Ui
             }
         }
     });
+    row
+}
+
+/// A [`CompactPart::SideBySide`] group with the panel's gap, so in the normal arrangement it lays
+/// out exactly like its children placed in the panel directly.
+fn side_by_side<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    gap: SpaceSize,
+    align_items: AlignItems,
+) -> EntityCommands<'a> {
+    let mut group = widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(gap),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items,
+            width: Val::Percent(zones::FULL),
+            ..default()
+        },
+    );
+    group.insert(CompactPart::SideBySide);
+    group
+}
+
+/// A [`CompactPart::Half`] column inside a [`side_by_side`] group.
+fn half<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    gap: SpaceSize,
+    align_items: AlignItems,
+) -> EntityCommands<'a> {
+    let mut column = widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(gap),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items,
+            width: Val::Percent(zones::FULL),
+            ..default()
+        },
+    );
+    column.insert(CompactPart::Half);
+    column
 }
 
 fn field(parent: &mut ChildSpawnerCommands, field: ScreenField, role: TextRole) {
@@ -361,15 +465,21 @@ fn spawn_title(commands: &mut Commands) {
                 ScreenField::TitleBest,
                 TextRole::new(TypeSize::Title, TextTone::Accent, FaceRole::Numeral),
             );
-            controls_list(panel, UiScreen::Title);
-            widgets::text(panel, SCORING_RULE, TextRole::body(TextTone::Muted));
-            action_row(
-                panel,
-                &[
-                    ("Start", UiAction::Start),
-                    ("Settings", UiAction::OpenSettings),
-                ],
-            );
+            // Compact: the controls list beside the buttons.
+            side_by_side(panel, SpaceSize::Md, AlignItems::Center).with_children(|body| {
+                half(body, SpaceSize::Md, AlignItems::Center).with_children(|list| {
+                    controls_list(list, UiScreen::Title);
+                    widgets::text(list, SCORING_RULE, TextRole::body(TextTone::Muted));
+                });
+                action_row(
+                    body,
+                    &[
+                        ("Start", UiAction::Start),
+                        ("Settings", UiAction::OpenSettings),
+                    ],
+                )
+                .insert(CompactPart::StackedActions);
+            });
         },
     );
 }
@@ -484,44 +594,56 @@ fn record_summary(summary: &mut ChildSpawnerCommands) {
     );
 }
 
+/// Rows per results table in the compact arrangement, which shows two tables side by side.
+const RESULTS_ROWS_PER_HALF: usize = RESULTS_ROWS / 2;
+
+fn results_header<'a>(table: &'a mut ChildSpawnerCommands) -> EntityCommands<'a> {
+    let header = RESULTS_HEADER
+        .iter()
+        .zip(zones::RESULTS_COLUMNS)
+        .zip(RESULTS_FACES)
+        .map(|((text, width_percent), face)| TableCell {
+            text: (*text).to_owned(),
+            tone: TextTone::Muted,
+            face,
+            width_percent,
+            marker: (),
+        });
+    widgets::table_row(table, header, false)
+}
+
+/// Swings 1-5 and 6-10 as two halves: stacked under one header normally (the spec 005 table),
+/// side by side with a header each when compact.
 fn results_table(parent: &mut ChildSpawnerCommands) {
-    widgets::panel(
-        parent,
-        SurfaceRole::Clear,
-        SpacingRole::gap(SpaceSize::Xs),
-        Node {
-            flex_direction: FlexDirection::Column,
-            width: Val::Percent(zones::FULL),
-            ..default()
-        },
-    )
-    .with_children(|table| {
-        let header = RESULTS_HEADER
-            .iter()
-            .zip(zones::RESULTS_COLUMNS)
-            .zip(RESULTS_FACES)
-            .map(|((text, width_percent), face)| TableCell {
-                text: (*text).to_owned(),
-                tone: TextTone::Muted,
-                face,
-                width_percent,
-                marker: (),
+    side_by_side(parent, SpaceSize::Xs, AlignItems::Stretch).with_children(|tables| {
+        let rows = results_rows(&[]);
+        for (index, rows) in rows.chunks(RESULTS_ROWS_PER_HALF).enumerate() {
+            half(tables, SpaceSize::Xs, AlignItems::Stretch).with_children(|table| {
+                let mut header = results_header(table);
+                if index > 0 {
+                    header
+                        .insert(CompactPart::CompactOnly)
+                        .entry::<Node>()
+                        .and_modify(|mut node| node.display = Display::None);
+                }
+                for (offset, contents) in rows.iter().enumerate() {
+                    let row = index * RESULTS_ROWS_PER_HALF + offset;
+                    let cells = contents
+                        .cells
+                        .clone()
+                        .into_iter()
+                        .zip(zones::RESULTS_COLUMNS)
+                        .enumerate()
+                        .map(|(column, (text, width_percent))| TableCell {
+                            text,
+                            tone: cell_tone(column, contents.timing),
+                            face: RESULTS_FACES[column],
+                            width_percent,
+                            marker: ResultsCell { row, column },
+                        });
+                    widgets::table_row(table, cells, row.is_multiple_of(2));
+                }
             });
-        widgets::table_row(table, header, false);
-        for (row, contents) in results_rows(&[]).into_iter().enumerate() {
-            let cells = contents
-                .cells
-                .into_iter()
-                .zip(zones::RESULTS_COLUMNS)
-                .enumerate()
-                .map(|(column, (text, width_percent))| TableCell {
-                    text,
-                    tone: cell_tone(column, contents.timing),
-                    face: RESULTS_FACES[column],
-                    width_percent,
-                    marker: ResultsCell { row, column },
-                });
-            widgets::table_row(table, cells, row % 2 == 0);
         }
     });
 }
@@ -575,11 +697,44 @@ fn spawn_load_failure(commands: &mut Commands) {
     );
 }
 
+fn spawn_rotate_overlay(commands: &mut Commands) {
+    commands
+        .spawn((
+            RotateOverlay,
+            SurfaceRole::Surface,
+            SpacingRole::padded(SpaceSize::Xl, SpaceSize::Md),
+            GlobalZIndex(OVERLAY_LAYER),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(zones::FULL),
+                height: Val::Percent(zones::FULL),
+                flex_direction: FlexDirection::Column,
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            BackgroundColor::default(),
+            BorderColor::default(),
+        ))
+        .with_children(|overlay| {
+            widgets::text(
+                overlay,
+                ROTATE_HEADING,
+                TextRole::new(TypeSize::Heading, TextTone::Primary, FaceRole::Heading),
+            )
+            .insert(TextLayout::new(Justify::Center, LineBreak::WordBoundary));
+            widgets::text(overlay, ROTATE_LINE, TextRole::body(TextTone::Primary))
+                .insert(TextLayout::new(Justify::Center, LineBreak::WordBoundary));
+        });
+}
+
 pub fn spawn_screens(mut commands: Commands) {
     spawn_title(&mut commands);
     spawn_paused(&mut commands);
     spawn_results(&mut commands);
     spawn_load_failure(&mut commands);
+    spawn_rotate_overlay(&mut commands);
 }
 
 /// Numbers every focus stop of every menu panel in visual order and tags it with its menu.
@@ -663,6 +818,36 @@ pub fn update_screens(
     }
 }
 
+/// Picks the normal or compact arrangement from the window height (`compact`), switching when it
+/// crosses 540 logical pixels.
+pub fn apply_compact_layout(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut parts: Query<(&CompactPart, &mut Node)>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    if window.height() <= 0.0 {
+        return;
+    }
+    let compact = super::compact(window.height());
+    for (part, mut node) in &mut parts {
+        part.arrange(&mut node, compact);
+    }
+}
+
+/// Shows the rotate overlay while a phone or tablet is held upright.
+pub fn update_rotate_overlay(
+    mode: Option<Res<InputMode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut overlays: Query<&mut Node, With<RotateOverlay>>,
+) {
+    let shown = super::overlay_shown(mode.as_deref(), &windows);
+    for mut node in &mut overlays {
+        set_display(&mut node, shown);
+    }
+}
+
 /// Refills the results table when the swing log changes.
 pub fn update_results_table(
     snapshot: Res<PresentationSnapshot>,
@@ -695,8 +880,11 @@ mod tests {
         ResultsCell, SCORING_RULE, ScreenField, controls_for, field_text, record_line,
         results_rows, spawn_screens,
     };
+    use crate::app::{AssetsReady, GameRulesSet};
     use crate::app::{Outcome, PresentationSnapshot, SwingLogEntry};
+    use crate::game::StartRound;
     use crate::game::hitting::LoadTiming;
+    use crate::game::state::RoundState;
     use crate::game::swing::TimingClass;
     use crate::presentation::theme::TimingKind;
     use crate::presentation::ui::UiScreen;
@@ -1111,5 +1299,390 @@ mod tests {
             paused_line.as_deref(),
             Some("Pitch 1 of 10  |  Score 0  |  HR 0")
         );
+    }
+
+    // --- Spec 006 US1: compact layout (T014) ------------------------------------------------
+
+    use bevy::window::{PrimaryWindow, WindowResolution};
+
+    use super::{CompactPart, ROTATE_HEADING, ROTATE_LINE, RotateOverlay, apply_compact_layout};
+    use crate::presentation::ui::compact;
+
+    #[test]
+    fn compact_is_only_below_540_logical_pixels() {
+        for height in [300.0, 360.0, 390.0, 539.9] {
+            assert!(compact(height), "{height}");
+        }
+        for height in [540.0, 720.0, 768.0, 1080.0] {
+            assert!(!compact(height), "{height}");
+        }
+    }
+
+    fn window(width: u32, height: u32) -> (Window, PrimaryWindow) {
+        (
+            Window {
+                resolution: WindowResolution::new(width, height),
+                ..default()
+            },
+            PrimaryWindow,
+        )
+    }
+
+    /// `root`'s descendants, depth first.
+    fn descendants(world: &World, root: Entity) -> Vec<Entity> {
+        let mut found = Vec::new();
+        let mut stack = vec![root];
+        while let Some(entity) = stack.pop() {
+            if entity != root {
+                found.push(entity);
+            }
+            if let Some(children) = world.get::<Children>(entity) {
+                stack.extend(children.iter().rev());
+            }
+        }
+        found
+    }
+
+    /// Every compact part on `screen`'s panel, with its node.
+    fn compact_parts(app: &mut App, screen: UiScreen) -> Vec<(CompactPart, Node)> {
+        let world = app.world_mut();
+        let root = world
+            .query::<(Entity, &MenuScreen)>()
+            .iter(world)
+            .find(|(_, menu)| menu.0 == screen)
+            .map(|(entity, _)| entity)
+            .expect("the screen's panel");
+        descendants(world, root)
+            .into_iter()
+            .filter_map(|entity| {
+                let part = *world.get::<CompactPart>(entity)?;
+                Some((part, world.get::<Node>(entity)?.clone()))
+            })
+            .collect()
+    }
+
+    fn layout_app(width: u32, height: u32) -> App {
+        let mut app = App::new();
+        app.add_systems(Startup, spawn_screens)
+            .add_systems(Update, apply_compact_layout);
+        app.world_mut().spawn(window(width, height));
+        app.update();
+        app
+    }
+
+    fn assert_arrangement(app: &mut App, screen: UiScreen, compact: bool, size: &str) {
+        let parts = compact_parts(app, screen);
+        assert!(
+            parts
+                .iter()
+                .any(|(part, _)| *part == CompactPart::SideBySide),
+            "{screen:?} has a compact arrangement"
+        );
+        for (part, node) in parts {
+            match part {
+                CompactPart::SideBySide => {
+                    let expected = if compact {
+                        FlexDirection::Row
+                    } else {
+                        FlexDirection::Column
+                    };
+                    assert_eq!(node.flex_direction, expected, "{screen:?} {size}");
+                }
+                CompactPart::StackedActions => {
+                    let expected = if compact {
+                        FlexDirection::Column
+                    } else {
+                        FlexDirection::Row
+                    };
+                    assert_eq!(node.flex_direction, expected, "{screen:?} {size}");
+                }
+                CompactPart::Half => {
+                    let expected = if compact {
+                        Val::Auto
+                    } else {
+                        Val::Percent(100.0)
+                    };
+                    assert_eq!(node.width, expected, "{screen:?} {size}");
+                }
+                CompactPart::CompactOnly => {
+                    let expected = if compact {
+                        Display::Flex
+                    } else {
+                        Display::None
+                    };
+                    assert_eq!(node.display, expected, "{screen:?} {size}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn title_and_results_use_the_compact_arrangement_only_on_short_screens() {
+        for (width, height) in [(740, 360), (844, 390)] {
+            let mut app = layout_app(width, height);
+            for screen in [UiScreen::Title, UiScreen::Results] {
+                assert_arrangement(&mut app, screen, true, &format!("{width}x{height}"));
+            }
+        }
+        for (width, height) in [(960, 540), (1024, 768), (1280, 720), (1920, 1080)] {
+            let mut app = layout_app(width, height);
+            for screen in [UiScreen::Title, UiScreen::Results] {
+                assert_arrangement(&mut app, screen, false, &format!("{width}x{height}"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_arrangement_switches_when_the_height_crosses_540() {
+        let mut app = layout_app(960, 540);
+        assert_arrangement(&mut app, UiScreen::Results, false, "960x540");
+        let world = app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .resolution
+            .set(960.0, 500.0);
+        app.update();
+        assert_arrangement(&mut app, UiScreen::Results, true, "960x500");
+        let world = app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .resolution
+            .set(960.0, 600.0);
+        app.update();
+        assert_arrangement(&mut app, UiScreen::Results, false, "960x600");
+    }
+
+    #[test]
+    fn the_compact_results_keep_ten_rows_in_two_tables_of_five() {
+        let mut app = layout_app(844, 390);
+        let world = app.world_mut();
+        let halves: Vec<Entity> = world
+            .query::<(Entity, &CompactPart)>()
+            .iter(world)
+            .filter(|(_, part)| **part == CompactPart::Half)
+            .map(|(entity, _)| entity)
+            .collect();
+        let mut rows_per_half: Vec<Vec<usize>> = halves
+            .iter()
+            .map(|half| {
+                let mut rows: Vec<usize> = descendants(world, *half)
+                    .into_iter()
+                    .filter_map(|entity| world.get::<ResultsCell>(entity))
+                    .filter(|cell| cell.column == 0)
+                    .map(|cell| cell.row)
+                    .collect();
+                rows.sort_unstable();
+                rows
+            })
+            .filter(|rows| !rows.is_empty())
+            .collect();
+        rows_per_half.sort();
+        assert_eq!(rows_per_half, [vec![0, 1, 2, 3, 4], vec![5, 6, 7, 8, 9]]);
+    }
+
+    // --- Spec 006 US1: rotate overlay (T015) ------------------------------------------------
+
+    use crate::app::{RuleClock, build_app};
+    use crate::game::{SuspendRequested, SwingRequested};
+    use crate::presentation::input::GameplayInputPlugin;
+    use crate::presentation::touch::{InputMode, TouchPlugin, test_input};
+    use crate::presentation::ui::GameplayUiPlugin;
+
+    #[derive(Resource, Default)]
+    struct Counts {
+        suspends: usize,
+        swings: usize,
+    }
+
+    fn count(
+        mut suspends: MessageReader<SuspendRequested>,
+        mut swings: MessageReader<SwingRequested>,
+        mut counts: ResMut<Counts>,
+    ) {
+        counts.suspends += suspends.read().count();
+        counts.swings += swings.read().count();
+    }
+
+    fn overlay_app(touch_primary: bool, width: u32, height: u32) -> App {
+        let mut app = build_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .init_resource::<Counts>()
+            .add_plugins((GameplayInputPlugin, TouchPlugin, GameplayUiPlugin))
+            .insert_resource(InputMode::new(touch_primary))
+            .add_systems(Update, count.after(GameRulesSet));
+        test_input::add_touch_input(&mut app);
+        app.world_mut().spawn(window(width, height));
+        app
+    }
+
+    fn overlay_shown(app: &mut App) -> bool {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Node, With<RotateOverlay>>()
+            .single(world)
+            .expect("one rotate overlay")
+            .display
+            != Display::None
+    }
+
+    fn resize(app: &mut App, width: f32, height: f32) {
+        let world = app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .resolution
+            .set(width, height);
+    }
+
+    fn round_state(app: &App) -> RoundState {
+        app.world().resource::<crate::app::Initialization>().state()
+    }
+
+    fn counts(app: &App) -> (usize, usize) {
+        let counts = app.world().resource::<Counts>();
+        (counts.suspends, counts.swings)
+    }
+
+    fn press(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release_all();
+        keys.clear();
+    }
+
+    #[test]
+    fn the_overlay_says_to_rotate() {
+        let mut app = overlay_app(true, 390, 844);
+        app.update();
+        let world = app.world_mut();
+        let overlay = world
+            .query_filtered::<Entity, With<RotateOverlay>>()
+            .single(world)
+            .unwrap();
+        let texts: Vec<String> = descendants(world, overlay)
+            .into_iter()
+            .filter_map(|entity| world.get::<Text>(entity).map(|text| text.0.clone()))
+            .collect();
+        assert_eq!(texts, [ROTATE_HEADING, ROTATE_LINE]);
+        assert_eq!(ROTATE_HEADING, "Rotate your device");
+        assert_eq!(ROTATE_LINE, "Derby plays in landscape.");
+    }
+
+    #[test]
+    fn a_phone_opened_in_portrait_shows_the_overlay_from_the_first_frame() {
+        let mut app = overlay_app(true, 390, 844);
+        app.update();
+        assert!(overlay_shown(&mut app), "loading");
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        assert_eq!(round_state(&app), RoundState::Title);
+        assert!(overlay_shown(&mut app), "over the title");
+    }
+
+    #[test]
+    fn a_desktop_window_of_any_shape_never_shows_the_overlay() {
+        for (width, height) in [(500, 1000), (960, 540), (600, 600)] {
+            let mut app = overlay_app(false, width, height);
+            app.update();
+            assert!(!overlay_shown(&mut app), "{width}x{height}");
+            // Even after a touch on a touchscreen laptop.
+            test_input::start(&mut app, 1, Vec2::new(10.0, 10.0));
+            app.update();
+            assert!(app.world().resource::<InputMode>().touch_controls());
+            assert!(!overlay_shown(&mut app), "{width}x{height} after a touch");
+        }
+    }
+
+    #[test]
+    fn turning_to_portrait_mid_round_pauses_once_and_landscape_shows_the_pause_menu() {
+        let mut app = overlay_app(true, 844, 390);
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        while round_state(&app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        assert!(!overlay_shown(&mut app));
+        assert_eq!(counts(&app).0, 0);
+
+        resize(&mut app, 390.0, 844.0);
+        app.update();
+        assert!(overlay_shown(&mut app));
+        assert_eq!(round_state(&app), RoundState::Paused);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(counts(&app).0, 1, "one suspend on entering portrait");
+
+        resize(&mut app, 844.0, 390.0);
+        app.update();
+        assert!(!overlay_shown(&mut app));
+        assert_eq!(round_state(&app), RoundState::Paused);
+        assert!(
+            shown_screens(&mut app).contains(&UiScreen::Paused),
+            "the pause menu underneath"
+        );
+        assert_eq!(counts(&app).0, 1);
+    }
+
+    #[test]
+    fn touch_mouse_and_keys_do_nothing_while_the_overlay_shows() {
+        let mut app = overlay_app(true, 844, 390);
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        while round_state(&app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+
+        // Portrait arrives on the same frame as a Space swing and a swing-half touch.
+        resize(&mut app, 390.0, 844.0);
+        test_input::start(&mut app, 1, Vec2::new(300.0, 400.0));
+        test_input::start(&mut app, 2, Vec2::new(100.0, 400.0));
+        press(&mut app, KeyCode::Space);
+        assert_eq!(counts(&app).1, 0, "no swing");
+        assert_eq!(round_state(&app), RoundState::Paused);
+        assert_eq!(
+            app.world()
+                .resource::<crate::presentation::input::LoadControl>()
+                .started_step(),
+            None,
+            "no load"
+        );
+
+        // Escape and Enter would resume; a click on Resume would too.
+        let step = app.world().resource::<RuleClock>().step();
+        press(&mut app, KeyCode::Escape);
+        press(&mut app, KeyCode::Enter);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut()
+            .write_message(crate::presentation::ui::input_map::UiActionRequested(
+                UiAction::Resume,
+            ));
+        app.update();
+        test_input::end(&mut app, 1, Vec2::new(300.0, 400.0));
+        test_input::end(&mut app, 2, Vec2::new(100.0, 400.0));
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(round_state(&app), RoundState::Paused, "still paused");
+        assert_eq!(app.world().resource::<RuleClock>().step(), step);
+        assert_eq!(counts(&app).1, 0);
     }
 }

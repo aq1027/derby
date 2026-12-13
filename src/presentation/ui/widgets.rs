@@ -8,6 +8,7 @@
 //! [`UiFocus`] holds the focused stop. Every builder emits [`UiAction`] messages; screens never see
 //! the pointer or keyboard directly.
 
+use bevy::input::touch::Touches;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -112,7 +113,8 @@ type HitTarget<'a> = (
     &'a mut WidgetState,
 );
 
-fn is_hit(
+/// Whether a physical-pixel `point` lies on a visible, laid-out node.
+pub(crate) fn is_hit(
     computed: &ComputedNode,
     transform: &UiGlobalTransform,
     visibility: &InheritedVisibility,
@@ -123,30 +125,46 @@ fn is_hit(
         && cursor.is_some_and(|point| computed.contains_point(*transform, point))
 }
 
-/// Updates hover, pressed, and focused state from the cursor and [`UiFocus`], and fires the
-/// topmost enabled button under a fresh left press. A clicked focus stop takes focus, without
-/// showing the ring.
+/// Updates hover, pressed, and focused state from the cursor, touches and [`UiFocus`], and fires
+/// the topmost enabled button under a fresh left press or a touch that starts this frame. A
+/// touch shows the button pressed while the finger that started on it stays inside, and never
+/// hovers it. A clicked or tapped focus stop takes focus, without showing the ring.
 pub fn update_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Option<Res<Touches>>,
     mut focus: ResMut<UiFocus>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut buttons: Query<HitTarget>,
     mut actions: MessageWriter<UiActionRequested>,
 ) {
-    let cursor = windows
-        .iter()
-        .find_map(|window| window.physical_cursor_position());
+    let window = windows.iter().next();
+    let cursor = window.and_then(Window::physical_cursor_position);
+    // Touches are logical pixels; the hit test is physical, as for the cursor.
+    let scale = window.map_or(1.0, Window::scale_factor);
+    let touches = touches.as_deref();
     let mut fired = false;
     for (entity, button, focusable, computed, transform, visibility, mut state) in &mut buttons {
+        let hit = |point: Vec2| is_hit(computed, transform, visibility, Some(point * scale));
         let hovered = is_hit(computed, transform, visibility, cursor);
+        let touch_held = touches.is_some_and(|touches| {
+            touches
+                .iter()
+                .any(|touch| hit(touch.start_position()) && hit(touch.position()))
+        });
+        let touch_started = touches.is_some_and(|touches| {
+            touches
+                .iter_just_pressed()
+                .any(|touch| hit(touch.start_position()))
+        });
         let next = WidgetState {
             hovered,
-            pressed: hovered && mouse.pressed(MouseButton::Left),
+            pressed: (hovered && mouse.pressed(MouseButton::Left)) || touch_held,
             focused: focus.shows_on(entity),
             disabled: state.disabled,
         };
         state.set_if_neq(next);
-        if hovered && !next.disabled && !fired && mouse.just_pressed(MouseButton::Left) {
+        let pressed_now = (hovered && mouse.just_pressed(MouseButton::Left)) || touch_started;
+        if pressed_now && !next.disabled && !fired {
             fired = true;
             if focusable && focus.focused != Some(entity) {
                 focus.focused = Some(entity);
@@ -509,5 +527,170 @@ mod tests {
         // The stepper's arrows are not separate stops.
         let world = app.world_mut();
         assert_eq!(world.query::<&Focusable>().iter(world).count(), 3);
+    }
+
+    // --- Spec 006 US1: button presses by touch (T012) ---------------------------------------
+
+    use bevy::window::{PrimaryWindow, WindowResolution};
+
+    use super::update_buttons;
+    use crate::presentation::touch::test_input;
+    use crate::presentation::ui::input_map::UiActionRequested;
+
+    /// Physical pixels per logical pixel in these tests, so a missing scale shows up.
+    const SCALE: f32 = 2.0;
+    /// A button 100x50 physical pixels centred at (200, 100) physical: logical (75..125, 37.5..62.5).
+    const CENTRE: Vec2 = Vec2::new(200.0, 100.0);
+    const INSIDE: Vec2 = Vec2::new(100.0, 50.0);
+    const OUTSIDE: Vec2 = Vec2::new(200.0, 100.0);
+
+    #[derive(Resource, Default)]
+    struct Fired(Vec<UiAction>);
+
+    fn record(mut actions: MessageReader<UiActionRequested>, mut fired: ResMut<Fired>) {
+        fired.0.extend(actions.read().map(|action| action.0));
+    }
+
+    fn button_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiFocus>()
+            .init_resource::<Fired>()
+            .add_message::<UiActionRequested>()
+            .add_systems(Update, (update_buttons, record).chain());
+        test_input::add_touch_input(&mut app);
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(1600, 900).with_scale_factor_override(SCALE),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app
+    }
+
+    fn spawn_button(app: &mut App, action: UiAction, state: WidgetState, shown: bool) -> Entity {
+        app.world_mut()
+            .spawn((
+                UiButton { action },
+                state,
+                ComputedNode {
+                    size: Vec2::new(100.0, 50.0),
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(CENTRE),
+                if shown {
+                    InheritedVisibility::VISIBLE
+                } else {
+                    InheritedVisibility::HIDDEN
+                },
+            ))
+            .id()
+    }
+
+    fn fired(app: &App) -> Vec<UiAction> {
+        app.world().resource::<Fired>().0.clone()
+    }
+
+    fn state(app: &App, button: Entity) -> WidgetState {
+        *app.world().get::<WidgetState>(button).unwrap()
+    }
+
+    #[test]
+    fn a_touch_starting_inside_a_button_fires_it_once() {
+        let mut app = button_app();
+        spawn_button(&mut app, UiAction::Start, WidgetState::default(), true);
+        test_input::start(&mut app, 1, OUTSIDE);
+        app.update();
+        assert!(
+            fired(&app).is_empty(),
+            "logical position is scaled to physical"
+        );
+        test_input::end(&mut app, 1, OUTSIDE);
+        app.update();
+
+        test_input::start(&mut app, 2, INSIDE);
+        app.update();
+        assert_eq!(fired(&app), [UiAction::Start]);
+        app.update();
+        test_input::end(&mut app, 2, INSIDE);
+        app.update();
+        assert_eq!(
+            fired(&app),
+            [UiAction::Start],
+            "holding or lifting never fires again"
+        );
+    }
+
+    #[test]
+    fn only_one_enabled_visible_button_fires_under_a_touch() {
+        let mut app = button_app();
+        spawn_button(
+            &mut app,
+            UiAction::Title,
+            WidgetState {
+                disabled: true,
+                ..default()
+            },
+            true,
+        );
+        spawn_button(&mut app, UiAction::Restart, WidgetState::default(), false);
+        spawn_button(&mut app, UiAction::Start, WidgetState::default(), true);
+        spawn_button(&mut app, UiAction::Resume, WidgetState::default(), true);
+        test_input::start(&mut app, 1, INSIDE);
+        test_input::start(&mut app, 2, INSIDE + Vec2::X);
+        app.update();
+        let fired = fired(&app);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert!(matches!(fired[0], UiAction::Start | UiAction::Resume));
+    }
+
+    #[test]
+    fn a_disabled_or_hidden_button_never_fires_by_touch() {
+        let mut app = button_app();
+        spawn_button(
+            &mut app,
+            UiAction::Start,
+            WidgetState {
+                disabled: true,
+                ..default()
+            },
+            true,
+        );
+        spawn_button(&mut app, UiAction::Resume, WidgetState::default(), false);
+        test_input::start(&mut app, 1, INSIDE);
+        app.update();
+        assert!(fired(&app).is_empty());
+    }
+
+    #[test]
+    fn a_touch_shows_pressed_while_it_stays_inside_and_never_hovers() {
+        let mut app = button_app();
+        let button = spawn_button(&mut app, UiAction::Start, WidgetState::default(), true);
+        test_input::start(&mut app, 1, INSIDE);
+        app.update();
+        assert!(state(&app, button).pressed);
+        assert!(!state(&app, button).hovered, "a touch never hovers");
+
+        test_input::move_to(&mut app, 1, INSIDE + Vec2::new(10.0, 5.0));
+        app.update();
+        assert!(state(&app, button).pressed, "still inside");
+        test_input::move_to(&mut app, 1, OUTSIDE);
+        app.update();
+        assert!(!state(&app, button).pressed, "slid out");
+        test_input::move_to(&mut app, 1, INSIDE);
+        app.update();
+        assert!(state(&app, button).pressed, "back inside");
+        test_input::end(&mut app, 1, INSIDE);
+        app.update();
+        assert_eq!(state(&app, button), WidgetState::default());
+
+        // A touch that starts elsewhere and slides in neither presses nor fires.
+        test_input::start(&mut app, 2, OUTSIDE);
+        app.update();
+        test_input::move_to(&mut app, 2, INSIDE);
+        app.update();
+        assert!(!state(&app, button).pressed);
+        assert_eq!(fired(&app), [UiAction::Start]);
     }
 }
