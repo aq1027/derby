@@ -1,0 +1,255 @@
+# Feature Specification: Catcher-View Camera
+
+**Feature Branch**: `005-catcher-view-camera`
+
+**Created**: 2026-12-12
+
+**Status**: Draft
+
+**Input**: User description: "Start spec 005, the catcher-view camera with a transition on contact
+(planned in specs 003 and 004). Behind the plate, low; the catcher is out of frame, so the batter sees
+the full plate in the middle and can see the ball coming in. On contact the camera rises and follows
+the ball. Keep the ball's speed where it is; I will ask for a retune if one is needed. Keep both
+cameras for now: work toward replacing the side view, but I want to be able to switch back until I
+think the new view is good."
+
+## Context
+
+Today the game is watched from a fixed side view, high on the third-base side, looking across the
+field. The pitch crosses the screen from right to left, so the player judges its timing from sideways
+motion. After a hit the view pans to keep the ball in sight. Spec 004 added a pitcher with a windup,
+a batter with a bat, and a catcher.
+
+This feature adds a second gameplay camera: a view from low behind home plate, looking out at the
+pitcher, the way a hitter sees the game. The pitch comes toward the player. When the bat meets the
+ball, the camera rises and turns to follow the hit out to where it lands, then returns for the next
+pitch. The side view stays as a setting so the owner can switch back while the new view is tuned.
+Everything here is what the player sees: the rules from spec 003 do not change.
+
+## Clarifications
+
+### Session 2026-12-12
+
+- Q: Where should the camera sit while the pitch comes in? → A: Behind the plate, low. The catcher is
+  out of frame, the full plate is in the middle of the screen, and the player can see the ball coming
+  in.
+- Q: How should the camera move when the bat hits the ball? → A: It rises and follows: from the
+  catcher view the camera smoothly lifts and turns to follow the ball out to where it lands, then
+  returns for the next pitch.
+- Q: Should this feature also retune how fast hit balls move on screen? → A: No. Keep the replay speed
+  where it is; the owner will ask for a retune if one is needed.
+- Q: What happens to today's side camera? → A: Keep both for now. The catcher view is the direction
+  of travel, but the owner wants to switch back to the side view until satisfied with the new one.
+
+## User Scenarios & Testing *(mandatory)*
+
+### User Story 1 - See the Pitch Come In from Behind the Plate (Priority: P1)
+
+The player watches each pitch from low behind home plate. The whole plate sits in the middle of the
+screen, the batter stands beside it, and the pitcher winds up in the distance. The ball comes toward
+the player, growing as it nears, so the player times the swing off the ball's approach.
+
+**Why this priority**: It is the feature: the view a hitter has. Every pitch is watched from here, and
+timing the load and swing has to work at least as well as it does from the side.
+
+**Independent Test**: Play a round in the catcher view with no hits needed. The plate is centered and
+fully visible, the pitcher's windup and release are easy to follow, the ball can be seen the whole
+way in, and the load and swing can be timed as before.
+
+**Acceptance Scenarios**:
+
+1. **Given** the catcher view is chosen, **When** a round starts, **Then** the view is from low behind
+   the plate, with the full plate in the middle of the screen, the batter beside it, the pitcher and the
+   mound in the distance, and the catcher out of frame.
+2. **Given** a pitch is coming, **When** the pitcher winds up and releases, **Then** the windup and
+   the release are easy to follow from this view, and the ball is seen leaving the hand.
+3. **Given** a pitch is in flight, **When** it travels toward the plate, **Then** the ball is in view
+   the whole way from the release to past the plate, never hidden by the batter, the pitcher, or the
+   interface, and it grows as it nears.
+4. **Given** the player starts the load at the release and swings at the ideal moment, **When** the
+   swing resolves, **Then** the load is full and the timing reads as it would from the side view.
+5. **Given** the player swings and misses, or lets a pitch go, **When** the pitch passes the plate,
+   **Then** the bat visibly misses and the ball carries on past the plate toward the catcher.
+
+---
+
+### User Story 2 - Follow the Hit Out to Where It Lands (Priority: P1)
+
+When the bat meets the ball, the camera rises and turns to follow the ball as it flies, so the player
+watches the hit carry out over the field and sees where it lands. Then the camera returns behind the
+plate in time for the next pitch.
+
+**Why this priority**: The low view behind the plate cannot show where a hit goes. Following the ball
+is what makes the result readable from this camera, and it is the "transition on contact" planned
+since spec 003.
+
+**Independent Test**: Play a round with grounders, line drives, fly balls, fouls, and a home run.
+After each hit the camera rises and follows the ball to its landing, the landing marker and the
+distance can be read, and the camera is back behind the plate before the next windup begins.
+
+**Acceptance Scenarios**:
+
+1. **Given** the catcher view, **When** the bat meets the ball, **Then** the contact is seen from
+   behind the plate first, and then the camera smoothly rises and turns to follow the ball.
+2. **Given** a hit is in flight, **When** the camera follows it, **Then** the ball stays in view until
+   it lands, and the landing marker is in view when it appears.
+3. **Given** a hit to either foul line, a ground ball, a pop-up, or a home run over the fence, **When**
+   it flies, **Then** the camera follows it the same way and the ball stays in view.
+4. **Given** the result has been shown, **When** the next pitch's windup begins, **Then** the camera is
+   already back in the catcher view, still.
+5. **Given** reduced motion is on, **When** a hit flies, **Then** the camera does not sweep: it changes
+   at once to a still, raised view that shows the ball's flight and its landing, and changes back at once
+   for the next pitch.
+
+---
+
+### User Story 3 - Switch Back to the Side View (Priority: P1)
+
+A Camera setting chooses between the catcher view and today's side view. The catcher view is the
+default. The side view plays exactly as it does today, so the owner can compare the two and fall back
+while the new view is tuned.
+
+**Why this priority**: The owner asked for it as a condition of the change: the new view replaces the
+old one only once the owner thinks it is good.
+
+**Independent Test**: Open Settings, switch the camera to the side view, and play: the game looks and
+plays as it did before this feature. Switch back to the catcher view. Reload the page: the last choice
+is kept.
+
+**Acceptance Scenarios**:
+
+1. **Given** a first visit or settings saved before this feature, **When** the game starts, **Then**
+   the catcher view is used.
+2. **Given** Settings is open, **When** the player changes the Camera setting, **Then** the new view
+   applies at once, and the setting row reads "Camera: Catcher view" or "Camera: Side view".
+3. **Given** the side view is chosen, **When** a round is played, **Then** the camera, its framing, and
+   its follow of the ball are the same as before this feature.
+4. **Given** a camera choice was made, **When** the page is reloaded, **Then** the same view is used.
+5. **Given** the game is paused mid-round, **When** the camera is switched from Settings and play
+   resumes, **Then** the round carries on from where it stopped in the new view, with its state, pitch
+   number, score, and clock unchanged.
+
+---
+
+### Edge Cases
+
+- A late swing makes contact with the ball slightly behind the plate (about 2.6 scene units deep): the
+  contact point is still in view in the catcher view, with the bat at the ball.
+- An unhit pitch ends in the catcher's glove, out of frame or at the very edge of the frame: the ball is
+  seen past the plate and then may leave the view; it never fills the screen or passes through the camera.
+- The batter is right-handed and stands beside the plate: neither the batter nor the bat hides the
+  ball's path at any point from the release to past the plate.
+- A home run lands beyond the fence or a ball rolls far: the camera keeps the ball in view to its
+  landing and does not fly outside the stadium.
+- A hit with camera shake on: the shake plays in both views, during the follow in the catcher view,
+  and still obeys the camera shake and reduced-motion settings from spec 002.
+- The game is paused, suspended in a background tab, or the window is resized during the follow: the
+  camera freezes with the game, resumes where it stopped, and keeps the ball in view at the new size.
+- A restart or a return to the title during a follow: the next round starts in the chosen view, behind
+  the plate for the catcher view.
+- The camera is switched while a hit is in flight (from the pause menu): play resumes in the new view
+  with the ball in view.
+- The window is resized or the interface size changes: the plate, the batter, the pitcher, and the
+  pitch path stay in view and clear of the interface at every supported window size and interface size.
+- A ball fouled straight back or popped up almost straight up: the camera rises to keep it in view and
+  does not spin quickly to chase it.
+
+## Requirements *(mandatory)*
+
+### Functional Requirements
+
+- **FR-001**: The game MUST offer two gameplay camera views, the **catcher view** and the **side view**,
+  chosen by a Camera setting. The catcher view MUST be the default.
+- **FR-002**: In the catcher view, while a pitch is coming, the camera MUST look out from low behind
+  home plate toward the pitcher, with the whole plate in view in the middle of the screen, the batter
+  beside it, and the pitcher and the mound in view. The catcher's body MUST be out of frame.
+- **FR-003**: The catcher view MUST show depth: the ball MUST appear larger as it approaches the
+  plate, so its approach can be judged.
+- **FR-004**: In the catcher view, the ball MUST be in view and unobstructed by the batter, the bat, the
+  pitcher, and the interface for its whole path from the release to past the deepest point where a late
+  swing can still make contact.
+- **FR-005**: In the catcher view, the pitcher's windup and release (spec 004) MUST be readable at
+  960x540, and the batter's load, swing, and follow-through MUST be visible.
+- **FR-006**: On contact in the catcher view, the camera MUST show the contact from behind the plate,
+  then smoothly rise and turn to follow the ball, keeping it in view until it lands, with the landing
+  marker in view when it appears.
+- **FR-007**: The follow MUST stay smooth for every hit type and direction, including pop-ups and balls
+  fouled back: the camera MUST NOT jump or spin quickly between frames.
+- **FR-008**: After the result, the camera MUST be back in the still catcher view before the next
+  windup begins, without adding time between a result and the next pitch.
+- **FR-009**: Unhit pitches MUST NOT move the camera: misses and no-swings stay in the catcher view.
+- **FR-010**: With reduced motion on, the catcher view MUST NOT sweep. On contact it MUST change at
+  once to a still, raised view that shows the ball's flight and its landing, and change back at once
+  before the next windup.
+- **FR-011**: The side view MUST look and behave as it does before this feature, including its framing
+  and how it follows a hit.
+- **FR-012**: Changing the Camera setting MUST apply at once, including from the pause menu mid-round,
+  and MUST NOT change the round's state, pitch number, score, or clock.
+- **FR-013**: The camera choice MUST be remembered on the device with the other settings. Settings
+  saved before this feature MUST still load, with the catcher view chosen.
+- **FR-014**: The camera MUST follow the game's own clock: it freezes when the game is paused or
+  suspended and resumes where it stopped. A restart or a new round MUST start in the chosen view.
+- **FR-015**: Camera shake MUST work in both views and keep following the camera shake and reduced
+  motion settings (spec 002).
+- **FR-016**: The interface (scoreboard, timing meter, load gauge, callouts) MUST stay readable and
+  MUST NOT cover the plate, the batter, the pitcher, or the pitch path in either view, in every theme,
+  at every supported window size and interface size.
+- **FR-017**: The camera views MUST NOT change any rule result: the same inputs and round seed MUST
+  give the same results, scores, and flight paths as spec 004.
+- **FR-018**: The ball's replay speed after a hit MUST stay as it is today in both views.
+
+### Key Entities
+
+- **Camera setting**: the player's chosen gameplay view, catcher view or side view; stored on the
+  device with the other settings; catcher view by default.
+- **Catcher view shots**: the pitch shot (still, low behind the plate), the follow (rising and turning
+  with the hit until it lands), and the return (back to the pitch shot before the next windup). With
+  reduced motion, the follow is a still raised shot and the changes are instant.
+- **Hit flight**: the shown path of a hit from contact to landing (from specs 003 and 004), which the
+  follow keeps in view, including the landing marker.
+
+## Success Criteria *(mandatory)*
+
+### Measurable Outcomes
+
+- **SC-001**: In the catcher view, at 960x540, 1280x720, 1920x1080, and 2560x1440 and every interface
+  size, the whole plate, the batter, the pitcher, and the ball's path from the release to the deepest
+  contact point are in view and clear of the interface, and the catcher's body is out of frame.
+- **SC-002**: Across every contact moment in the swing window and at least 200 round seeds, every hit
+  stays in view from contact to landing in the catcher view, and its landing marker is in view when it
+  appears.
+- **SC-003**: On every pitch, the catcher view is back in its still pitch shot before the windup
+  begins, and the time from a result to the next release does not grow.
+- **SC-004**: Outside reduced motion, the camera never jumps during a follow or a return: no single
+  frame moves or turns the view by more than a tenth of the whole move.
+- **SC-005**: A camera change in Settings is fully visible within 100 milliseconds of the input, and
+  the choice is kept after a reload.
+- **SC-006**: Every accepted swing still shows its contact pose within 100 milliseconds of the press,
+  in both views.
+- **SC-007**: A scripted ten-pitch round with a fixed round seed gives the same results, scores, and
+  flight paths as spec 004, in either view.
+- **SC-008**: The game still shows 60 frames per second on the desktop baseline in both views, and the
+  download grows by no more than 2%.
+- **SC-009**: In a playtest, the owner (and at least 80% of any other players) says the pitch is as
+  easy or easier to time from the catcher view than from the side view, and that following the hit
+  makes it more exciting to watch.
+
+## Assumptions
+
+- The rules do not change: same pitch speed, path, and swing window, same hitting model, same scoring,
+  same pre-pitch pause and result times. Only the view changes.
+- The side view stays only until the owner is satisfied with the catcher view. Removing it, and the
+  Camera setting with it, is a later change on the owner's call, not part of this feature.
+- The ball's replay speed after a hit (three times real speed, from spec 003) stays as it is. A real
+  time trial felt too slow and "gliding" on the side view; whether the catcher view changes that is for
+  the owner to judge in the playtest, and a retune would be a follow-up.
+- "Low behind the plate" means about a hitter's eye height, a little above the batter's waist, and
+  behind the plate far enough to keep the deepest contact point in view. The exact spot is tuned in
+  planning and by the owner's browser check.
+- The batter stays right-handed, so from behind the plate the batter stands on the left of the plate
+  and the pitch path stays clear to the right of the batter's body.
+- The title and menu screens keep the scene behind them as today; the Camera setting chooses the view
+  during play.
+- Themes do not restyle the 3D scene, as in spec 002; both views work in every theme.
+- Input stays keyboard and mouse only. Touch remains a later feature.
+- There are no fielders, catches of hit balls, outs, or base running.
