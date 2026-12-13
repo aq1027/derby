@@ -63,15 +63,15 @@ the hand at the release, and a load started at the release is full at the ideal 
 
 ### Tests for User Story 1
 
-- [ ] T010 [P] [US1] Add tests: the throwing hand at the release keyframe equals `PITCH_RELEASE_POSITION` within 0.01 (SC-001); the pitcher's pose at a given pre-pitch pause step is the same on every pitch (FR-005); the keyframes follow contracts/figure-timeline.md, in `src/presentation/figures.rs`
-- [ ] T011 [P] [US1] Add tests: the pre-pitch pause is 150 steps; `FigureCues.release_step` (data-model.md) equals the step the rules launch the pitch; a load started 0 to 24 steps after the release with a swing at the ideal step is `LoadState::Full`, and one started at the windup's start is stale (SC-002); pausing the game mid-windup for 500 frames and resuming releases the pitch on the same rule step, with the pitcher's pose unchanged across the pause (FR-013, US1 scenario 5), in `src/app.rs`
+- [X] T010 [P] [US1] Add tests: the throwing hand at the release keyframe equals `PITCH_RELEASE_POSITION` within 0.01 (SC-001); the pitcher's pose at a given pre-pitch pause step is the same on every pitch (FR-005); the keyframes follow contracts/figure-timeline.md, in `src/presentation/figures.rs`
+- [X] T011 [P] [US1] Add tests: the pre-pitch pause is 150 steps; `FigureCues.release_step` (data-model.md) equals the step the rules launch the pitch; a load started 0 to 24 steps after the release with a swing at the ideal step is `LoadState::Full`, and one started at the windup's start is stale (SC-002); pausing the game mid-windup for 500 frames and resuming releases the pitch on the same rule step, with the pitcher's pose unchanged across the pause (FR-013, US1 scenario 5), in `src/app.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T012 [US1] Raise `READY_DWELL_STEPS` from 90 to 150 (research R3) and confirm the round-flow and HUD tests pass through the constant, in `src/app.rs`
-- [ ] T013 [US1] Add the pitcher keyframe table (set, rock back, leg lift, stride, cock, whip, release, follow-through) and `pitcher_pose`, and solve the pitcher's anchor from the release point (research R4), in `src/presentation/figures.rs`
-- [ ] T014 [US1] Apply the pitcher's pose each frame from `FigureCues` and `RuleClock` (data-model.md `PitcherState`), so it freezes when the game is paused or suspended, in `src/presentation/figures.rs`
-- [ ] T015 [US1] Draw the ball in the glove, then the throwing hand, during the pre-pitch pause, at the forward-kinematics hand position, until the release (contracts/figure-timeline.md), in `src/presentation/animation.rs`
+- [X] T012 [US1] Raise `READY_DWELL_STEPS` from 90 to 150 (research R3) and confirm the round-flow and HUD tests pass through the constant, in `src/app.rs`
+- [X] T013 [US1] Add the pitcher keyframe table (set, rock back, leg lift, stride, cock, whip, release, follow-through) and `pitcher_pose`, and solve the pitcher's anchor from the release point (research R4), in `src/presentation/figures.rs`
+- [X] T014 [US1] Apply the pitcher's pose each frame from `FigureCues` and `RuleClock` (data-model.md `PitcherState`), so it freezes when the game is paused or suspended, in `src/presentation/figures.rs`
+- [X] T015 [US1] Draw the ball in the glove, then the throwing hand, during the pre-pitch pause, at the forward-kinematics hand position, until the release (contracts/figure-timeline.md), in `src/presentation/animation.rs`
 - [ ] T016 [US1] Record the US1 browser check (quickstart steps 1, 2, and 7) in `tests/browser-smoke.md`
 
 **Checkpoint**: The windup cues the load; the MVP.

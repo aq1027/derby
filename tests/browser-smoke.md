@@ -420,3 +420,22 @@ step (`FLIGHT_PLAYBACK_RATE = 3` in `src/app.rs`), so every ball moves on screen
 grounder bounces included. The exit speeds are realistic (unloaded up to 140 ft/s, about 95 mph; a
 full load about 113 mph). A bat-ball collision model (ball mass, bat speed, contact point on the bat)
 is new scope beyond spec 003 and fits the planned player-model spec.
+
+## Spec 004 US1: Time the Load off the Windup (T016) - pending
+
+Not yet run. Quickstart steps 1, 2, and 7 in `specs/004-player-models/quickstart.md`. Ballpark theme,
+Medium size, 1280x720, Chrome, keyboard and mouse; record browser, viewport, input method, theme,
+size, and result.
+
+- [ ] Before each pitch the pitcher sets (feet together, ball in the glove at the chest), then winds
+      up: rocks back, turns, lifts the front leg, strides, cocks the arm, and throws.
+- [ ] The ball is seen in the glove, moves to the throwing hand as the hands break, and leaves the
+      hand at the release with no jump.
+- [ ] Every windup has the same rhythm across a round.
+- [ ] Start the load (Shift) as the ball leaves the hand and swing at the ideal moment: the gauge
+      reads `FULL`.
+- [ ] Start the load at the very start of the windup: the gauge reaches `STALE` by the ideal moment.
+- [ ] Pause mid-windup (Escape), wait, resume: the windup continues from where it stopped and
+      releases on time.
+- [ ] The pitcher stands on the mound with the rubber under the pivot foot, and reads clearly at
+      960x540.

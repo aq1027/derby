@@ -159,9 +159,10 @@ pub fn spawn_stadium(
     ));
     commands.spawn((
         StadiumPart::Plate,
-        Mesh3d(meshes.add(Cuboid::new(0.65, 0.04, 0.18))),
+        Mesh3d(meshes.add(Cuboid::new(0.65, 0.04, RUBBER_DEPTH))),
         MeshMaterial3d(white.clone()),
-        Transform::from_translation(MOUND + Vec3::new(0.0, 0.28, 0.35)),
+        // The rubber sits under the pitcher's pivot foot, just behind it.
+        Transform::from_translation(Vec3::new(0.0, 0.28, pitcher_rubber_z())),
     ));
 
     let home_plate = [
@@ -229,6 +230,17 @@ pub fn spawn_stadium(
         Transform::default(),
     ));
 }
+
+/// Depth of the pitching rubber's center: behind the pitcher's pivot (right) foot in the set.
+fn pitcher_rubber_z() -> f32 {
+    use crate::presentation::figures::{FigureKind, Side, ankle_position, forward_kinematics};
+    let pitcher = FigureKind::Pitcher;
+    let joints = forward_kinematics(pitcher.anchor(), &pitcher.starting_pose());
+    ankle_position(&joints, Side::Right).z + RUBBER_DEPTH * 0.5
+}
+
+/// The rubber's depth along the pitch line.
+const RUBBER_DEPTH: f32 = 0.18;
 
 fn arc_points(center: Vec3, radius: f32, start: f32, end: f32) -> Vec<Vec3> {
     (0..=ARC_SEGMENTS)
@@ -392,5 +404,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_pitcher_and_its_rubber_stand_on_the_mound() {
+        let anchor = crate::presentation::figures::pitcher_anchor().translation;
+        let radius = 9.0 * SCENE_UNITS_PER_FOOT;
+        assert!(anchor.xz().distance(MOUND.xz()) < radius - 0.2, "{anchor}");
+        assert!(
+            pitcher_rubber_z() + RUBBER_DEPTH < MOUND.z + radius,
+            "on the mound"
+        );
+        assert!(pitcher_rubber_z() > MOUND.z, "behind the mound's center");
     }
 }

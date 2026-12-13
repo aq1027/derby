@@ -9,6 +9,7 @@ use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::figures::{FigurePoseSet, FigurePoses};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 const SHADOW_HEIGHT: f32 = 0.12;
@@ -218,7 +219,7 @@ impl Plugin for GameplayAnimationPlugin {
         app.add_systems(
             Update,
             (
-                animate_ball_visual,
+                animate_ball_visual.after(FigurePoseSet),
                 update_landing_marker,
                 (trigger_timing_feedback, animate_timing_feedback).chain(),
             )
@@ -505,6 +506,7 @@ pub fn shows_contact_flash(outcome: Outcome) -> bool {
 
 fn animate_ball_visual(
     ball: Res<BallPresentation>,
+    figures: Option<Res<FigurePoses>>,
     mut ball_query: Query<&mut Transform, (With<BallVisual>, Without<BallShadow>)>,
     mut shadow_query: Query<&mut Transform, (With<BallShadow>, Without<BallVisual>)>,
 ) {
@@ -512,7 +514,12 @@ fn animate_ball_visual(
         Ok(transform) => transform,
         Err(_) => return,
     };
-    let ball_position = ball_scene_position(*ball);
+    // Before the release the ball is in the pitcher's glove, then the throwing hand
+    // (contracts/figure-timeline.md); at the release the rules take it from the hand.
+    let ball_position = match (*ball, figures) {
+        (BallPresentation::Waiting, Some(figures)) => figures.pitcher_ball,
+        (ball, _) => ball_scene_position(ball),
+    };
     ball_transform.translation = ball_position;
 
     if let Ok(mut shadow_transform) = shadow_query.single_mut() {

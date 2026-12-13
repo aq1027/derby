@@ -14,7 +14,7 @@ use std::f32::consts::PI;
 
 use bevy::prelude::*;
 
-use crate::app::PITCH_CONTACT_POSITION;
+use crate::app::{FigureCues, PITCH_CONTACT_POSITION, RuleClock};
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
 
@@ -341,10 +341,18 @@ impl Pose {
 
     /// Blends `a` toward `b`: each joint slerped, translations lerped; `t` clamped to [0, 1].
     pub fn lerp(a: &Pose, b: &Pose, t: f32) -> Pose {
-        let t = t.clamp(0.0, 1.0);
+        if t <= 0.0 {
+            return *a;
+        }
+        if t >= 1.0 {
+            return *b;
+        }
         let mut joints = a.joints;
         for (joint, target) in joints.iter_mut().zip(b.joints) {
-            *joint = joint.slerp(target, t).normalize();
+            // Equal keys stay exact, so a held pose is the same pose.
+            if *joint != target {
+                *joint = joint.slerp(target, t).normalize();
+            }
         }
         Pose {
             joints,
@@ -581,26 +589,221 @@ pub fn batter_stance() -> Pose {
 
 /// The pitcher's set: feet together, ball and glove at the chest.
 pub fn pitcher_set() -> Pose {
-    let mut pose = Pose::REST;
-    pose.root = Vec3::new(0.0, -0.02, 0.0);
-    pose.feet = [
-        Vec3::new(0.13, ANKLE_HEIGHT, 0.04),
-        Vec3::new(-0.13, ANKLE_HEIGHT, -0.04),
+    pitcher_pose(0.0)
+}
+
+// --- The pitcher's windup (contracts/figure-timeline.md; research R3, R4) ---
+
+/// The throwing hand at the release, figure-local: up and forward of the throwing shoulder,
+/// at the release height above the mound. The anchor is placed so this lands exactly on
+/// `PITCH_RELEASE_POSITION` (research R4).
+pub const RELEASE_HAND: Vec3 = Vec3::new(
+    -0.28,
+    crate::app::PITCH_RELEASE_POSITION.y - MOUND_TOP_HEIGHT,
+    0.95,
+);
+/// The ball sits this far into the glove's pocket, in the glove forearm's frame.
+pub const GLOVE_POCKET: Vec3 = Vec3::new(0.0, -HAND_REACH, 0.10);
+
+/// Where an arm's hand goes in a keyframe; each carries the elbow's bend hint (spine frame).
+#[derive(Debug, Clone, Copy)]
+enum HandGoal {
+    /// In the spine's frame.
+    Spine(Vec3, Vec3),
+    /// Figure-local.
+    Figure(Vec3, Vec3),
+}
+
+/// One pitcher keyframe, described by its body placement and hand goals.
+struct PitcherKey {
+    root: Vec3,
+    feet: [Vec3; 2],
+    /// Pelvis turn, the spine's turn on top of it, and the forward lean, in degrees.
+    pelvis_turn: f32,
+    spine_turn: f32,
+    lean: f32,
+    glove: HandGoal,
+    throwing: HandGoal,
+}
+
+const GLOVE_ELBOW: Vec3 = Vec3::new(1.0, -1.0, 0.0);
+const THROWING_ELBOW: Vec3 = Vec3::new(-1.0, -1.0, 0.0);
+
+impl PitcherKey {
+    fn pose(&self) -> Pose {
+        let mut pose = Pose::REST;
+        pose.root = self.root;
+        pose.feet = self.feet;
+        pose.set(Joint::Pelvis, turn(self.pelvis_turn));
+        pose.set(Joint::Spine, turn(self.spine_turn) * lean(self.lean));
+        // The head keeps facing home.
+        pose.set(
+            Joint::Neck,
+            turn(-(self.pelvis_turn + self.spine_turn) * 0.85) * lean(-self.lean * 0.5),
+        );
+        for (side, goal) in [(Side::Left, self.glove), (Side::Right, self.throwing)] {
+            match goal {
+                HandGoal::Spine(target, hint) => reach_from_spine(&mut pose, side, target, hint),
+                HandGoal::Figure(target, hint) => reach_with_arm(&mut pose, side, target, hint),
+            }
+        }
+        plant_feet(&mut pose);
+        pose
+    }
+}
+
+/// An ankle target `lift` above the ground.
+fn foot(x: f32, lift: f32, z: f32) -> Vec3 {
+    Vec3::new(x, ANKLE_HEIGHT + lift, z)
+}
+
+/// Both hands together at the chest, `height` above the spine joint, ball in the glove.
+fn hands_together(height: f32) -> (HandGoal, HandGoal) {
+    (
+        HandGoal::Spine(Vec3::new(0.03, height, 0.25), GLOVE_ELBOW),
+        HandGoal::Spine(Vec3::new(-0.03, height + 0.01, 0.21), THROWING_ELBOW),
+    )
+}
+
+/// The windup's keyframes (contracts/figure-timeline.md), in figure-local terms: +Z is toward
+/// home, the glove side is +X. The pitcher turns its glove side to home, lifts the front leg,
+/// strides and cocks the arm, then opens up and whips the hand through the release point.
+fn build_pitcher_table() -> KeyframeTable {
+    let (set_glove, set_throw) = hands_together(0.30);
+    let (rock_glove, rock_throw) = hands_together(0.45);
+    let (lift_glove, lift_throw) = hands_together(0.32);
+    let (break_glove, break_throw) = hands_together(0.28);
+    let set = || PitcherKey {
+        root: Vec3::new(0.0, -0.02, 0.0),
+        feet: [foot(0.13, 0.0, 0.04), foot(-0.13, 0.0, -0.04)],
+        pelvis_turn: 0.0,
+        spine_turn: 0.0,
+        lean: 0.0,
+        glove: set_glove,
+        throwing: set_throw,
+    };
+    let keys = [
+        (0, set()),
+        (SET_END_STEP, set()),
+        (
+            55,
+            PitcherKey {
+                root: Vec3::new(0.0, -0.04, -0.06),
+                feet: [foot(0.10, 0.0, -0.10), foot(-0.13, 0.0, -0.04)],
+                pelvis_turn: -30.0,
+                spine_turn: 0.0,
+                lean: -5.0,
+                glove: rock_glove,
+                throwing: rock_throw,
+            },
+        ),
+        (
+            LEG_LIFT_PEAK_STEP,
+            PitcherKey {
+                root: Vec3::new(0.0, 0.0, -0.02),
+                feet: [foot(-0.38, 0.44, 0.10), foot(0.0, 0.0, -0.08)],
+                pelvis_turn: -90.0,
+                spine_turn: 0.0,
+                lean: 0.0,
+                glove: lift_glove,
+                throwing: lift_throw,
+            },
+        ),
+        (
+            HANDS_BREAK_STEP,
+            PitcherKey {
+                root: Vec3::new(0.0, -0.05, 0.08),
+                feet: [foot(0.05, 0.27, 0.45), foot(0.0, 0.0, -0.08)],
+                pelvis_turn: -90.0,
+                spine_turn: 0.0,
+                lean: 0.0,
+                glove: break_glove,
+                throwing: break_throw,
+            },
+        ),
+        (
+            ARM_COCK_STEP,
+            PitcherKey {
+                root: Vec3::new(0.05, -0.24, 0.40),
+                feet: [foot(0.20, 0.0, 0.88), foot(0.0, 0.0, -0.06)],
+                pelvis_turn: -45.0,
+                spine_turn: -45.0,
+                lean: -8.0,
+                glove: HandGoal::Spine(Vec3::new(0.80, 0.50, 0.05), Vec3::NEG_Y),
+                throwing: HandGoal::Spine(
+                    Vec3::new(-0.575, 0.82, -0.05),
+                    Vec3::new(-1.0, -0.6, 0.0),
+                ),
+            },
+        ),
+        (
+            RELEASE_STEP,
+            PitcherKey {
+                root: Vec3::new(0.0, -0.20, 0.45),
+                feet: [foot(0.22, 0.0, 0.85), foot(-0.08, 0.0, 0.12)],
+                pelvis_turn: 0.0,
+                spine_turn: 10.0,
+                lean: 30.0,
+                glove: HandGoal::Spine(Vec3::new(0.14, 0.28, 0.22), GLOVE_ELBOW),
+                throwing: HandGoal::Figure(RELEASE_HAND, Vec3::new(-1.0, -0.5, -0.3)),
+            },
+        ),
+        (
+            RELEASE_STEP + 15,
+            PitcherKey {
+                root: Vec3::new(0.0, -0.26, 0.60),
+                feet: [foot(0.22, 0.0, 0.85), foot(-0.12, 0.22, 0.45)],
+                pelvis_turn: 25.0,
+                spine_turn: 20.0,
+                lean: 45.0,
+                glove: HandGoal::Spine(Vec3::new(0.20, 0.25, 0.10), GLOVE_ELBOW),
+                throwing: HandGoal::Spine(Vec3::new(0.35, 0.02, 0.32), Vec3::new(-1.0, -0.5, 0.3)),
+            },
+        ),
+        (
+            RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS,
+            PitcherKey {
+                root: Vec3::new(0.0, -0.18, 0.72),
+                feet: [foot(0.26, 0.0, 0.82), foot(-0.26, 0.0, 0.70)],
+                pelvis_turn: 0.0,
+                spine_turn: 0.0,
+                lean: 18.0,
+                glove: HandGoal::Spine(Vec3::new(0.14, 0.12, 0.33), GLOVE_ELBOW),
+                throwing: HandGoal::Spine(Vec3::new(-0.14, 0.12, 0.33), THROWING_ELBOW),
+            },
+        ),
     ];
-    reach_from_spine(
-        &mut pose,
-        Side::Left,
-        Vec3::new(0.03, 0.30, 0.25),
-        Vec3::new(1.0, -1.0, 0.0),
-    );
-    reach_from_spine(
-        &mut pose,
-        Side::Right,
-        Vec3::new(-0.03, 0.31, 0.21),
-        Vec3::new(-1.0, -1.0, 0.0),
-    );
+    KeyframeTable::new(
+        keys.into_iter()
+            .map(|(step, key)| (step as f32, key.pose()))
+            .collect(),
+    )
+    .expect("the windup's steps strictly increase")
+}
+
+fn pitcher_table() -> &'static KeyframeTable {
+    static TABLE: std::sync::OnceLock<KeyframeTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(build_pitcher_table)
+}
+
+/// The pitcher's pose `pause_step` steps into the pre-pitch pause: the set, the windup, the
+/// release at `RELEASE_STEP`, then the follow-through into the fielding stance, held after.
+/// Legs are re-planted after blending so the feet never slide.
+pub fn pitcher_pose(pause_step: f32) -> Pose {
+    let mut pose = pitcher_table().sample(pause_step);
     plant_feet(&mut pose);
     pose
+}
+
+/// Where the ball is drawn before the release: in the glove until the hands break, then in the
+/// throwing hand (world, for the pitcher at `anchor`).
+pub fn pitcher_ball_position(anchor: Transform, pose: &Pose, pause_step: f32) -> Vec3 {
+    let joints = forward_kinematics(anchor, pose);
+    if pause_step < HANDS_BREAK_STEP as f32 {
+        joints[Joint::ElbowL.index()].transform_point(GLOVE_POCKET)
+    } else {
+        hand_position(&joints, Side::Right)
+    }
 }
 
 // --- Figures (data-model.md `FigureKind`) ---
@@ -661,14 +864,20 @@ impl FigureKind {
     }
 }
 
-/// On the mound, facing home (-Z).
+/// On the mound, facing home (-Z), placed so the throwing hand at the release keyframe is
+/// exactly at `PITCH_RELEASE_POSITION` (research R4).
 pub fn pitcher_anchor() -> Transform {
-    Transform::from_xyz(
-        0.0,
-        MOUND_TOP_HEIGHT,
-        crate::presentation::stadium::MOUND_TOP.z,
-    )
-    .with_rotation(turn(180.0))
+    static ANCHOR: std::sync::OnceLock<Transform> = std::sync::OnceLock::new();
+    *ANCHOR.get_or_init(|| {
+        let facing = turn(180.0);
+        let release = pitcher_table().sample(RELEASE_STEP as f32);
+        let hand = hand_position(
+            &forward_kinematics(Transform::IDENTITY, &release),
+            Side::Right,
+        );
+        Transform::from_translation(crate::app::PITCH_RELEASE_POSITION - facing * hand)
+            .with_rotation(facing)
+    })
 }
 
 /// Points that bound a posed figure: every joint, the hands, the ankles, the head's top, and
@@ -698,17 +907,29 @@ pub struct FigurePose {
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct FigurePoses {
     pub figures: [FigurePose; FigureKind::COUNT],
+    /// Where the ball is drawn while the pitcher holds it (glove, then throwing hand).
+    pub pitcher_ball: Vec3,
 }
 
 impl Default for FigurePoses {
     fn default() -> Self {
+        let figures = FigureKind::ALL.map(|kind| FigurePose {
+            anchor: kind.anchor(),
+            pose: kind.starting_pose(),
+        });
+        let pitcher = figures[FigureKind::Pitcher.index()];
         Self {
-            figures: FigureKind::ALL.map(|kind| FigurePose {
-                anchor: kind.anchor(),
-                pose: kind.starting_pose(),
-            }),
+            figures,
+            pitcher_ball: pitcher_ball_position(pitcher.anchor, &pitcher.pose, 0.0),
         }
     }
+}
+
+/// Steps into the current pre-pitch pause, counting on through the pitch and its result; 0
+/// outside a round. A function of the rule clock, so it freezes while the game is paused.
+pub fn pause_step(cues: &FigureCues, clock: &RuleClock) -> f32 {
+    cues.pause_started_step
+        .map_or(0.0, |started| clock.step().saturating_sub(started) as f32)
 }
 
 impl FigurePoses {
@@ -720,6 +941,10 @@ impl FigurePoses {
 /// A figure's root entity, placed at its anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct Figure(pub FigureKind);
+
+/// Systems that work out the figures' poses; drawing that reads `FigurePoses` runs after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FigurePoseSet;
 
 /// One joint of one figure; its transform comes from that figure's pose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
@@ -734,10 +959,13 @@ impl Plugin for FiguresPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FigurePoses>();
         app.add_systems(Startup, spawn_figures);
+        app.init_resource::<FigureCues>();
+        app.init_resource::<RuleClock>();
         app.add_systems(
             Update,
             (update_figure_poses, apply_figure_poses)
                 .chain()
+                .in_set(FigurePoseSet)
                 .after(crate::app::GameRulesSet),
         );
     }
@@ -931,10 +1159,25 @@ fn spawn_figure(
     }
 }
 
-/// Works out every figure's pose for this frame.
-fn update_figure_poses(mut poses: ResMut<FigurePoses>) {
-    let starting = FigurePoses::default();
-    poses.set_if_neq(starting);
+/// Works out every figure's pose for this frame from the rule clock and the app's cues.
+fn update_figure_poses(
+    cues: Res<FigureCues>,
+    clock: Res<RuleClock>,
+    mut poses: ResMut<FigurePoses>,
+) {
+    let mut next = poses.clone();
+    let step = pause_step(&cues, &clock);
+
+    let pitcher = &mut next.figures[FigureKind::Pitcher.index()];
+    pitcher.anchor = pitcher_anchor();
+    pitcher.pose = pitcher_pose(step);
+    next.pitcher_ball = pitcher_ball_position(pitcher.anchor, &pitcher.pose, step);
+
+    let batter = &mut next.figures[FigureKind::Batter.index()];
+    batter.anchor = FigureKind::Batter.anchor();
+    batter.pose = batter_stance();
+
+    poses.set_if_neq(next);
 }
 
 /// Writes each figure's anchor and joint transforms from its pose.
@@ -1221,5 +1464,143 @@ mod tests {
         let pitcher = FigureKind::Pitcher.anchor();
         assert!((pitcher.rotation * Vec3::Z).distance(Vec3::NEG_Z) < EPSILON);
         assert!((pitcher.translation.y - MOUND_TOP_HEIGHT).abs() < EPSILON);
+    }
+
+    // --- T010: the windup and the release ---
+
+    #[test]
+    fn the_throwing_hand_is_at_the_release_point_at_the_release() {
+        let anchor = FigureKind::Pitcher.anchor();
+        let pose = pitcher_pose(RELEASE_STEP as f32);
+        let hand = hand_position(&forward_kinematics(anchor, &pose), Side::Right);
+        let release = crate::app::PITCH_RELEASE_POSITION;
+        assert!(hand.distance(release) <= 0.01, "{hand} vs {release}");
+        assert!(
+            pitcher_ball_position(anchor, &pose, RELEASE_STEP as f32).distance(release) <= 0.01,
+            "the ball leaves from the hand"
+        );
+        assert!(
+            (anchor.translation.y - MOUND_TOP_HEIGHT).abs() < EPSILON,
+            "on the mound"
+        );
+    }
+
+    #[test]
+    fn the_windup_follows_the_timeline() {
+        let anchor = FigureKind::Pitcher.anchor();
+        let set = pitcher_pose(0.0);
+        for step in 0..=SET_END_STEP {
+            assert_eq!(pitcher_pose(step as f32), set, "set at {step}");
+        }
+        assert_ne!(
+            pitcher_pose(WINDUP_START_STEP as f32 + 5.0),
+            set,
+            "the windup moves"
+        );
+
+        // The front (left) knee is highest at the leg lift's peak.
+        let knee_height = |step: u64| {
+            forward_kinematics(anchor, &pitcher_pose(step as f32))[Joint::KneeL.index()]
+                .translation
+                .y
+        };
+        let peak = knee_height(LEG_LIFT_PEAK_STEP);
+        for step in 0..=RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS {
+            assert!(knee_height(step) <= peak + EPSILON, "{step}");
+        }
+        assert!(peak > knee_height(0) + 0.3, "a real leg lift");
+
+        // The ball sits in the glove, then moves to the throwing hand at the break.
+        for step in [
+            0,
+            50,
+            HANDS_BREAK_STEP - 1,
+            HANDS_BREAK_STEP,
+            120,
+            RELEASE_STEP,
+        ] {
+            let pose = pitcher_pose(step as f32);
+            let joints = forward_kinematics(anchor, &pose);
+            let ball = pitcher_ball_position(anchor, &pose, step as f32);
+            let holder = if step < HANDS_BREAK_STEP {
+                Side::Left
+            } else {
+                Side::Right
+            };
+            assert!(
+                ball.distance(hand_position(&joints, holder)) < HAND_SIZE + GLOVE_SIZE.z,
+                "{step}: the ball is in the {holder:?} hand"
+            );
+        }
+
+        // The follow-through ends in the fielding stance, which then holds.
+        let fielding = pitcher_pose((RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS) as f32);
+        assert_eq!(pitcher_pose(1_000.0), fielding);
+    }
+
+    #[test]
+    fn every_windup_pose_is_valid_with_feet_planted() {
+        for step in 0..=RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS + 10 {
+            let pose = pitcher_pose(step as f32);
+            assert_limbs_reach(FigureKind::Pitcher, &pose, &format!("windup step {step}"));
+            assert_eq!(pose, pitcher_pose(step as f32), "the same pose every time");
+        }
+    }
+
+    // --- T014: the pitcher follows the rule clock ---
+
+    /// The headless app with the figures added.
+    fn app_with_figures() -> App {
+        use crate::app::{AssetsReady, build_app};
+        use crate::game::StartRound;
+        let mut app = build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin);
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    fn drawn_joint(app: &mut App, figure: FigureKind, joint: Joint) -> Transform {
+        let mut query = app.world_mut().query::<(&FigureJoint, &Transform)>();
+        *query
+            .iter(app.world())
+            .find(|(candidate, _)| **candidate == FigureJoint { figure, joint })
+            .expect("the joint is spawned")
+            .1
+    }
+
+    #[test]
+    fn the_drawn_pitcher_follows_the_rule_clock_and_freezes_while_paused() {
+        use crate::game::PauseRequested;
+        let mut app = app_with_figures();
+        for _ in 0..70 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        let expected = pitcher_pose(70.0);
+        let poses = app.world().resource::<FigurePoses>().clone();
+        assert_eq!(poses.get(FigureKind::Pitcher).pose, expected);
+        let elbow = drawn_joint(&mut app, FigureKind::Pitcher, Joint::ElbowR);
+        assert_eq!(elbow.rotation, expected.rotation(Joint::ElbowR));
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        for _ in 0..200 {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(
+            drawn_joint(&mut app, FigureKind::Pitcher, Joint::ElbowR),
+            elbow,
+            "frozen while paused"
+        );
+        assert_eq!(
+            app.world().resource::<FigurePoses>().pitcher_ball,
+            poses.pitcher_ball
+        );
     }
 }

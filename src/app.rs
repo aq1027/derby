@@ -512,7 +512,9 @@ fn configure_fixed_step(mut fixed_time: ResMut<Time<Fixed>>) {
 pub const PITCH_IDEAL_CONTACT_STEP: u64 = 72;
 pub const PITCH_WINDOW_START: u64 = 57;
 pub const PITCH_WINDOW_END: u64 = 87;
-pub const READY_DWELL_STEPS: u64 = 90;
+/// The pre-pitch pause: a 0.25 s set and the pitcher's fixed 1.0 s windup, released at the launch
+/// (spec 004 research R3; was 90).
+pub const READY_DWELL_STEPS: u64 = 150;
 pub const RESULT_LINGER_STEPS: u64 = 90;
 /// Simulated flight steps shown per rule step so long flights resolve within a short dwell.
 pub const FLIGHT_PLAYBACK_RATE: u64 = 3;
@@ -1341,5 +1343,93 @@ mod tests {
         app.world_mut().write_message(StartRound);
         app.update();
         assert_fresh_pause(&app, "another new round");
+    }
+
+    // --- Spec 004 T011: the windup and the load ---
+
+    #[test]
+    fn the_pre_pitch_pause_holds_the_windup_and_ends_at_the_launch() {
+        use crate::presentation::figures::RELEASE_STEP;
+        assert_eq!(READY_DWELL_STEPS, 150);
+        assert_eq!(READY_DWELL_STEPS, RELEASE_STEP, "the release is the launch");
+
+        let mut app = started_app();
+        for pitch in 0..3 {
+            let release = cues(&app).release_step.expect("a pre-pitch pause");
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            assert_eq!(
+                step(&app),
+                release,
+                "pitch {pitch} launches at the release step"
+            );
+            play_pitch(&mut app, false);
+            run_fixed_until(&mut app, RoundState::Ready);
+        }
+    }
+
+    /// Plays one pitch with the load started `load_from_release` steps after the release (negative
+    /// is before) and a swing at the ideal step; returns the logged load timing.
+    fn load_timing_for(load_from_release: i64) -> LoadTiming {
+        let mut app = started_app();
+        let release = cues(&app).release_step.unwrap();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let contact = release + PITCH_IDEAL_CONTACT_STEP;
+        while step(&app) < contact {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: contact,
+            load_started_step: Some((release as i64 + load_from_release) as u64),
+        });
+        app.update();
+        snapshot(&app)
+            .last_result
+            .expect("the swing resolved")
+            .load_timing
+    }
+
+    #[test]
+    fn a_load_started_at_the_release_is_full_and_one_at_the_windup_start_is_stale() {
+        for after in 0..=24 {
+            assert_eq!(
+                load_timing_for(after),
+                LoadTiming::Full,
+                "{after} steps after"
+            );
+        }
+        let windup_start =
+            crate::presentation::figures::WINDUP_START_STEP as i64 - READY_DWELL_STEPS as i64;
+        assert_eq!(load_timing_for(windup_start), LoadTiming::Early, "stale");
+    }
+
+    #[test]
+    fn pausing_mid_windup_freezes_the_pitcher_and_keeps_the_release_step() {
+        use crate::presentation::figures::pitcher_pose;
+        let mut app = started_app();
+        for _ in 0..70 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let release = cues(&app).release_step.unwrap();
+        let pose_now = |app: &App| {
+            let started = cues(app).pause_started_step.unwrap();
+            pitcher_pose((step(app) - started) as f32)
+        };
+        let before = pose_now(&app);
+        let clock = step(&app);
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        for _ in 0..500 {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(step(&app), clock, "the rule clock is frozen");
+        assert_eq!(pose_now(&app), before, "the pitcher is frozen mid-windup");
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(cues(&app).release_step, Some(release));
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        assert_eq!(step(&app), release, "released on the same rule step");
     }
 }
