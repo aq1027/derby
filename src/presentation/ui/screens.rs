@@ -16,7 +16,7 @@ use super::{
 use bevy::window::PrimaryWindow;
 
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
-use crate::platform::persistence::StorageStatus;
+use crate::platform::persistence::{PlayerSettings, StorageStatus, TouchZones};
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
 
@@ -217,6 +217,60 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
         ],
         _ => &[],
     }
+}
+
+/// What the Settings rows replace (M, V and C) in the touch lists.
+const TOUCH_SETTINGS_LINE: &str = "Sound, motion, camera, zones";
+
+/// The title and paused lists while touch UI shows: the zones, the menu buttons, and Settings
+/// (contracts/touch-ui.md `Touch wording`). Sides follow `zones`.
+pub fn touch_controls_for(
+    screen: UiScreen,
+    zones: TouchZones,
+) -> &'static [(&'static str, &'static str)] {
+    match (screen, zones) {
+        (UiScreen::Title, TouchZones::LeftLoads) => &[
+            ("Right side", "Swing"),
+            ("Hold left side", "Load"),
+            ("Start", "Start"),
+            ("Settings", TOUCH_SETTINGS_LINE),
+        ],
+        (UiScreen::Title, TouchZones::RightLoads) => &[
+            ("Left side", "Swing"),
+            ("Hold right side", "Load"),
+            ("Start", "Start"),
+            ("Settings", TOUCH_SETTINGS_LINE),
+        ],
+        (UiScreen::Paused, TouchZones::LeftLoads) => &[
+            ("Right side", "Swing"),
+            ("Hold left side", "Load"),
+            ("Resume", "Resume"),
+            ("Restart", "Restart"),
+            ("Settings", TOUCH_SETTINGS_LINE),
+        ],
+        (UiScreen::Paused, TouchZones::RightLoads) => &[
+            ("Left side", "Swing"),
+            ("Hold right side", "Load"),
+            ("Resume", "Resume"),
+            ("Restart", "Restart"),
+            ("Settings", TOUCH_SETTINGS_LINE),
+        ],
+        _ => &[],
+    }
+}
+
+/// One of the two controls lists on a title or paused panel: the key list, or the touch list
+/// that replaces it while touch UI shows.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlsList {
+    pub touch: bool,
+}
+
+/// The `index`th touch-list entry of `screen`: its "keys" text follows `TouchZones`.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TouchControlsKeys {
+    pub screen: UiScreen,
+    pub index: usize,
 }
 
 /// One results table row: its cell texts and the timing color of the timing cell.
@@ -421,35 +475,48 @@ fn field(parent: &mut ChildSpawnerCommands, field: ScreenField, role: TextRole) 
     widgets::text(parent, "", role).insert(field);
 }
 
+/// The key list, and the touch list in its place (hidden until touch UI shows).
 fn controls_list(parent: &mut ChildSpawnerCommands, screen: UiScreen) {
-    widgets::panel(
-        parent,
-        SurfaceRole::Raised,
-        SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
-        Node {
-            flex_direction: FlexDirection::Column,
-            width: Val::Percent(zones::FULL),
-            ..default()
-        },
-    )
-    .with_children(|list| {
-        for (keys, action) in controls_for(screen) {
-            widgets::panel(
-                list,
-                SurfaceRole::Clear,
-                SpacingRole::gap(SpaceSize::Md),
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    ..default()
-                },
-            )
-            .with_children(|row| {
-                widgets::text(row, *keys, TextRole::body(TextTone::Accent));
-                widgets::text(row, *action, TextRole::body(TextTone::Primary));
-            });
-        }
-    });
+    for touch in [false, true] {
+        let entries = if touch {
+            touch_controls_for(screen, TouchZones::default())
+        } else {
+            controls_for(screen)
+        };
+        widgets::panel(
+            parent,
+            SurfaceRole::Raised,
+            SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
+            Node {
+                flex_direction: FlexDirection::Column,
+                width: Val::Percent(zones::FULL),
+                display: if touch { Display::None } else { Display::Flex },
+                ..default()
+            },
+        )
+        .insert(ControlsList { touch })
+        .with_children(|list| {
+            for (index, (keys, action)) in entries.iter().enumerate() {
+                widgets::panel(
+                    list,
+                    SurfaceRole::Clear,
+                    SpacingRole::gap(SpaceSize::Md),
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        justify_content: JustifyContent::SpaceBetween,
+                        ..default()
+                    },
+                )
+                .with_children(|row| {
+                    let mut keys = widgets::text(row, *keys, TextRole::body(TextTone::Accent));
+                    if touch {
+                        keys.insert(TouchControlsKeys { screen, index });
+                    }
+                    widgets::text(row, *action, TextRole::body(TextTone::Primary));
+                });
+            }
+        });
+    }
 }
 
 fn spawn_title(commands: &mut Commands) {
@@ -498,16 +565,22 @@ fn spawn_paused(commands: &mut Commands) {
                 // Body size keeps the whole line on one row in the wide pixel face.
                 TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Numeral),
             );
-            controls_list(panel, UiScreen::Paused);
-            action_row(
-                panel,
-                &[
-                    ("Resume", UiAction::Resume),
-                    ("Restart", UiAction::Restart),
-                    ("Settings", UiAction::OpenSettings),
-                    ("Title", UiAction::Title),
-                ],
-            );
+            // Compact: the buttons beside the controls list.
+            side_by_side(panel, SpaceSize::Md, AlignItems::Center).with_children(|body| {
+                half(body, SpaceSize::Md, AlignItems::Center).with_children(|list| {
+                    controls_list(list, UiScreen::Paused);
+                });
+                action_row(
+                    body,
+                    &[
+                        ("Resume", UiAction::Resume),
+                        ("Restart", UiAction::Restart),
+                        ("Settings", UiAction::OpenSettings),
+                        ("Title", UiAction::Title),
+                    ],
+                )
+                .insert(CompactPart::StackedActions);
+            });
         },
     );
 }
@@ -833,6 +906,33 @@ pub fn apply_compact_layout(
     let compact = super::compact(window.height());
     for (part, mut node) in &mut parts {
         part.arrange(&mut node, compact);
+    }
+}
+
+/// Shows the touch list in place of the key list while touch UI shows, with sides from
+/// `TouchZones`; the key list comes back without touch UI.
+pub fn update_controls_lists(
+    mode: Option<Res<InputMode>>,
+    settings: Res<PlayerSettings>,
+    mut lists: Query<(&ControlsList, &mut Node)>,
+    mut keys: Query<(&TouchControlsKeys, &mut Text)>,
+) {
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    for (list, mut node) in &mut lists {
+        set_display(&mut node, list.touch == touch_ui);
+    }
+    if !touch_ui {
+        return;
+    }
+    for (entry, mut text) in &mut keys {
+        let Some((value, _)) =
+            touch_controls_for(entry.screen, settings.touch_zones).get(entry.index)
+        else {
+            continue;
+        };
+        if text.0 != *value {
+            text.0 = (*value).to_owned();
+        }
     }
 }
 
@@ -1800,6 +1900,138 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // --- Spec 006 US3: touch wording, lists (T033) ------------------------------------------
+
+    use super::touch_controls_for;
+    use crate::platform::persistence::{PlayerSettings, TouchZones};
+    use crate::presentation::ui::test_support::touch_ui_app;
+
+    const TOUCH_TITLE_CONTROLS: [(&str, &str); 4] = [
+        ("Right side", "Swing"),
+        ("Hold left side", "Load"),
+        ("Start", "Start"),
+        ("Settings", "Sound, motion, camera, zones"),
+    ];
+    const TOUCH_PAUSE_CONTROLS: [(&str, &str); 5] = [
+        ("Right side", "Swing"),
+        ("Hold left side", "Load"),
+        ("Resume", "Resume"),
+        ("Restart", "Restart"),
+        ("Settings", "Sound, motion, camera, zones"),
+    ];
+
+    /// `expected` with its sides swapped, as `RightLoads` reads.
+    fn swapped(expected: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+        expected
+            .iter()
+            .map(|(keys, action)| {
+                let keys = match *keys {
+                    "Right side" => "Left side",
+                    "Hold left side" => "Hold right side",
+                    other => other,
+                };
+                (keys, *action)
+            })
+            .collect()
+    }
+
+    fn assert_touch_list(texts: &[String], expected: &[(&str, &str)], screen: UiScreen) {
+        let flat: Vec<&str> = expected
+            .iter()
+            .flat_map(|(keys, action)| [*keys, *action])
+            .collect();
+        let found = texts
+            .windows(flat.len())
+            .any(|window| window.iter().map(String::as_str).eq(flat.iter().copied()));
+        assert!(found, "{screen:?} lists {flat:?}; shown: {texts:?}");
+        for keys in ["Space / Click", "Esc", "Esc / Enter", "M", "V", "C"] {
+            assert!(
+                !texts.iter().any(|text| text == keys),
+                "{screen:?} still shows key {keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn touch_lists_name_the_zones_the_buttons_and_settings() {
+        assert_eq!(
+            touch_controls_for(UiScreen::Title, TouchZones::LeftLoads),
+            TOUCH_TITLE_CONTROLS
+        );
+        assert_eq!(
+            touch_controls_for(UiScreen::Paused, TouchZones::LeftLoads),
+            TOUCH_PAUSE_CONTROLS
+        );
+        assert_eq!(
+            touch_controls_for(UiScreen::Title, TouchZones::RightLoads),
+            swapped(&TOUCH_TITLE_CONTROLS)
+        );
+        assert_eq!(
+            touch_controls_for(UiScreen::Paused, TouchZones::RightLoads),
+            swapped(&TOUCH_PAUSE_CONTROLS)
+        );
+        assert!(touch_controls_for(UiScreen::InRound, TouchZones::LeftLoads).is_empty());
+    }
+
+    #[test]
+    fn with_touch_ui_the_title_and_pause_lists_use_touch_wording() {
+        let mut app = touch_ui_app(844, 390);
+        assert_eq!(round_state(&app), RoundState::Title);
+        let title = panel_texts(&mut app, UiScreen::Title);
+        assert_touch_list(&title, &TOUCH_TITLE_CONTROLS, UiScreen::Title);
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.world_mut().write_message(crate::game::PauseRequested);
+        app.update();
+        app.update();
+        assert_eq!(round_state(&app), RoundState::Paused);
+        let paused = panel_texts(&mut app, UiScreen::Paused);
+        assert_touch_list(&paused, &TOUCH_PAUSE_CONTROLS, UiScreen::Paused);
+
+        app.world_mut().resource_mut::<PlayerSettings>().touch_zones = TouchZones::RightLoads;
+        app.update();
+        let paused = panel_texts(&mut app, UiScreen::Paused);
+        assert_touch_list(&paused, &swapped(&TOUCH_PAUSE_CONTROLS), UiScreen::Paused);
+    }
+
+    #[test]
+    fn a_touchscreen_laptop_lists_touch_wording_after_its_first_touch() {
+        let mut app = desktop_ui_app(1280, 720);
+        let title = panel_texts(&mut app, UiScreen::Title);
+        assert_lists(&title, &SPEC_005_TITLE_CONTROLS, UiScreen::Title);
+        app.world_mut()
+            .resource_mut::<crate::presentation::touch::InputMode>()
+            .touch_seen = true;
+        app.update();
+        let title = panel_texts(&mut app, UiScreen::Title);
+        assert_touch_list(&title, &TOUCH_TITLE_CONTROLS, UiScreen::Title);
+    }
+
+    // --- Spec 006 US3: compact Paused (T040) ------------------------------------------------
+
+    #[test]
+    fn paused_uses_the_compact_arrangement_only_on_short_screens() {
+        for (width, height) in [(740, 360), (844, 390)] {
+            let mut app = layout_app(width, height);
+            assert_arrangement(
+                &mut app,
+                UiScreen::Paused,
+                true,
+                &format!("{width}x{height}"),
+            );
+        }
+        for (width, height) in [(960, 540), (1024, 768), (1280, 720)] {
+            let mut app = layout_app(width, height);
+            assert_arrangement(
+                &mut app,
+                UiScreen::Paused,
+                false,
+                &format!("{width}x{height}"),
+            );
         }
     }
 }

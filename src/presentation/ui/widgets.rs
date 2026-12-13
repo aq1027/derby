@@ -19,6 +19,7 @@ use super::roles::{
 };
 use super::settings::{SettingRow, Step};
 use crate::presentation::theme::{ActiveTheme, ButtonKind, ButtonState, TypeSize, zones};
+use crate::presentation::touch::InputMode;
 
 /// A pointer- and keyboard-activated control.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +100,20 @@ impl UiFocus {
     }
 }
 
+/// Whether a focus stop is laid out: nothing between it and its menu's root has
+/// `Display::None`. The root itself is not checked, since it only shows from the frame its screen
+/// opens. Hidden stops (the Touch zones row without touch UI) are left out of the focus order.
+pub fn stop_displayed(entity: Entity, layout: &Query<(&Node, Option<&ChildOf>)>) -> bool {
+    let mut current = entity;
+    while let Ok((node, Some(parent))) = layout.get(current) {
+        if node.display == Display::None {
+            return false;
+        }
+        current = parent.parent();
+    }
+    true
+}
+
 /// Value text of a stepper or toggle, updated by the Settings panel.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingValue(pub SettingRow);
@@ -170,6 +185,71 @@ pub fn update_buttons(
                 focus.focused = Some(entity);
             }
             actions.write(UiActionRequested(button.action));
+        }
+    }
+}
+
+/// Smallest touch target while touch UI shows, in logical pixels (contracts/touch-ui.md).
+pub const TOUCH_TARGET_PX: f32 = 44.0;
+/// Least space between buttons in the same row or column while touch UI shows, in logical pixels.
+pub const TOUCH_GAP_PX: f32 = 8.0;
+
+/// A button's minimum width and height: 44 logical pixels with touch UI, as node pixels
+/// (`Val::Px` is multiplied by `UiScale`), and no minimum without it.
+pub fn touch_min_size(touch_ui: bool, ui_scale: f32) -> Val {
+    if touch_ui {
+        Val::Px(TOUCH_TARGET_PX / ui_scale)
+    } else {
+        Val::Auto
+    }
+}
+
+/// The gap, in node pixels, of a panel holding buttons: the theme's `theme_gap`, raised to 8
+/// logical pixels with touch UI.
+pub fn touch_gap(touch_ui: bool, ui_scale: f32, theme_gap: f32) -> f32 {
+    if touch_ui {
+        theme_gap.max(TOUCH_GAP_PX / ui_scale)
+    } else {
+        theme_gap
+    }
+}
+
+type ButtonParents<'w, 's> =
+    Query<'w, 's, (&'static SpacingRole, &'static mut Node), Without<UiButton>>;
+
+/// Applies the touch minimum to every [`UiButton`] and the touch gap to the panels holding them
+/// while touch UI shows, and puts both back without it; recomputed when `UiScale` changes. Runs
+/// after `restyle`, which writes the theme's gaps.
+pub fn apply_touch_target_size(
+    mode: Option<Res<InputMode>>,
+    ui_scale: Option<Res<UiScale>>,
+    active: Res<ActiveTheme>,
+    mut buttons: Query<(&mut Node, Option<&ChildOf>), With<UiButton>>,
+    mut parents: ButtonParents,
+) {
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    let scale = ui_scale.map_or(1.0, |scale| scale.0);
+    if scale <= 0.0 {
+        return;
+    }
+    let min = touch_min_size(touch_ui, scale);
+    let theme = active.tokens();
+    for (mut node, parent) in &mut buttons {
+        if node.min_width != min || node.min_height != min {
+            node.min_width = min;
+            node.min_height = min;
+        }
+        let Some((role, mut parent)) = parent.and_then(|parent| parents.get_mut(parent.0).ok())
+        else {
+            continue;
+        };
+        let Some(gap) = role.gap else {
+            continue;
+        };
+        let gap = Val::Px(touch_gap(touch_ui, scale, gap.of(theme)));
+        if parent.row_gap != gap || parent.column_gap != gap {
+            parent.row_gap = gap;
+            parent.column_gap = gap;
         }
     }
 }
@@ -716,6 +796,85 @@ mod tests {
             for (button, node) in nodes {
                 assert_eq!(node.min_width, Val::Auto, "{size:?} {:?}", button.action);
                 assert_eq!(node.min_height, Val::Auto, "{size:?} {:?}", button.action);
+            }
+        }
+    }
+
+    // --- Spec 006 US3: minimum touch size (T032) --------------------------------------------
+
+    use super::{TOUCH_GAP_PX, TOUCH_TARGET_PX, touch_gap, touch_min_size};
+
+    #[test]
+    fn the_touch_minimum_is_44_logical_pixels_at_every_scale_and_only_with_touch_ui() {
+        assert_eq!(TOUCH_TARGET_PX, 44.0);
+        assert_eq!(TOUCH_GAP_PX, 8.0);
+        for scale in [0.6375, 0.75, 0.85, 1.0, 1.2, 1.8, 2.4] {
+            let Val::Px(node) = touch_min_size(true, scale) else {
+                panic!("a pixel minimum at {scale}");
+            };
+            assert!((node * scale - 44.0).abs() < 1e-4, "{scale}");
+            assert_eq!(touch_min_size(false, scale), Val::Auto, "{scale}");
+            // Theme gaps below 8 logical pixels grow to it; larger ones stay.
+            assert!(
+                (touch_gap(true, scale, 1.0) * scale - 8.0).abs() < 1e-4,
+                "{scale}"
+            );
+            assert_eq!(touch_gap(true, scale, 40.0), 40.0, "{scale}");
+            assert_eq!(touch_gap(false, scale, 1.0), 1.0, "{scale}");
+        }
+    }
+
+    /// Every button's node, and the gap of the panel holding it, as logical pixels.
+    fn button_sizes(app: &mut App) -> Vec<(UiAction, Val, Val, f32)> {
+        let scale = app.world().resource::<UiScale>().0;
+        let world = app.world_mut();
+        let buttons: Vec<(UiAction, Node, Entity)> = world
+            .query::<(&UiButton, &Node, &ChildOf)>()
+            .iter(world)
+            .map(|(button, node, parent)| (button.action, node.clone(), parent.parent()))
+            .collect();
+        buttons
+            .into_iter()
+            .map(|(action, node, parent)| {
+                let gap = match world.get::<Node>(parent).map(|node| node.column_gap) {
+                    Some(Val::Px(gap)) => gap * scale,
+                    _ => f32::INFINITY,
+                };
+                (action, node.min_width, node.min_height, gap)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn with_touch_ui_every_button_is_at_least_44_logical_pixels_and_8_apart() {
+        use crate::platform::persistence::{PlayerSettings, UiSize};
+        use crate::presentation::ui::test_support::touch_ui_app;
+
+        for (width, height) in [(740, 360), (844, 390), (1024, 768)] {
+            let mut app = touch_ui_app(width, height);
+            for size in [UiSize::Medium, UiSize::Small, UiSize::Large] {
+                app.world_mut().resource_mut::<PlayerSettings>().ui_size = size;
+                app.update();
+                app.update();
+                let scale = app.world().resource::<UiScale>().0;
+                let sizes = button_sizes(&mut app);
+                assert!(sizes.len() > 10, "every screen's buttons exist");
+                assert!(
+                    sizes.iter().any(|(action, ..)| *action == UiAction::Pause),
+                    "the pause control is a button too"
+                );
+                for (action, min_width, min_height, gap) in sizes {
+                    let at = format!("{width}x{height} {size:?} {action:?}");
+                    let Val::Px(min_width) = min_width else {
+                        panic!("{at}: no minimum width");
+                    };
+                    let Val::Px(min_height) = min_height else {
+                        panic!("{at}: no minimum height");
+                    };
+                    assert!((min_width * scale - 44.0).abs() < 1e-3, "{at}");
+                    assert!((min_height * scale - 44.0).abs() < 1e-3, "{at}");
+                    assert!(gap >= 8.0 - 1e-3, "{at}: {gap} logical pixels apart");
+                }
             }
         }
     }

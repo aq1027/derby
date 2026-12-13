@@ -5,6 +5,7 @@
 //! same thing and the panel shows it on the same frame.
 
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
 use super::UiScreen;
 use super::hud::meter_track;
@@ -14,6 +15,7 @@ use super::screens::{action_row, menu_frame};
 use super::widgets::{self, SettingValue};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
+use crate::presentation::touch::InputMode;
 
 pub const SETTINGS_HEADING: &str = "Settings";
 /// Segments in the volume bar, one per 10%.
@@ -33,10 +35,12 @@ pub enum SettingRow {
     Camera,
     CameraShake,
     TimingMeter,
+    /// Which half of the screen loads (spec 006); shown only while touch UI shows.
+    TouchZones,
 }
 
 impl SettingRow {
-    pub const ALL: [SettingRow; 7] = [
+    pub const ALL: [SettingRow; 8] = [
         SettingRow::Theme,
         SettingRow::Volume,
         SettingRow::InterfaceSize,
@@ -44,7 +48,13 @@ impl SettingRow {
         SettingRow::Camera,
         SettingRow::CameraShake,
         SettingRow::TimingMeter,
+        SettingRow::TouchZones,
     ];
+
+    /// Rows shown only while touch UI shows (`Display::None` and no focus stop otherwise).
+    pub fn touch_only(self) -> bool {
+        self == SettingRow::TouchZones
+    }
 
     /// Steppers take Left/Right; toggles flip on activate.
     pub fn is_stepper(self) -> bool {
@@ -68,16 +78,23 @@ impl Step {
     }
 }
 
-/// Steps a stepper row; toggles ignore steps.
-pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step) {
+/// Steps a stepper row; toggles ignore steps. With `touch_ui`, raising Volume while muted also
+/// unmutes (FR-008a), since touch has no M key; without it the step is spec 005's.
+pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, touch_ui: bool) {
     let direction = step.signum();
     match row {
         SettingRow::Theme => settings.theme = settings.theme.stepped(direction),
-        SettingRow::Volume => settings.step_volume(direction),
+        SettingRow::Volume => {
+            settings.step_volume(direction);
+            if touch_ui && step == Step::Next {
+                settings.sound_enabled = true;
+            }
+        }
         SettingRow::InterfaceSize => settings.ui_size = settings.ui_size.stepped(direction),
         SettingRow::ReducedMotion => settings.step_reduced_motion(direction),
         // Two values, so either direction flips it.
         SettingRow::Camera => settings.camera_view = settings.camera_view.next(),
+        SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
     }
 }
@@ -91,7 +108,8 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::Volume
         | SettingRow::InterfaceSize
         | SettingRow::ReducedMotion
-        | SettingRow::Camera => {}
+        | SettingRow::Camera
+        | SettingRow::TouchZones => {}
     }
 }
 
@@ -105,6 +123,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::Camera => "Camera",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
+        SettingRow::TouchZones => "Touch zones",
     }
 }
 
@@ -141,6 +160,7 @@ pub fn row_value(
             }
         }
         SettingRow::TimingMeter => on_off(settings.timing_meter).to_owned(),
+        SettingRow::TouchZones => settings.touch_zones.display_name().to_owned(),
     }
 }
 
@@ -172,6 +192,22 @@ pub struct VolumeSegment(pub usize);
 /// Marks the live preview so tests and later focus code can find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsPreview;
+
+/// The labels | controls grid of rows.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsGrid;
+
+/// One grid cell: a row's label, or its control (`control`). Placed explicitly only in the
+/// compact arrangement.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingCell {
+    pub row: SettingRow,
+    pub control: bool,
+}
+
+/// Rows per column in the compact two-column grid: the first half of the rows, rounded up, so
+/// the left column is read first (contracts/touch-ui.md `Compact layout`).
+pub const COMPACT_ROWS_PER_COLUMN: usize = SettingRow::ALL.len().div_ceil(2);
 
 fn column<'a>(
     parent: &'a mut ChildSpawnerCommands,
@@ -222,9 +258,30 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
 /// first column and every control shares the second: toggles stretch to the stepper width and
 /// line up with the arrows above them.
 fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
-    widgets::text(grid, row_label(row), TextRole::body(TextTone::Primary))
-        .insert(TextLayout::no_wrap());
-    column(grid, SpaceSize::Xs, AlignItems::Stretch).with_children(|control| {
+    // Touch-only rows start hidden; `update_settings_panel` shows them with touch UI.
+    let display = if row.touch_only() {
+        Display::None
+    } else {
+        Display::DEFAULT
+    };
+    widgets::text(grid, row_label(row), TextRole::body(TextTone::Primary)).insert((
+        TextLayout::no_wrap(),
+        SettingCell {
+            row,
+            control: false,
+        },
+        Node {
+            display,
+            ..default()
+        },
+    ));
+    let mut cell = column(grid, SpaceSize::Xs, AlignItems::Stretch);
+    cell.insert(SettingCell { row, control: true });
+    if row.touch_only() {
+        cell.entry::<Node>()
+            .and_modify(|mut node| node.display = Display::None);
+    }
+    cell.with_children(|control| {
         if row.is_stepper() {
             widgets::stepper(control, row, "");
         } else {
@@ -368,6 +425,7 @@ pub fn spawn_settings(mut commands: Commands) {
                         ..default()
                     },
                 )
+                .insert(SettingsGrid)
                 .with_children(|rows| {
                     for row in SettingRow::ALL {
                         setting_row(rows, row);
@@ -389,13 +447,30 @@ pub fn spawn_settings(mut commands: Commands) {
 // ---------------------------------------------------------------------------------------------
 // Updating
 
-/// Shows the current value in every row and lights the volume bar.
+/// Shows the current value in every row, lights the volume bar, and shows the touch-only rows
+/// while touch UI shows.
 pub fn update_settings_panel(
     settings: Res<PlayerSettings>,
     system_motion: Option<Res<SystemMotionPreference>>,
+    mode: Option<Res<InputMode>>,
     mut values: Query<(&SettingValue, &mut Text)>,
     mut segments: Query<(&VolumeSegment, &mut SurfaceRole)>,
+    mut cells: Query<(&SettingCell, &mut Node)>,
 ) {
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    for (cell, mut node) in &mut cells {
+        if !cell.row.touch_only() {
+            continue;
+        }
+        let display = if touch_ui {
+            Display::DEFAULT
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
     let system_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
     for (value, mut text) in &mut values {
         let shown = row_value(value.0, &settings, system_reduced_motion);
@@ -412,6 +487,140 @@ pub fn update_settings_panel(
         };
         if *role != next {
             *role = next;
+        }
+    }
+}
+
+type GridQuery<'w, 's> =
+    Query<'w, 's, &'static mut Node, (With<SettingsGrid>, Without<SettingCell>)>;
+type PreviewQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Node,
+    (
+        With<SettingsPreview>,
+        Without<SettingsGrid>,
+        Without<SettingCell>,
+    ),
+>;
+
+/// Where a cell sits: auto-placed normally; compact, the first half of the rows fill the left
+/// label | control pair top to bottom and the rest the right pair.
+fn cell_placement(cell: SettingCell, compact: bool) -> (GridPlacement, GridPlacement) {
+    if !compact {
+        return (GridPlacement::DEFAULT, GridPlacement::DEFAULT);
+    }
+    let index = SettingRow::ALL
+        .iter()
+        .position(|row| *row == cell.row)
+        .unwrap_or_default();
+    let (line, first_column) = if index < COMPACT_ROWS_PER_COLUMN {
+        (index, 1)
+    } else {
+        (index - COMPACT_ROWS_PER_COLUMN, 3)
+    };
+    let column = first_column + i16::from(cell.control);
+    (
+        GridPlacement::start(line as i16 + 1),
+        GridPlacement::start(column),
+    )
+}
+
+type ValueQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static SettingValue,
+        &'static mut Node,
+        &'static mut TextLayout,
+    ),
+    (
+        Without<SettingCell>,
+        Without<SettingsGrid>,
+        Without<SettingsPreview>,
+    ),
+>;
+
+/// The grid's columns: labels | controls, twice over when compact. Compact controls share the
+/// panel's width instead of taking their widest value, so both pairs fit a phone held sideways.
+fn grid_columns(compact: bool) -> Vec<RepeatedGridTrack> {
+    if compact {
+        vec![
+            GridTrack::auto(),
+            GridTrack::flex(1.0),
+            GridTrack::auto(),
+            GridTrack::flex(1.0),
+        ]
+    } else {
+        vec![GridTrack::flex(1.0), GridTrack::max_content()]
+    }
+}
+
+/// The compact Settings (window height below 540): rows in two label | control columns in
+/// reading order across the panel, and no preview. Values may wrap at word breaks there and
+/// steppers drop their widest-value minimum; a row is as tall as its 44-pixel arrows either way.
+/// Back and Restore defaults already share one row.
+pub fn apply_compact_settings(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut grids: GridQuery,
+    mut previews: PreviewQuery,
+    mut cells: Query<(&SettingCell, &mut Node)>,
+    mut values: ValueQuery,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    if window.height() <= 0.0 {
+        return;
+    }
+    let compact = super::compact(window.height());
+    let columns = grid_columns(compact);
+    let width = if compact {
+        Val::Percent(zones::FULL)
+    } else {
+        Val::Auto
+    };
+    for mut grid in &mut grids {
+        if grid.grid_template_columns != columns || grid.width != width {
+            grid.grid_template_columns.clone_from(&columns);
+            grid.width = width;
+        }
+    }
+    let preview_display = if compact {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut preview in &mut previews {
+        if preview.display != preview_display {
+            preview.display = preview_display;
+        }
+    }
+    for (cell, mut node) in &mut cells {
+        let (row, column) = cell_placement(*cell, compact);
+        if node.grid_row != row || node.grid_column != column {
+            node.grid_row = row;
+            node.grid_column = column;
+        }
+    }
+    let linebreak = if compact {
+        LineBreak::WordBoundary
+    } else {
+        LineBreak::NoWrap
+    };
+    for (value, mut node, mut layout) in &mut values {
+        if layout.linebreak != linebreak {
+            layout.linebreak = linebreak;
+        }
+        if value.0.is_stepper() {
+            let min_width = if compact {
+                Val::Auto
+            } else {
+                Val::Px(zones::SETTING_VALUE_MIN_WIDTH_PX)
+            };
+            if node.min_width != min_width {
+                node.min_width = min_width;
+            }
         }
     }
 }
@@ -494,24 +703,34 @@ mod tests {
             volume_percent: 100,
             ..PlayerSettings::default()
         };
-        apply_step(&mut settings, SettingRow::Theme, Step::Next);
-        apply_step(&mut settings, SettingRow::InterfaceSize, Step::Next);
-        apply_step(&mut settings, SettingRow::ReducedMotion, Step::Next);
-        apply_step(&mut settings, SettingRow::Volume, Step::Next);
+        apply_step(&mut settings, SettingRow::Theme, Step::Next, false);
+        apply_step(&mut settings, SettingRow::InterfaceSize, Step::Next, false);
+        apply_step(&mut settings, SettingRow::ReducedMotion, Step::Next, false);
+        apply_step(&mut settings, SettingRow::Volume, Step::Next, false);
         assert_eq!(settings.theme, ThemeId::Ballpark);
         assert_eq!(settings.ui_size, UiSize::Small);
         assert_eq!(settings.reduced_motion, None);
         assert_eq!(settings.volume_percent, 100, "volume clamps at 100%");
 
-        apply_step(&mut settings, SettingRow::Theme, Step::Previous);
-        apply_step(&mut settings, SettingRow::InterfaceSize, Step::Previous);
-        apply_step(&mut settings, SettingRow::ReducedMotion, Step::Previous);
+        apply_step(&mut settings, SettingRow::Theme, Step::Previous, false);
+        apply_step(
+            &mut settings,
+            SettingRow::InterfaceSize,
+            Step::Previous,
+            false,
+        );
+        apply_step(
+            &mut settings,
+            SettingRow::ReducedMotion,
+            Step::Previous,
+            false,
+        );
         assert_eq!(settings.theme, ThemeId::Arcade);
         assert_eq!(settings.ui_size, UiSize::Large);
         assert_eq!(settings.reduced_motion, Some(false));
 
         settings.volume_percent = 0;
-        apply_step(&mut settings, SettingRow::Volume, Step::Previous);
+        apply_step(&mut settings, SettingRow::Volume, Step::Previous, false);
         assert_eq!(settings.volume_percent, 0, "volume clamps at 0%");
     }
 
@@ -519,7 +738,7 @@ mod tests {
     fn restore_defaults_resets_every_row() {
         let mut settings = PlayerSettings::default();
         for row in SettingRow::ALL {
-            apply_step(&mut settings, row, Step::Next);
+            apply_step(&mut settings, row, Step::Next, false);
             apply_toggle(&mut settings, row);
         }
         settings.sound_enabled = false;
@@ -588,17 +807,22 @@ mod tests {
     #[test]
     fn steppers_step_and_toggles_flip() {
         let mut settings = PlayerSettings::default();
-        apply_step(&mut settings, SettingRow::Theme, Step::Next);
+        apply_step(&mut settings, SettingRow::Theme, Step::Next, false);
         assert_eq!(settings.theme, ThemeId::Broadcast);
-        apply_step(&mut settings, SettingRow::Volume, Step::Previous);
+        apply_step(&mut settings, SettingRow::Volume, Step::Previous, false);
         assert_eq!(settings.volume_percent, 40);
-        apply_step(&mut settings, SettingRow::InterfaceSize, Step::Previous);
+        apply_step(
+            &mut settings,
+            SettingRow::InterfaceSize,
+            Step::Previous,
+            false,
+        );
         assert_eq!(settings.ui_size, UiSize::Small);
-        apply_step(&mut settings, SettingRow::ReducedMotion, Step::Next);
+        apply_step(&mut settings, SettingRow::ReducedMotion, Step::Next, false);
         assert_eq!(settings.reduced_motion, Some(true));
 
         let before = settings;
-        apply_step(&mut settings, SettingRow::CameraShake, Step::Next);
+        apply_step(&mut settings, SettingRow::CameraShake, Step::Next, false);
         apply_toggle(&mut settings, SettingRow::Theme);
         assert_eq!(
             settings, before,
@@ -622,13 +846,13 @@ mod tests {
         assert!(SettingRow::Camera.is_stepper());
         for step in [Step::Next, Step::Previous] {
             settings.camera_view = CameraView::Plate;
-            apply_step(&mut settings, SettingRow::Camera, step);
+            apply_step(&mut settings, SettingRow::Camera, step, false);
             assert_eq!(settings.camera_view, CameraView::Side, "{step:?}");
             assert_eq!(
                 row_text(SettingRow::Camera, &settings, false),
                 "Camera: Side view"
             );
-            apply_step(&mut settings, SettingRow::Camera, step);
+            apply_step(&mut settings, SettingRow::Camera, step, false);
             assert_eq!(settings.camera_view, CameraView::Plate, "{step:?}");
         }
         let before = settings;
@@ -638,6 +862,7 @@ mod tests {
             "the camera row is a stepper, not a toggle"
         );
 
+        // Spec 005's rows keep their order; spec 006 adds Touch zones after them.
         assert_eq!(
             SettingRow::ALL,
             [
@@ -648,6 +873,7 @@ mod tests {
                 SettingRow::Camera,
                 SettingRow::CameraShake,
                 SettingRow::TimingMeter,
+                SettingRow::TouchZones,
             ]
         );
 
@@ -884,6 +1110,325 @@ mod tests {
                 !texts.iter().any(|text| text.contains(label)),
                 "{label:?} shows without touch UI"
             );
+        }
+    }
+
+    // --- Spec 006 US3: Touch zones row (T034) -----------------------------------------------
+
+    use crate::platform::persistence::TouchZones;
+    use crate::presentation::ui::test_support::{shown, touch_ui_app};
+
+    fn open_settings(app: &mut App) {
+        app.world_mut()
+            .write_message(UiActionRequested(UiAction::OpenSettings));
+        app.update();
+        app.update();
+        assert!(app.world().resource::<SettingsOverlay>().open);
+    }
+
+    fn act(app: &mut App, action: UiAction) {
+        app.world_mut().write_message(UiActionRequested(action));
+        app.update();
+    }
+
+    #[test]
+    fn touch_zones_is_the_last_row_and_reads_left_or_right_loads() {
+        assert_eq!(SettingRow::ALL.last(), Some(&SettingRow::TouchZones));
+        assert!(SettingRow::TouchZones.is_stepper());
+        let mut settings = PlayerSettings::default();
+        assert_eq!(
+            row_text(SettingRow::TouchZones, &settings, false),
+            "Touch zones: Left loads"
+        );
+        settings.touch_zones = TouchZones::RightLoads;
+        assert_eq!(
+            row_value(SettingRow::TouchZones, &settings, false),
+            "Right loads"
+        );
+    }
+
+    #[test]
+    fn either_arrow_flips_touch_zones_and_restore_defaults_resets_it() {
+        for touch_ui in [true, false] {
+            for step in [Step::Previous, Step::Next] {
+                let mut settings = PlayerSettings::default();
+                apply_step(&mut settings, SettingRow::TouchZones, step, touch_ui);
+                assert_eq!(settings.touch_zones, TouchZones::RightLoads, "{step:?}");
+                apply_step(&mut settings, SettingRow::TouchZones, step, touch_ui);
+                assert_eq!(settings.touch_zones, TouchZones::LeftLoads, "{step:?}");
+                apply_toggle(&mut settings, SettingRow::TouchZones);
+                assert_eq!(settings.touch_zones, TouchZones::LeftLoads, "not a toggle");
+            }
+        }
+
+        let mut app = touch_ui_app(1280, 720);
+        open_settings(&mut app);
+        act(
+            &mut app,
+            UiAction::StepSetting(SettingRow::TouchZones, Step::Previous),
+        );
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().touch_zones,
+            TouchZones::RightLoads,
+            "changed (and so saved) on the same frame"
+        );
+        act(&mut app, UiAction::RestoreDefaults);
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().touch_zones,
+            TouchZones::LeftLoads
+        );
+    }
+
+    #[test]
+    fn with_touch_ui_the_touch_zones_row_shows_and_is_the_last_focus_stop_before_back() {
+        let mut app = touch_ui_app(1280, 720);
+        open_settings(&mut app);
+        let texts = shown_texts(&mut app);
+        assert!(texts.iter().any(|text| text == "Touch zones"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "Left loads"), "{texts:?}");
+
+        let expected = [
+            UiAction::StepSetting(SettingRow::Theme, Step::Next),
+            UiAction::StepSetting(SettingRow::Volume, Step::Next),
+            UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
+            UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
+            UiAction::StepSetting(SettingRow::Camera, Step::Next),
+            UiAction::ToggleSetting(SettingRow::CameraShake),
+            UiAction::ToggleSetting(SettingRow::TimingMeter),
+            UiAction::StepSetting(SettingRow::TouchZones, Step::Next),
+            UiAction::CloseSettings,
+            UiAction::RestoreDefaults,
+        ];
+        let mut visited = vec![focused_action(&mut app)];
+        for _ in 1..expected.len() {
+            press(&mut app, KeyCode::Tab);
+            visited.push(focused_action(&mut app));
+        }
+        assert_eq!(visited, expected, "Tab order");
+
+        // Back up from Restore defaults past Back to the row; Left flips it, as either arrow does.
+        press(&mut app, KeyCode::ArrowUp);
+        press(&mut app, KeyCode::ArrowUp);
+        assert_eq!(
+            focused_action(&mut app),
+            UiAction::StepSetting(SettingRow::TouchZones, Step::Next)
+        );
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().touch_zones,
+            TouchZones::RightLoads
+        );
+    }
+
+    // --- Spec 006 US3: unmute through Volume (T034) -----------------------------------------
+
+    fn muted(volume_percent: u8) -> PlayerSettings {
+        PlayerSettings {
+            sound_enabled: false,
+            volume_percent,
+            ..PlayerSettings::default()
+        }
+    }
+
+    #[test]
+    fn with_touch_ui_raising_volume_unmutes_at_the_new_level() {
+        let mut settings = muted(40);
+        apply_step(&mut settings, SettingRow::Volume, Step::Next, true);
+        assert!(settings.sound_enabled);
+        assert_eq!(settings.volume_percent, 50);
+        assert_eq!(row_value(SettingRow::Volume, &settings, false), "50%");
+
+        let mut silent = muted(0);
+        apply_step(&mut silent, SettingRow::Volume, Step::Next, true);
+        assert!(silent.sound_enabled);
+        assert_eq!(row_value(SettingRow::Volume, &silent, false), "10%");
+    }
+
+    #[test]
+    fn with_touch_ui_lowering_volume_stays_muted() {
+        let mut settings = muted(40);
+        apply_step(&mut settings, SettingRow::Volume, Step::Previous, true);
+        assert!(!settings.sound_enabled);
+        assert_eq!(settings.volume_percent, 30);
+        assert_eq!(row_value(SettingRow::Volume, &settings, false), "Muted");
+    }
+
+    #[test]
+    fn without_touch_ui_volume_steps_exactly_as_spec_005() {
+        for step in [Step::Previous, Step::Next] {
+            let mut settings = muted(40);
+            apply_step(&mut settings, SettingRow::Volume, step, false);
+            assert!(!settings.sound_enabled, "{step:?}");
+            assert_eq!(
+                settings.volume_percent,
+                if step == Step::Next { 50 } else { 30 },
+                "{step:?}"
+            );
+        }
+        // Unmuted volume steps the same either way.
+        for touch_ui in [true, false] {
+            let mut settings = PlayerSettings {
+                volume_percent: 40,
+                ..PlayerSettings::default()
+            };
+            apply_step(&mut settings, SettingRow::Volume, Step::Next, touch_ui);
+            assert!(settings.sound_enabled);
+            assert_eq!(settings.volume_percent, 50);
+        }
+    }
+
+    #[test]
+    fn the_settings_arrow_unmutes_on_a_phone_but_not_on_a_desktop() {
+        for (mut app, unmutes) in [
+            (touch_ui_app(1280, 720), true),
+            (desktop_ui_app(1280, 720), false),
+        ] {
+            app.insert_resource(muted(40));
+            open_settings(&mut app);
+            act(
+                &mut app,
+                UiAction::StepSetting(SettingRow::Volume, Step::Next),
+            );
+            let settings = app.world().resource::<PlayerSettings>();
+            assert_eq!(settings.sound_enabled, unmutes);
+            assert_eq!(settings.volume_percent, 50);
+        }
+    }
+
+    // --- Spec 006 US3: compact Settings (T034, T040) ----------------------------------------
+
+    use super::{SettingCell, SettingsGrid, SettingsPreview};
+    use crate::presentation::ui::widgets::SettingValue;
+
+    /// Each row's (grid row, label column, control column), in `SettingRow::ALL` order.
+    fn placements(app: &mut App) -> Vec<(SettingRow, GridPlacement, GridPlacement)> {
+        let world = app.world_mut();
+        let mut cells: Vec<(SettingCell, Node)> = world
+            .query::<(&SettingCell, &Node)>()
+            .iter(world)
+            .map(|(cell, node)| (*cell, node.clone()))
+            .collect();
+        cells.sort_by_key(|(cell, _)| {
+            (
+                SettingRow::ALL.iter().position(|row| *row == cell.row),
+                cell.control,
+            )
+        });
+        cells
+            .chunks(2)
+            .map(|pair| {
+                let (label, control) = (&pair[0], &pair[1]);
+                assert_eq!(label.0.row, control.0.row);
+                assert_eq!(label.1.grid_row, control.1.grid_row, "{:?}", label.0.row);
+                (label.0.row, label.1.grid_column, control.1.grid_column)
+            })
+            .collect()
+    }
+
+    fn grid_tracks(app: &mut App) -> usize {
+        let world = app.world_mut();
+        let grids: Vec<Node> = world
+            .query_filtered::<&Node, With<SettingsGrid>>()
+            .iter(world)
+            .cloned()
+            .collect();
+        assert_eq!(grids.len(), 1);
+        grids[0].grid_template_columns.len()
+    }
+
+    /// Each row value's line break and, for steppers, minimum width.
+    fn value_layouts(app: &mut App) -> Vec<(SettingRow, LineBreak, Val)> {
+        let world = app.world_mut();
+        world
+            .query::<(&SettingValue, &TextLayout, &Node)>()
+            .iter(world)
+            .map(|(value, layout, node)| (value.0, layout.linebreak, node.min_width))
+            .collect()
+    }
+
+    fn preview_shown(app: &mut App) -> bool {
+        let world = app.world_mut();
+        let preview = world
+            .query_filtered::<Entity, With<SettingsPreview>>()
+            .single(world)
+            .unwrap();
+        shown(world, preview)
+    }
+
+    #[test]
+    fn compact_settings_use_two_columns_in_reading_order_without_the_preview() {
+        let mut app = touch_ui_app(844, 390);
+        open_settings(&mut app);
+        assert!(!preview_shown(&mut app), "no preview");
+        assert_eq!(
+            grid_tracks(&mut app),
+            4,
+            "label | control | label | control"
+        );
+        let placed = placements(&mut app);
+        assert_eq!(placed.len(), SettingRow::ALL.len());
+        for (index, (row, label, control)) in placed.into_iter().enumerate() {
+            let (grid_row, first) = if index < 4 {
+                (index + 1, 1)
+            } else {
+                (index - 3, 3)
+            };
+            let row_start = |placement: GridPlacement| placement.get_start();
+            assert_eq!(label, GridPlacement::start(first as i16), "{row:?}");
+            assert_eq!(control, GridPlacement::start(first as i16 + 1), "{row:?}");
+            let world = app.world_mut();
+            let rows: Vec<GridPlacement> = world
+                .query::<(&SettingCell, &Node)>()
+                .iter(world)
+                .filter(|(cell, _)| cell.row == row)
+                .map(|(_, node)| node.grid_row)
+                .collect();
+            for placement in rows {
+                assert_eq!(row_start(placement), Some(grid_row as i16), "{row:?}");
+            }
+        }
+
+        // The controls share the panel's width: values may wrap, steppers have no fixed minimum.
+        for (row, linebreak, min_width) in value_layouts(&mut app) {
+            assert_eq!(linebreak, LineBreak::WordBoundary, "{row:?}");
+            assert_eq!(min_width, Val::Auto, "{row:?}");
+        }
+
+        // Focus still runs down the left column, then the right: the rows' own order.
+        let mut visited = vec![focused_action(&mut app)];
+        for _ in 1..SettingRow::ALL.len() {
+            press(&mut app, KeyCode::Tab);
+            visited.push(focused_action(&mut app));
+        }
+        let rows: Vec<SettingRow> = visited
+            .into_iter()
+            .map(|action| match action {
+                UiAction::StepSetting(row, _) | UiAction::ToggleSetting(row) => row,
+                other => panic!("{other:?} is not a row"),
+            })
+            .collect();
+        assert_eq!(rows, SettingRow::ALL);
+    }
+
+    #[test]
+    fn tall_windows_keep_one_column_beside_the_preview() {
+        for mut app in [touch_ui_app(1024, 768), desktop_ui_app(1280, 720)] {
+            open_settings(&mut app);
+            assert!(preview_shown(&mut app));
+            assert_eq!(grid_tracks(&mut app), 2);
+            for (row, label, control) in placements(&mut app) {
+                assert_eq!(label, GridPlacement::DEFAULT, "{row:?}");
+                assert_eq!(control, GridPlacement::DEFAULT, "{row:?}");
+            }
+            for (row, linebreak, min_width) in value_layouts(&mut app) {
+                assert_eq!(linebreak, LineBreak::NoWrap, "{row:?}");
+                let expected = if row.is_stepper() {
+                    Val::Px(crate::presentation::theme::zones::SETTING_VALUE_MIN_WIDTH_PX)
+                } else {
+                    Val::Auto
+                };
+                assert_eq!(min_width, expected, "{row:?}");
+            }
         }
     }
 }
