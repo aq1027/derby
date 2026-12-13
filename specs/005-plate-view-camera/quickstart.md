@@ -30,11 +30,17 @@ Expected: the checks in [contracts/plate-view.md](contracts/plate-view.md) and
 [contracts/camera-setting.md](contracts/camera-setting.md) pass; spec 004's camera, figure, and golden
 tests pass unchanged.
 
+**Recorded (T032, 2026-12-13, commit `9d498cf`)**: `cargo fmt --check` clean; `cargo clippy
+--all-targets -- -D warnings` clean; `cargo test` 321 passed, 1 ignored (305 lib + 16 `round_flow`),
+up from the baseline's 281. The golden round passes with its expectations unchanged.
+
 ## Theme Audit
 
 Unchanged from spec 002: the grep in
 [spec 002's quickstart](../002-unified-game-ui/quickstart.md#theme-audit-sc-001) must print nothing.
 The new settings row reads its text and sizes through roles like the other rows.
+
+**Recorded (T031, 2026-12-13, commit `9d498cf`)**: no output; nothing to fix.
 
 ## Size Budget (SC-008)
 
@@ -45,6 +51,16 @@ du -cb dist/assets/audio/*.wav | tail -1
 ```
 
 Expected: growth in `.wasm` plus audio bytes at most 186,658 bytes. No new assets.
+
+**Recorded (T033, 2026-12-13, commit `9d498cf`)**:
+
+| Measure | Baseline | Now | Growth |
+|---------|----------|-----|--------|
+| Release `.wasm` | 9,332,906 bytes | 9,345,597 bytes | +12,691 bytes |
+| Audio | 109,188 bytes | 109,188 bytes | 0 |
+| Total growth | | | 12,691 bytes, 0.14% of the baseline `.wasm` |
+
+Within the 2% budget (186,658 bytes), using about 7% of it. No new assets.
 
 ## Browser Walkthrough (record in `tests/browser-smoke.md`)
 

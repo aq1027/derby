@@ -1,22 +1,25 @@
 // Spec 002 T062: frame rate, swing feedback latency, and theme / interface-size switch time.
+// Spec 005 T034: also the camera view (plate or side) and camera switch time.
 //
 // Paste this whole file into the DevTools console on the running game (release build), then:
 //   1. In each theme you want measured (at least Retro Arcade, the heaviest), play all ten pitches,
 //      swinging with Space or a click. Every Space press and left click counts as an input; menu
 //      clicks measure the same input-to-frame path as swings, so they are counted too.
 //   2. Open Settings and switch the theme and the interface size several times each, by keyboard
-//      and by mouse.
+//      and by mouse. For spec 005, play a round in each camera view and switch the camera several
+//      times with C and with the Settings row.
 //   3. Run `copy(derbyPerf.report())` to copy a Markdown summary for tests/browser-smoke.md, or
 //      `derbyPerf.report()` to print it. `derbyPerf.stop()` ends the recording.
 //
 // How each number is taken (the same render-opportunity proxy as spec 001 T061/T063):
-// - Frames: every requestAnimationFrame interval, tagged with the theme active at the time.
+// - Frames: every requestAnimationFrame interval, tagged with the theme and camera view active at
+//   the time.
 //   Intervals over 1 s (hidden tab, breakpoints) are dropped.
 // - Swing latency: from the Space keydown or left mouse-button press to the next animation frame
 //   (when the game reads the input) and to the frame after that (when the swing frame has been
 //   drawn; the conservative figure to compare against 100 ms).
 // - Switch latency: the game saves settings in the same frame it restyles, so a `derby.settings`
-//   write whose theme or ui_size changed marks the frame the change was applied. The script times
+//   write whose theme, ui_size, or camera_view changed marks the frame the change was applied. The script times
 //   from the last key press or mouse press before it (game buttons fire on press) to that write,
 //   and to the next animation
 //   frame after it, when the restyled frame has been drawn. It also notes the longest frame in the
@@ -40,19 +43,28 @@
   const readSettings = (raw) => {
     try {
       const value = JSON.parse(raw ?? "{}");
-      return { theme: value.theme ?? "ballpark", ui_size: value.ui_size ?? "medium" };
+      return {
+        theme: value.theme ?? "ballpark",
+        ui_size: value.ui_size ?? "medium",
+        // Versions 1 and 2 have no camera_view and load as the plate view (spec 005 FR-013).
+        camera_view: value.camera_view ?? "plate",
+      };
     } catch {
-      return { theme: "unknown", ui_size: "unknown" };
+      return { theme: "unknown", ui_size: "unknown", camera_view: "unknown" };
     }
   };
+
+  // Frames and swings are grouped by theme and camera view.
+  const group = (settings) => `${settings.theme} / ${settings.camera_view}`;
+  const SETTING_NAMES = { theme: "Theme", ui_size: "Interface size", camera_view: "Camera" };
 
   const state = {
     running: true,
     settings: readSettings(localStorage.getItem(KEY)),
-    frames: [], // { theme, ms, at }
+    frames: [], // { group, ms, at }
     lastFrame: null,
     lastInput: null, // { at, kind }
-    swings: [], // { theme, next, drawn }
+    swings: [], // { group, next, drawn }
     switches: [], // { what, from, to, by, applied, visible, longestAfter }
   };
 
@@ -60,7 +72,7 @@
     if (!state.running) return;
     if (state.lastFrame !== null) {
       const ms = now - state.lastFrame;
-      if (ms <= MAX_INTERVAL_MS) state.frames.push({ theme: state.settings.theme, ms, at: now });
+      if (ms <= MAX_INTERVAL_MS) state.frames.push({ group: group(state.settings), ms, at: now });
     }
     state.lastFrame = now;
     requestAnimationFrame(onFrame);
@@ -68,10 +80,10 @@
   requestAnimationFrame(onFrame);
 
   const timeInput = (pressed, by) => {
-    const theme = state.settings.theme;
+    const at = group(state.settings);
     requestAnimationFrame((next) => {
       requestAnimationFrame((drawn) => {
-        state.swings.push({ theme, by, next: next - pressed, drawn: drawn - pressed });
+        state.swings.push({ group: at, by, next: next - pressed, drawn: drawn - pressed });
       });
     });
   };
@@ -97,7 +109,7 @@
       const after = readSettings(value);
       state.settings = after;
       const input = state.lastInput;
-      for (const what of ["theme", "ui_size"]) {
+      for (const what of Object.keys(SETTING_NAMES)) {
         if (before[what] === after[what] || !input) continue;
         const record = {
           what,
@@ -141,7 +153,7 @@
 
   const report = () => {
     const lines = [];
-    const themes = [...new Set(state.frames.map((f) => f.theme))];
+    const groups = [...new Set(state.frames.map((f) => f.group))];
     lines.push(`Recorded ${new Date().toISOString().slice(0, 16).replace("T", " ")} with \`tests/t062-perf-console.js\`.`);
     lines.push(
       `Browser: ${navigator.userAgent}. Viewport ${innerWidth}x${innerHeight}, device pixel ratio ${devicePixelRatio}, screen ${screen.width}x${screen.height}.`,
@@ -149,39 +161,39 @@
     lines.push("");
     lines.push(`**Frame rate** (SC-007, spec 001 SC-003: 60 displayed FPS; pass when at least 95% of frames take 16.7 ms or less, with ${(SMOOTH_MS - 16.7).toFixed(1)} ms allowed for timestamp jitter)`);
     lines.push("");
-    lines.push(`| Theme | Sampled | FPS | p50 | p95 | Frames <= ${SMOOTH_MS} ms | Result |`);
-    lines.push("|-------|---------|-----|-----|-----|-------------------|--------|");
-    for (const theme of themes) lines.push(frameRow(theme, state.frames.filter((f) => f.theme === theme)));
-    if (themes.length > 1) lines.push(frameRow("all", state.frames));
+    lines.push(`| Theme / camera | Sampled | FPS | p50 | p95 | Frames <= ${SMOOTH_MS} ms | Result |`);
+    lines.push("|----------------|---------|-----|-----|-----|-------------------|--------|");
+    for (const name of groups) lines.push(frameRow(name, state.frames.filter((f) => f.group === name)));
+    if (groups.length > 1) lines.push(frameRow("all", state.frames));
     lines.push("");
     lines.push("**Swing feedback latency** (SC-007, spec 001 SC-004: within 100 ms; keydown to next frame, and to the frame after it)");
     lines.push("");
-    lines.push("| Theme | Inputs (Space / click) | Next frame p50 / max | Drawn p50 / p95 / max | Result |");
-    lines.push("|-------|------------------------|----------------------|-----------------------|--------|");
-    for (const theme of [...new Set(state.swings.map((s) => s.theme))]) {
-      const swings = state.swings.filter((s) => s.theme === theme);
+    lines.push("| Theme / camera | Inputs (Space / click) | Next frame p50 / max | Drawn p50 / p95 / max | Result |");
+    lines.push("|----------------|------------------------|----------------------|-----------------------|--------|");
+    for (const name of [...new Set(state.swings.map((s) => s.group))]) {
+      const swings = state.swings.filter((s) => s.group === name);
       const next = swings.map((s) => s.next);
       const drawn = swings.map((s) => s.drawn);
       const worst = Math.max(...drawn);
       lines.push(
-        `| ${theme} | ${swings.filter((s) => s.by === "Space").length} / ${swings.filter((s) => s.by === "click").length} | ${ms(quantile(next, 0.5))} / ${ms(Math.max(...next))} | ${ms(quantile(drawn, 0.5))} / ${ms(
+        `| ${name} | ${swings.filter((s) => s.by === "Space").length} / ${swings.filter((s) => s.by === "click").length} | ${ms(quantile(next, 0.5))} / ${ms(Math.max(...next))} | ${ms(quantile(drawn, 0.5))} / ${ms(
           quantile(drawn, 0.95),
         )} / ${ms(worst)} | ${pass(worst <= BUDGET_MS)} |`,
       );
     }
     lines.push("");
-    lines.push("**Theme and interface-size switches** (SC-010: fully visible within 100 ms of the input)");
+    lines.push("**Theme, interface-size, and camera switches** (SC-010, spec 005 SC-006: fully visible within 100 ms of the input)");
     lines.push("");
     lines.push("| # | Setting | From -> to | Input | Input to applied | Input to visible | Longest frame in next 1 s | Result |");
     lines.push("|---|---------|------------|-------|------------------|------------------|---------------------------|--------|");
     state.switches.forEach((s, i) => {
       lines.push(
-        `| ${i + 1} | ${s.what === "theme" ? "Theme" : "Interface size"} | ${s.from} -> ${s.to} | ${s.by} | ${ms(s.applied)} | ${ms(
+        `| ${i + 1} | ${SETTING_NAMES[s.what]} | ${s.from} -> ${s.to} | ${s.by} | ${ms(s.applied)} | ${ms(
           s.visible,
         )} | ${ms(s.longestAfter ?? NaN)} | ${pass(s.visible !== null && s.visible <= BUDGET_MS)} |`,
       );
     });
-    if (!state.switches.length) lines.push("| - | no theme or size change recorded | | | | | | |");
+    if (!state.switches.length) lines.push("| - | no theme, size, or camera change recorded | | | | | | |");
     lines.push("");
     lines.push("Partially restyled frame seen by eye: _record yes/no_.");
     const text = lines.join("\n");
@@ -217,7 +229,7 @@
 
   window.derbyPerf = { report, stop, blankCheck, state };
   console.log(
-    `derbyPerf recording (theme ${state.settings.theme}, size ${state.settings.ui_size}). ` +
-      "Play a round (swing with Space or a click), switch theme and size in Settings, then run copy(derbyPerf.report()).",
+    `derbyPerf recording (theme ${state.settings.theme}, size ${state.settings.ui_size}, camera ${state.settings.camera_view}). ` +
+      "Play a round (swing with Space or a click), switch theme, size, and camera (C or Settings), then run copy(derbyPerf.report()).",
   );
 })();
