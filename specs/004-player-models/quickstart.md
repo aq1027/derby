@@ -48,12 +48,19 @@ phase, catcher depth). The app tests for [contracts/contact-display.md](contract
 pass. Spec 003's seeded replay and statistical tests pass **unchanged** (SC-005): a change to their
 expected values means a rule changed, which this feature must not do.
 
+**Recorded (T039, 2026-12-12, commit `528870e`)**: `cargo fmt --check` clean; `cargo clippy
+--all-targets -- -D warnings` clean; `cargo test` 281 passed, 1 ignored (266 lib + 15
+`round_flow`), up from the T001 baseline of 230. The golden round and spec 003's seeded replay pass
+with unchanged expectations.
+
 ## Theme Audit
 
 Unchanged from spec 002: the grep in
 [spec 002's quickstart](../002-unified-game-ui/quickstart.md#theme-audit-sc-001) must print nothing.
 Figure colors live in `src/presentation/figures.rs`, outside the audited UI folder, like the other 3D
 scene materials.
+
+**Recorded (T038, 2026-12-12, commit `528870e`)**: no output; nothing to fix.
 
 ## Size Budget (SC-006)
 
@@ -65,6 +72,16 @@ du -cb dist/assets/audio/*.wav | tail -1
 
 Expected: growth in the `.wasm` size plus audio bytes is at most 2% of the baseline `.wasm` size. No
 new audio or other assets are expected.
+
+**Recorded (T040, 2026-12-12, commit `528870e`)**:
+
+| Measure | Baseline (T001) | Now | Growth |
+|---------|-----------------|-----|--------|
+| Release `.wasm` | 9,301,538 bytes | 9,332,906 bytes | +31,368 bytes |
+| Audio | 109,188 bytes | 109,188 bytes | 0 |
+| Total growth | | | 31,368 bytes, 0.34% of the baseline `.wasm` |
+
+Within the 2% budget (186,031 bytes), using about 17% of it. No new assets.
 
 ## Browser Walkthrough (record in `tests/browser-smoke.md`)
 
