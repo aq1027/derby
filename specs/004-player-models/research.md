@@ -45,7 +45,7 @@ Joints at the wrists and ankles (detail nobody sees from this camera).
 ## R3. Windup timeline and the load window
 
 **Decision**: The pre-pitch pause (`READY_DWELL_STEPS`) grows from 90 to 150 steps (+0.5 s, inside
-FR-018's 1 s). Steps 0-29 of the pause are a set position (figures reset, the pitcher holds the ball
+FR-018's 1 s). Steps 0-29 of the pre-pitch pause are a set position (figures reset, the pitcher holds the ball
 in the glove at the chest). Steps 30-149 are a fixed 120-step (1.0 s) windup: rock back, leg lift
 peaking at step 80, stride and arm cock by step 135, arm whip, and release at step 150. That is the
 rules' pitch launch step, the first step of `PitchInFlight`. The follow-through plays over the first 30
@@ -66,7 +66,7 @@ little gain).
 
 ## R4. The ball in the hand and the release point
 
-**Decision**: During the pause the ball is drawn at the pitcher's glove, then the throwing hand, as
+**Decision**: During the pre-pitch pause the ball is drawn at the pitcher's glove, then the throwing hand, as
 the forward-kinematics hand position of the current pose. The pitcher's anchor is placed so the throwing
 hand at the release keyframe is exactly `PITCH_RELEASE_POSITION`. The anchor is computed from the
 kinematics, and a test checks the hand is within 0.01 units. At the release step the rules set
@@ -135,7 +135,10 @@ rejected at clarification).
 contact step, from `Pitch::position_at`) and its offset `O` from `PITCH_CONTACT_POSITION`, in flight
 feet. The replay shows `path[i] + O × w(i)`, where `w` eases from 1 at the first point to 0 at the
 path index nearest the scored landing (`smoothstep`). The ball starts at the bat and comes down exactly
-where the landing marker and the distance say (spec 003 FR-013, SC-003 here). The landing marker
+where the landing marker and the distance say (spec 003 FR-013, SC-003 here). For the roughly 1% of hits that hit the ground within 22 path points, `w` reaches
+zero at `MIN_BLEND_POINTS` = 22 instead, so the blend never adds more than 0.5 units per rule step;
+their first bounce lands up to about 1.2 units from the marker (measured over 12,400 seeded hits during
+planning; see [contact-display.md](contracts/contact-display.md)). The landing marker
 switches from distance-reached detection to that path index, so an offset never shows the marker
 early. The contact flash plays at the contact point.
 
@@ -191,7 +194,7 @@ swing, streak, and catch still play, since they carry timing information (FR-014
 **Decision**: Today's camera stays. The camera tests add the figures' extreme points: the pitcher's
 raised knee and arm at full cock, the batter at a full forward lunge and a full lean back with the
 bat extended, and the catcher. They must stay within the view at 960x540, 1280x720, 1920x1080, and
-2560x1440. The catcher at depth -3.0 is behind the plate, toward the camera's side of the field. The
+2560x1440. The catcher's body at depth -3.0 (glove at -2.75) is behind the plate, toward the camera's side of the field. The
 test confirms it is not cut off.
 
 ## R13. Performance and size
@@ -209,8 +212,14 @@ The frame rate is re-measured with `tests/t062-perf-console.js` in Retro Arcade.
   the deepest contact point.
 - App: `FigureCues` windup and release steps line up with the launch; the contact point equals
   `Pitch::position_at(contact_step)`; the display offset is the full `O` at the first point and 0 at
-  the landing index; an unhit pitch ends in the glove; the pause is 150 steps.
-- Rules: the spec 003 replay test and statistical tests pass unchanged (SC-005).
+  the landing index (or within the FR-010a allowance for hits that land within `MIN_BLEND_POINTS`), and
+  the blend adds at most 0.5 units per rule step; an unhit pitch ends in the glove; the pre-pitch
+  pause is 150 steps; pausing the game mid-windup and resuming keeps the release on the same rule step;
+  every figure is back in its starting pose at a pre-pitch pause, a restart, and a new round.
+- Rules: a golden test records seed `0xC0FFEE`'s swing log, score, and a checksum of every flight path
+  from spec 003's code before any change, and must pass unchanged afterwards (SC-005). The existing
+  replay test only compares two runs of the same code, so on its own it cannot show a rule is
+  unchanged. The spec 003 statistical tests also pass unchanged.
 - Camera: the extreme poses are in view (R12).
 - Browser: the walkthrough in [quickstart.md](quickstart.md), including the owner playtest (SC-008)
   and the frame-rate check (SC-006).

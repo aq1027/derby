@@ -31,7 +31,7 @@ scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 | Check | Tolerance | Spec |
 |-------|-----------|------|
 | Pitcher's throwing hand at the release keyframe equals `PITCH_RELEASE_POSITION` | 0.01 | SC-001, FR-004 |
-| For every contact step in the window (31 steps), the batter's bat point equals the pitched ball's position | 0.14 (one ball radius) | SC-003, FR-010 |
+| For every contact step in the window (31 steps), the batter's bat point equals the pitched ball's position | 0.14 (one ball radius; SC-003 says radius) | SC-003, FR-010 |
 | Within the ideal band (±6 steps) the solved pose has no lunge (root offset within the natural stride, -0.30 to +0.40) | exact | FR-010 |
 | Outside the ideal band the bat angle is capped at ±50° and the root offset makes up the rest | exact | research R5 |
 | Early contact solves to a positive bat angle (pull side), late to negative | sign | research R5 |
@@ -39,7 +39,7 @@ scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 | The catcher's glove is behind the deepest in-window contact point | depth < -2.60 | FR-017 |
 | Every sampled pose over a full pitch cycle is finite with unit joint rotations | exact | data model |
 | The load pose's stage equals `LoadState::from_held` phase for held 0-130 | exact | SC-004a |
-| Sampling the windup at the same pause step gives the same pose on every pitch | exact | FR-005 |
+| Sampling the windup at the same pre-pitch pause step gives the same pose on every pitch | exact | FR-005 |
 
 ## Arm solve
 

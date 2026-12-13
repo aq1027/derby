@@ -2,12 +2,12 @@
 
 When each figure moves, relative to the rules' steps (120 Hz). Implemented in
 `src/presentation/figures.rs`, driven by `FigureCues` and `RuleClock` from `src/app.rs`. All motion is
-a pure function of rule steps, so it freezes with pause and suspend and resumes where it stopped
+a pure function of rule steps, so it freezes when the game is paused or suspended and resumes where it stopped
 (FR-013).
 
 ## Pre-pitch pause and windup (FR-003 to FR-006)
 
-`READY_DWELL_STEPS` = 150 (was 90). `p` = steps since the pause began.
+`READY_DWELL_STEPS` = 150 (was 90). `p` = steps since the pre-pitch pause began.
 
 | `p` | Pitcher | Ball |
 |-----|---------|------|
@@ -28,21 +28,21 @@ from 5 steps before to 30 steps after the release is full at the ideal moment; o
 
 | Trigger | Pose | Notes |
 |---------|------|-------|
-| Pause begins | Stance, bat up | Idle bob unless reduced motion |
+| Pre-pitch pause begins | Stance, bat up | Idle bob unless reduced motion |
 | Load pressed (Ready or PitchInFlight) | Load: Building → Full → Stale | Stage = the gauge's phase on the same step (R9) |
 | Load released | Stance (eased over 6 steps) | |
 | Accepted swing at step `s` | Contact pose on the first frame drawn after `s`; streak for 8 steps | Contact: solved to the ball (R5); miss: square pose |
 | `s` + 0-18 | Follow-through to the finish | Eased out |
-| `s` + 18 until the next pause | Finish, then watch the ball on a hit | Watch dropped with reduced motion |
+| `s` + 18 until the next pre-pitch pause | Finish, then watch the ball on a hit | Watch dropped with reduced motion |
 
-A swing press during the pause is ignored by the rules, and no swing plays.
+A swing press during the pre-pitch pause is ignored by the rules, and no swing plays.
 
 ## Catcher (FR-017)
 
 | Trigger | Pose |
 |---------|------|
-| Pause begins | Crouch, glove up at the pitch's crossing point |
-| Unhit pitch reaches the glove depth | Caught: the ball is held in the glove until the next pause |
+| Pre-pitch pause begins | Crouch, glove up at the pitch's crossing point |
+| Unhit pitch reaches the glove depth | Caught: the ball is held in the glove until the next pre-pitch pause |
 | A hit resolves | Rises and turns to watch (dropped with reduced motion) |
 
 ## Pitcher after the release (FR-017)
@@ -52,5 +52,5 @@ On a hit, the pitcher turns toward the ball's horizontal direction, eased over 3
 
 ## Reset (FR-012)
 
-Every figure is in its starting pose when a pause begins, on a restart, and on a new round. Return to
+Every figure is in its starting pose when a pre-pitch pause begins, on a restart, and on a new round. Return to
 title shows no figures in motion.

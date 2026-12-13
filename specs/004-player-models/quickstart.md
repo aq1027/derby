@@ -17,6 +17,10 @@ cargo test
 The release `.wasm` is already gzip-compressed by Trunk; do not compress it again. Note the sizes and
 the test count here.
 
+Also record the spec 003 golden round (SC-005) before any code change: play seed `0xC0FFEE`'s scripted
+round on `main`'s code and save its swing log, score, and flight-path checksum as the expected values of
+the golden test in `tests/round_flow.rs`. Commit the golden test on its own, passing, before T002.
+
 ## Rule and Pose Tests
 
 ```sh
@@ -63,12 +67,13 @@ and result.
    through, square for ideal, round toward left for early, behind toward right for late, with no
    lunge inside the ideal band.
 4. Swing very early and very late (still in the window): the batter lunges forward or leans back to
-   meet the ball; the hit leaves from the bat with no jump and lands on its marker.
+   meet the ball; the hit leaves from the bat with no jump and lands on its marker (a ball chopped
+   straight into the ground may bounce a little short of or past its marker, FR-010a).
 5. Swing far too early and far too late (misses), and let one pitch go: the bat clearly misses, and the
    ball carries on into the catcher's glove and stays there until the next windup.
 6. On hits, the pitcher turns to follow the ball, the batter watches it, and the catcher rises. With
    reduced motion on: no idle bob or reactions; the windup, load pose, swing, and catch still play.
-7. Pause mid-windup and resume: the windup continues from where it stopped and releases on time.
+7. Pause the game mid-windup and resume: the windup continues from where it stopped and releases on time.
 8. Check all three figures, a full lunge, and the catcher stay in view at 960x540 and 2560x1440 in
    every theme.
 9. Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself: frame rate and

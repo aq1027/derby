@@ -161,8 +161,9 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 ### Functional Requirements
 
 - **FR-001**: The pitcher, the batter, and the catcher MUST be shown as blocky human figures built
-  from simple solids, with a head, a body, two arms, and two legs, readable at a glance from the
-  gameplay camera at every supported window size.
+  from simple solids, with a head, a body, two arms, and two legs, fully in view from the gameplay
+  camera at every supported window size, with the limbs and the bat distinguishable at 960x540 (checked
+  in the browser).
 - **FR-002**: The figures MUST be original to this project, built from simple shapes or made here,
   with no third-party art.
 - **FR-003**: Before every pitch the pitcher MUST perform a windup that ends with a throwing motion,
@@ -184,12 +185,15 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   swing feedback within the game's existing 100-millisecond limit.
 - **FR-010**: On contact, the bat MUST meet the pitch where the ball is at the contact moment: out in
   front of the plate for early contact, deeper for late contact. The bat MUST be at the ball as it
-  leaves, and the contact flash and sound MUST appear at that point. Within the ideal band the batter
+  leaves; the contact flash MUST appear at that point and the contact sound MUST play at that moment. Within the ideal band the batter
   reaches the ball with a natural swing and stride; further out, the batter lunges forward (early) or
   leans back (late) as far as needed to reach it.
 - **FR-010a**: The hit on screen MUST leave from that contact point, with no jump, and MUST still come
-  down where the landing marker shows and the distance reads (spec 003 FR-013). The contact point
-  changes only what is shown: distance, direction, and scoring stay as spec 003 computes them.
+  down where the landing marker shows and the distance reads (spec 003 FR-013). The one exception is a
+  ball chopped into the ground almost at once (about 1% of hits): blending it onto its scored path
+  that fast would jerk the ball, so its first bounce MAY land up to about 8 feet (scene scale) from the
+  marker, and the marker stays at the scored landing. The contact point changes only what is shown:
+  distance, direction, and scoring stay as spec 003 computes them.
 - **FR-011**: On a miss, the bat MUST pass visibly away from the ball, and the pitch MUST carry on past
   the batter.
 - **FR-012**: Figures MUST return to their starting poses before each windup begins.
@@ -227,13 +231,15 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 - **SC-002**: A load started anywhere from the release to 0.2 seconds after it, followed by a swing at
   the ideal moment, is a full load; a load started at the start of the windup is stale at the ideal
   moment.
-- **SC-003**: On every hit, the bat is within one ball-width of the ball when the ball leaves on its
-  flight, and the ball does not jump between its pitched position and its hit position.
+- **SC-003**: On every hit, the bat is within one ball radius of the ball when the ball leaves on its
+  flight, and the ball does not jump: its first shown position is its pitched position, and blending
+  from the contact point onto the scored path adds at most 0.5 scene units (about 3 feet at scene
+  scale, roughly the ball's own movement in one step) to its movement in any one rule step.
 - **SC-004**: Every accepted swing shows its contact pose on the first frame drawn after the press,
   within 100 milliseconds of the press, as in specs 001 to 003.
 - **SC-004a**: The load pose changes stage (building, full, stale) on the same frame as the gauge.
 - **SC-005**: A scripted ten-pitch round with a fixed round seed gives the same results, scores, and
-  flight paths as spec 003.
+  flight paths as spec 003, checked against values recorded from spec 003's code before any change.
 - **SC-006**: The game still shows 60 frames per second on the desktop baseline, and the download grows
   by no more than 2%.
 - **SC-007**: The time from a result to the next release grows by no more than one second per pitch.
@@ -244,6 +250,8 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 
 - The rules do not change: same pitch speed, path, and swing window, same hitting model, same scoring.
   Only the pause before each pitch may lengthen to fit the windup (FR-018).
+- Terms: the **pre-pitch pause** is the wait before each pitch, which holds the windup; **pausing the
+  game** is the player's pause menu or a background tab. The two are never the same thing here.
 - The batter stays right-handed and the pitcher's throwing hand is the right hand.
 - Figures are blocky and stylized, in keeping with the game's look, not realistic. They are built for
   this project from simple solids, with motion made here, to keep the download small and the art

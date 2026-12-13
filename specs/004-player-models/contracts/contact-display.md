@@ -13,17 +13,25 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
   2.40 behind (window end); the ideal band is ±0.96.
 - The batter's contact pose is solved to it: a natural swing within the ideal band, a lunge or lean
   back beyond it (research R5).
-- The contact flash, including the larger sweet-spot flash, and the contact or sweet-spot sound play
-  at the contact point. Behavior with reduced motion is unchanged from spec 003.
+- The contact flash, including the larger sweet-spot flash, plays at the contact point, and the
+  contact or sweet-spot sound plays at the same moment (sound is not positional). Behavior with reduced motion is unchanged from spec 003.
 
 ## The hit's start (FR-010a)
 
 - `display_offset_feet = (contact point - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT`.
 - Replayed point `i` is `path[i] + display_offset_feet × w(i)`, with
-  `w(i) = 1 - smoothstep(0, landing_index, i)`, where `landing_index` is the path index nearest the
-  scored landing.
-- Point 0 is the contact point, so there is no jump from the pitch. Point `landing_index` is the scored
-  landing, so the ball lands where the marker and the distance say (spec 003 FR-013).
+  `w(i) = 1 - smoothstep(0, blend_end, i)`, where `landing_index` is the path index nearest the
+  scored landing and `blend_end = max(landing_index, MIN_BLEND_POINTS)`.
+- Point 0 is the contact point, so there is no jump from the pitch. For about 99% of hits
+  `blend_end = landing_index`, so point `landing_index` is the scored landing and the ball lands where
+  the marker and the distance say (spec 003 FR-013).
+- **No jump, measured (SC-003)**: the blend adds at most 0.5 scene units to the shown ball's movement in
+  any rule step (`FLIGHT_PLAYBACK_RATE` = 3 path points). Measured during planning over 12,400 seeded
+  hits: blending over `landing_index` alone breaks this for the roughly 1% of hits chopped into the
+  ground within 22 path points, so those blend over `MIN_BLEND_POINTS` = 22 instead, and their first
+  bounce lands up to about 1.2 units (8 scene feet) from the marker (FR-010a exception).
+  A test runs all 31 contact steps across at least 200 seeds and checks the 0.5-unit bound, point 0,
+  and point `landing_index` for the hits that land later.
 - The landing marker appears when the replay reaches `landing_index`, replacing the distance-reached
   test, so the offset never shows it early.
 - The rules' `SwingResult`, flight path, distance, zone, and points are unchanged (FR-015).
@@ -35,7 +43,7 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
   (-2.75), then it is held in the glove.
 - A no-swing expires at the window end (-2.60), and the ball carries on the last 0.15 units into the
   glove.
-- The ball stays in the glove until the next pause begins. It is never hit after being caught, because
+- The ball stays in the glove until the next pre-pitch pause begins. It is never hit after being caught, because
   the glove is behind the deepest contact point.
 
 ## Timing

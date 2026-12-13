@@ -30,8 +30,8 @@ features are added), serde / serde_json, Trunk 0.22.2. No new crates (R1).
 
 **Testing**: `cargo test`: pure tests on pose sampling and forward kinematics (the hand at the release
 point, the bat at every contact point in the window, load-pose stage boundaries, catcher depth), app
-tests for the published cues and the flight display offset, the spec 003 seeded replay test unchanged
-(SC-005), and camera framing tests for all three figures. Manual browser walkthrough in
+tests for the published cues and the flight display offset, a golden test of a seeded spec 003 round recorded
+before any change, plus the spec 003 seeded replay test, both unchanged (SC-005), and camera framing tests for all three figures. Manual browser walkthrough in
 `tests/browser-smoke.md`.
 
 **Target Platform**: Chrome 140+ and Firefox 141+ desktop, Edge verified; WebAssembly on GitHub Pages;
