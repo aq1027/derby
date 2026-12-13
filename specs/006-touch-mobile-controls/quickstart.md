@@ -47,7 +47,7 @@ Unchanged from spec 002: the grep in
 4. `chrome://inspect` lists the phone's tab: **inspect** gives its console for the perf script.
 
 **iPhone and iPad (Safari)**: use the published GitHub Pages site (needs a GitHub repository and
-remote first). Before that, `trunk serve --address 0.0.0.0` over Wi-Fi covers steps 2–6 but not
+remote first; tasks.md has an owner task for it). Before that, `trunk serve --address 0.0.0.0` over Wi-Fi covers steps 2–6 but not
 install or offline; under WSL2 this needs mirrored networking or a Windows port proxy for port 8080.
 
 **Layout first on the PC**: Chrome DevTools device toolbar (Ctrl+Shift+M) with a phone preset and touch
@@ -75,7 +75,8 @@ and result. Clear `derby.settings` first.
    reload, Restore defaults, Back, Resume, then pause, Restart, pause, Title. No button stays
    highlighted after a tap; every control is hit on the first try in at least 9 of 10 taps (SC-005).
 5. **Touchscreen laptop (US4)**, if available: keyboard-and-mouse screens until the first touch, then
-   touch UI; keys, mouse and touch all work in one round.
+   touch UI; keys, mouse and touch all work in one round. Press M to mute, then raise Volume by tap in
+   Settings: sound comes back on (FR-008a).
 6. **Rotation (FR-014)**: turn the phone to portrait mid-round: the rotate overlay covers the game and
    the round pauses; turn back: the pause menu shows. Open the game in portrait: the overlay shows until
    it is turned.
