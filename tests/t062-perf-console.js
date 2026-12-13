@@ -31,6 +31,8 @@
 (() => {
   if (window.derbyPerf) window.derbyPerf.stop();
 
+  // Printed in the banner and the report, so an old copy pasted from elsewhere is easy to spot.
+  const SCRIPT_VERSION = "spec 005 T034";
   const KEY = "derby.settings";
   const BUDGET_MS = 100;
   const MAX_INTERVAL_MS = 1000;
@@ -39,6 +41,9 @@
   // steady 60 Hz display reports intervals of 16.6 and 16.8 ms in equal measure. Allow 0.8 ms of
   // jitter: a dropped frame at 60 Hz is about 33 ms, so nothing real falls between.
   const SMOOTH_MS = 17.5;
+  // A frame longer than this at 60 Hz means at least one frame was dropped.
+  const DROPPED_MS = 25;
+  const startedAt = performance.now();
 
   const readSettings = (raw) => {
     try {
@@ -64,7 +69,7 @@
     frames: [], // { group, ms, at }
     lastFrame: null,
     lastInput: null, // { at, kind }
-    swings: [], // { group, next, drawn }
+    swings: [], // { group, by, at, next, drawn, longestAfter }
     switches: [], // { what, from, to, by, applied, visible, longestAfter }
   };
 
@@ -83,7 +88,13 @@
     const at = group(state.settings);
     requestAnimationFrame((next) => {
       requestAnimationFrame((drawn) => {
-        state.swings.push({ group: at, by, next: next - pressed, drawn: drawn - pressed });
+        const swing = { group: at, by, at: pressed, next: next - pressed, drawn: drawn - pressed, longestAfter: null };
+        state.swings.push(swing);
+        // The longest frame in the second after the input, to tell a one-off hitch from slow input.
+        setTimeout(() => {
+          const later = state.frames.filter((f) => f.at > pressed && f.at <= pressed + HITCH_WINDOW_MS);
+          swing.longestAfter = Math.max(0, ...later.map((f) => f.ms));
+        }, HITCH_WINDOW_MS + 50);
       });
     });
   };
@@ -146,23 +157,26 @@
     const total = intervals.reduce((sum, v) => sum + v, 0);
     const fps = total ? (intervals.length * 1000) / total : NaN;
     const smooth = intervals.filter((v) => v <= SMOOTH_MS).length / (intervals.length || 1);
+    const dropped = intervals.filter((v) => v > DROPPED_MS).length;
     return `| ${label} | ${(total / 1000).toFixed(1)} s | ${fps.toFixed(2)} | ${ms(quantile(intervals, 0.5))} | ${ms(
       quantile(intervals, 0.95),
-    )} | ${(smooth * 100).toFixed(1)}% | ${pass(smooth >= 0.95)} |`;
+    )} | ${ms(Math.max(0, ...intervals))} | ${dropped} | ${(smooth * 100).toFixed(1)}% | ${pass(smooth >= 0.95)} |`;
   };
 
   const report = () => {
     const lines = [];
     const groups = [...new Set(state.frames.map((f) => f.group))];
-    lines.push(`Recorded ${new Date().toISOString().slice(0, 16).replace("T", " ")} with \`tests/t062-perf-console.js\`.`);
+    lines.push(
+      `Recorded ${new Date().toISOString().slice(0, 16).replace("T", " ")} with \`tests/t062-perf-console.js\` (${SCRIPT_VERSION}).`,
+    );
     lines.push(
       `Browser: ${navigator.userAgent}. Viewport ${innerWidth}x${innerHeight}, device pixel ratio ${devicePixelRatio}, screen ${screen.width}x${screen.height}.`,
     );
     lines.push("");
     lines.push(`**Frame rate** (SC-007, spec 001 SC-003: 60 displayed FPS; pass when at least 95% of frames take 16.7 ms or less, with ${(SMOOTH_MS - 16.7).toFixed(1)} ms allowed for timestamp jitter)`);
     lines.push("");
-    lines.push(`| Theme / camera | Sampled | FPS | p50 | p95 | Frames <= ${SMOOTH_MS} ms | Result |`);
-    lines.push("|----------------|---------|-----|-----|-----|-------------------|--------|");
+    lines.push(`| Theme / camera | Sampled | FPS | p50 | p95 | Max | Frames > ${DROPPED_MS} ms | Frames <= ${SMOOTH_MS} ms | Result |`);
+    lines.push("|----------------|---------|-----|-----|-----|-----|------------------|-------------------|--------|");
     for (const name of groups) lines.push(frameRow(name, state.frames.filter((f) => f.group === name)));
     if (groups.length > 1) lines.push(frameRow("all", state.frames));
     lines.push("");
@@ -180,6 +194,19 @@
           quantile(drawn, 0.95),
         )} / ${ms(worst)} | ${pass(worst <= BUDGET_MS)} |`,
       );
+    }
+    const slow = state.swings.filter((s) => s.drawn > BUDGET_MS);
+    if (slow.length) {
+      lines.push("");
+      lines.push("Inputs over budget (seconds after the script started; the longest frame in the next second shows a hitch):");
+      lines.push("");
+      lines.push("| Input | At | Theme / camera | Next frame | Drawn | Longest frame in next 1 s |");
+      lines.push("|-------|----|----------------|------------|-------|---------------------------|");
+      for (const s of slow) {
+        lines.push(
+          `| ${s.by} | ${((s.at - startedAt) / 1000).toFixed(1)} s | ${s.group} | ${ms(s.next)} | ${ms(s.drawn)} | ${ms(s.longestAfter ?? NaN)} |`,
+        );
+      }
     }
     lines.push("");
     lines.push("**Theme, interface-size, and camera switches** (SC-010, spec 005 SC-006: fully visible within 100 ms of the input)");
@@ -229,7 +256,7 @@
 
   window.derbyPerf = { report, stop, blankCheck, state };
   console.log(
-    `derbyPerf recording (theme ${state.settings.theme}, size ${state.settings.ui_size}, camera ${state.settings.camera_view}). ` +
+    `derbyPerf ${SCRIPT_VERSION} recording (theme ${state.settings.theme}, size ${state.settings.ui_size}, camera ${state.settings.camera_view}). ` +
       "Play a round (swing with Space or a click), switch theme, size, and camera (C or Settings), then run copy(derbyPerf.report()).",
   );
 })();
