@@ -1,0 +1,77 @@
+# Quickstart: Player Models and Animation
+
+Prerequisites, setup, release build, and subpath testing are unchanged from
+[spec 001's quickstart](../001-browser-home-run-game/quickstart.md).
+
+## Baseline Before Starting
+
+Record before the first code change, for SC-006:
+
+```sh
+trunk build --release
+stat -c %s dist/*_bg.wasm
+du -cb dist/assets/audio/*.wav | tail -1
+cargo test
+```
+
+The release `.wasm` is already gzip-compressed by Trunk; do not compress it again. Note the sizes and
+the test count here.
+
+## Rule and Pose Tests
+
+```sh
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+```
+
+Expected: the kinematics checks in [contracts/figures.md](contracts/figures.md) pass (release point,
+bat at the ball for every window step, lunge only outside the ideal band, load stage equals gauge
+phase, catcher depth). The app tests for [contracts/contact-display.md](contracts/contact-display.md)
+pass. Spec 003's seeded replay and statistical tests pass **unchanged** (SC-005): a change to their
+expected values means a rule changed, which this feature must not do.
+
+## Theme Audit
+
+Unchanged from spec 002: the grep in
+[spec 002's quickstart](../002-unified-game-ui/quickstart.md#theme-audit-sc-001) must print nothing.
+Figure colors live in `src/presentation/figures.rs`, outside the audited UI folder, like the other 3D
+scene materials.
+
+## Size Budget (SC-006)
+
+```sh
+trunk build --release
+stat -c %s dist/*_bg.wasm
+du -cb dist/assets/audio/*.wav | tail -1
+```
+
+Expected: growth in the `.wasm` size plus audio bytes is at most 2% of the baseline `.wasm` size. No
+new audio or other assets are expected.
+
+## Browser Walkthrough (record in `tests/browser-smoke.md`)
+
+Ballpark theme, Medium size, 1280x720, Chrome; record browser, viewport, input method, theme, size,
+and result.
+
+1. Start a round. Before each pitch the pitcher sets, then winds up and throws; the ball is seen in the
+   glove, then the hand, and leaves the hand at the release. Every windup has the same rhythm.
+2. Start the load (Shift) as the ball leaves the hand and swing at the ideal moment: the gauge reads
+   `FULL` and the batter holds a tight coil. Start it at the very start of the windup: it reaches
+   `STALE` and the batter sags.
+3. Swing ideal, slightly early, and slightly late: the bat snaps to the ball with a streak and follows
+   through, square for ideal, round toward left for early, behind toward right for late, with no
+   lunge inside the ideal band.
+4. Swing very early and very late (still in the window): the batter lunges forward or leans back to
+   meet the ball; the hit leaves from the bat with no jump and lands on its marker.
+5. Swing far too early and far too late (misses), and let one pitch go: the bat clearly misses, and the
+   ball carries on into the catcher's glove and stays there until the next windup.
+6. On hits, the pitcher turns to follow the ball, the batter watches it, and the catcher rises. With
+   reduced motion on: no idle bob or reactions; the windup, load pose, swing, and catch still play.
+7. Pause mid-windup and resume: the windup continues from where it stopped and releases on time.
+8. Check all three figures, a full lunge, and the catcher stay in view at 960x540 and 2560x1440 in
+   every theme.
+9. Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself: frame rate and
+   swing latency still pass (SC-004, SC-006).
+10. Playtest (SC-008): does the windup make the load easier to time, and does seeing the bat meet the
+    ball make hits feel more satisfying?

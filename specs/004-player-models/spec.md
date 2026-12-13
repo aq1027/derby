@@ -38,7 +38,7 @@ scope here.
 - Q: Which figures besides the pitcher and the batter? → A: A catcher. Unhit pitches end in the
   catcher's glove. No umpire.
 - Q: Where should an early or late hit be shown, given today's hit always starts from the plate while
-  the pitch may be up to about 12 feet in front of or behind it? → A: Where the ball actually is: the
+  the pitch may be up to about 15 feet (scene scale) in front of or behind it? → A: Where the ball actually is: the
   bat meets the pitch out in front for early swings and deep for late ones, and the hit leaves from
   there. Distance and scoring do not change.
 - Q: How should the swing reach the ball, given contact is decided at the instant of the press? → A:
@@ -47,6 +47,9 @@ scope here.
 - Q: Should the load pose show the load's stage, or one coiled pose? → A: It follows the stage: the
   batter coils deeper while the load builds, holds a tight coil at full, and sags as it goes stale,
   matching the gauge.
+- Q: (Raised during planning.) Arms, bat, and a normal stride reach only about the ideal band; how is
+  contact further out shown? → A: The batter lunges forward for early contact or leans back for late
+  contact, as far as needed, so the bat still meets the ball with no jump. Exaggerated, arcade style.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -146,8 +149,10 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   carry timing information; secondary motion (idle sway, reactions) is reduced or dropped.
 - The window is resized or the interface size changes: the pitcher's release and the batter's swing
   stay in view at every supported window size, as the pitch and batter do today.
-- Contact at the very start or end of the swing window: the ball is furthest from the plate (about 12
-  feet in front, or behind), and the bat meets it there.
+- Contact at the very start or end of the swing window: the ball is furthest from the plate (about 15
+  feet in front, or behind, at scene scale), and the batter lunges or leans back to meet it there.
+- A late swing near the end of the window: the ball has not yet reached the catcher, so the bat never
+  hits a ball that is already caught.
 - A sweet spot or a home run: the bat-meets-ball moment uses the same contact effects as today (flash,
   sound) at the bat.
 
@@ -179,7 +184,9 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   swing feedback within the game's existing 100-millisecond limit.
 - **FR-010**: On contact, the bat MUST meet the pitch where the ball is at the contact moment: out in
   front of the plate for early contact, deeper for late contact. The bat MUST be at the ball as it
-  leaves, and the contact flash and sound MUST appear at that point.
+  leaves, and the contact flash and sound MUST appear at that point. Within the ideal band the batter
+  reaches the ball with a natural swing and stride; further out, the batter lunges forward (early) or
+  leans back (late) as far as needed to reach it.
 - **FR-010a**: The hit on screen MUST leave from that contact point, with no jump, and MUST still come
   down where the landing marker shows and the distance reads (spec 003 FR-013). The contact point
   changes only what is shown: distance, direction, and scoring stay as spec 003 computes them.
@@ -194,8 +201,8 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   inputs and round seed MUST give the same results as spec 003.
 - **FR-016**: The figures and their motion MUST work in every theme; their colors MAY stay fixed
   across themes, as the batter's and pitcher's colors are today.
-- **FR-017**: A catcher MUST crouch behind the plate, and pitches that are not hit MUST end in the
-  catcher's glove. After a hit the pitcher MUST turn to follow the ball and the batter MUST watch it.
+- **FR-017**: A catcher MUST crouch behind the plate, behind the deepest point where a late swing can
+  still make contact, and pitches that are not hit MUST end in the catcher's glove. After a hit the pitcher MUST turn to follow the ball and the batter MUST watch it.
   There is no umpire.
 - **FR-018**: The time from one pitch's result to the next pitch's release MAY grow to fit the windup,
   by no more than one second per pitch.
