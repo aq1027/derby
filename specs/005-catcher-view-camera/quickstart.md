@@ -67,12 +67,15 @@ and result. Clear `derby.settings` first, or use a fresh profile, to see the def
 6. Press C during a pitch: the view flips to the side view, which looks and plays as before this
    feature; the pitch, load, and swing are unaffected. Press C during a follow: the view flips with the
    ball in view. Open Settings: the row reads "Camera: Side view"; change it back.
-7. Reload the page: the last camera choice is kept.
+7. Reload the page: the last camera choice is kept. Repeat step 6's C key and Camera row in Firefox
+   and Edge: the C key is new player input, so it is checked on every target browser (constitution).
 8. Check the catcher view in every theme at 960x540 and 2560x1440 and at every interface size: the
    plate, both batter's boxes, the batter, the pitcher, and the pitch stay clear of the scoreboard, the
    controls reminder, and the load gauge.
 9. Run `tests/t062-perf-console.js` (copied fresh from the repo) during a round in Retro Arcade on the
-   desktop itself, once in each view: frame rate and swing latency pass (SC-006, SC-008).
+   desktop itself, once in each view, and switch the camera with C and with the Settings row several
+   times: frame rate, swing latency, and camera-switch time (within 100 ms) pass (SC-005, SC-006,
+   SC-008).
 10. Playtest (SC-009): is the pitch as easy or easier to time from the catcher view than from the side,
     and does following the hit make it more exciting to watch? Does the ball's replay speed need a
     retune in this view (owner's call, a follow-up if so)?

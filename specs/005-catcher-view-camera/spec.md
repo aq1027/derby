@@ -257,7 +257,9 @@ the page: the last choice is kept.
 - **SC-003**: On every pitch, the catcher view is back in its still pitch shot before the windup
   begins, and the time from a result to the next release does not grow.
 - **SC-004**: Outside reduced motion, the camera never jumps during a follow or a return: no single
-  frame moves or turns the view by more than a tenth of the whole move.
+  frame moves or turns the view by more than a tenth of the move's summed motion (every frame's change
+  added up, so a view that swings back still counts its whole path), and no frame turns the view more
+  than a small fixed angle (set in planning).
 - **SC-005**: A camera change, from Settings or with the C key, is fully visible within 100 milliseconds
   of the input, and the choice is kept after a reload.
 - **SC-006**: Every accepted swing still shows its contact pose within 100 milliseconds of the press,
@@ -279,8 +281,8 @@ the page: the last choice is kept.
 - The ball's replay speed after a hit (three times real speed, from spec 003) stays as it is. A real
   time trial felt too slow and "gliding" on the side view; whether the catcher view changes that is for
   the owner to judge in the playtest, and a retune would be a follow-up.
-- "Low behind the plate" means about a hitter's eye height, a little above the batter's waist, and
-  behind the plate far enough to keep the deepest contact point in view. The exact spot is tuned in
+- "Low behind the plate" means about the batter's eye height, and behind the plate far enough to keep
+  the deepest contact point in view. The exact spot is tuned in
   planning and by the owner's browser check.
 - The batter stays right-handed, so from behind the plate the batter stands on the left of the plate
   and the pitch path stays clear to the right of the batter's body. Left-handed batters are a later

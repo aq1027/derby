@@ -23,6 +23,9 @@ check, provided every check below still passes.
 | `FOLLOW_MAX_ELEVATION_DEG` | 55.0 | R5 |
 | `FOLLOW_BAND` | x 10%-90%, y 25%-80% of the screen | R5, R10 |
 | `RETURN_STEPS` | 60 | R6 |
+| `MAX_EYE_STEP` | 0.15 units per rule step | R5, SC-004 |
+| `MAX_TURN_STEP_DEG` | 1.5° per rule step | R5, SC-004 |
+| `MAX_FOV_STEP_DEG` | 0.5° per rule step | R5, SC-004 |
 | `REDUCED_MOTION_EYE` | (0, 8.0, -9.0) | R7 |
 | `REDUCED_MOTION_FOV_RANGE` | 24° to 60° | R7 |
 | `CATCHER_SHAKE_SCALE` | 0.5 | R8 |
@@ -56,16 +59,22 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
 ## Follow (FR-006, FR-007, SC-002, SC-004)
 
 Checked for every contact step in the swing window (31 steps) across at least 200 round seeds, using
-the app's own `HitFlightCue` for each hit:
+the app's own `HitFlightCue` for each hit, at both 16:9 and 4:3 aspect ratios (the band is a share of
+the screen, so the window's shape matters; FR-014's resize case):
 
 - From `meet_step` to `meet_step + FOLLOW_HOLD_STEPS` the pose is the pitch shot.
 - At every rule step from contact to `replay_end_step`, the shown ball projects inside `FOLLOW_BAND`,
   and at `landing_index` the landing marker also projects inside the screen.
 - The eye never moves forward of `PITCH_EYE`'s depth and never leaves the plane X = 0 by more than 0.01
   (it stays at home; Clarifications).
-- Smoothness: across each rise, follow, and return, no single rule step changes the eye's position, the
-  view direction, or the field of view by more than a tenth of that quantity's total change over the
-  move (SC-004; a rule step is shorter than any drawn frame, so this bounds frames too).
+- Smoothness (SC-004): across each rise, follow, and return, measured per rule step (shorter than any
+  drawn frame, so this bounds frames too):
+  - no step changes the eye's position, the view direction, or the field of view by more than a tenth
+    of that quantity's **summed** change over the move (the sum of every step's change, so a ball that
+    bounces or comes back toward its start still counts its whole path), and
+  - no step moves the eye more than `MAX_EYE_STEP` (start 0.15 units), turns the view more than
+    `MAX_TURN_STEP_DEG` (start 1.5°), or changes the field of view more than `MAX_FOV_STEP_DEG`
+    (start 0.5°).
 - A pop-up straight up and a foul to either side are included by the seed sweep; additionally a
   constructed vertical pop-up keeps the ball in the band with the elevation cap holding.
 
@@ -82,7 +91,7 @@ the app's own `HitFlightCue` for each hit:
 - After `FOLLOW_HOLD_STEPS` the pose cuts to one still pose from `REDUCED_MOTION_EYE`, the same for
   every step until the next pre-pitch pause, where it cuts back to the pitch shot.
 - Every point of `shown` and the landing marker project inside `FOLLOW_BAND`, with the field of view
-  inside `REDUCED_MOTION_FOV_RANGE`.
+  inside `REDUCED_MOTION_FOV_RANGE`, at both 16:9 and 4:3.
 
 ## Shake (FR-015)
 
