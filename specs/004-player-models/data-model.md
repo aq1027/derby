@@ -79,8 +79,10 @@ Published by the app after the rules run each step (R10).
 | `release_step: Option<u64>` | `pause_started_step + READY_DWELL_STEPS`: the launch step |
 | `contact: Option<ContactCue>` | The current pitch's resolved swing, if any |
 
-`ContactCue { step: u64, point: Vec3, kind: Contact | Miss }`, where `point` is
-`Pitch::position_at(contact_step)` for contact (scene units).
+`ContactCue { step: u64, meet_step: u64, point: Vec3, kind: Contact | Miss }`: the press step, the
+step the bat meets the ball (later than the press only for contact further out front than the bat
+reaches from the box), and `point = Pitch::position_at(meet)` for contact (scene units). The
+follow-through counts from `meet_step`; the streak from `step`.
 
 - **Invariants**: `release_step` equals the step the rules launch the pitch; `contact` is cleared at
   each new pre-pitch pause.

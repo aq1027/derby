@@ -32,7 +32,9 @@ scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 |-------|-----------|------|
 | Pitcher's throwing hand at the release keyframe equals `PITCH_RELEASE_POSITION` | 0.01 | SC-001, FR-004 |
 | For every contact step in the window (31 steps), the batter's bat point equals the pitched ball's position | 0.14 (one ball radius; SC-003 says radius) | SC-003, FR-010 |
-| Within the ideal band (±6 steps) the solved pose has no lunge (root offset within the natural stride, -0.30 to +0.40) | exact | FR-010 |
+| Within the ideal band (±6 steps) the solved pose has no lunge (root offset within the natural stride, -0.30 to +0.17) | exact | FR-010 |
+| For early and ideal contact the batter's feet stay inside the batter's box | exact | FR-010 |
+| Through the follow-through the bat never passes through the head, and the finish has the hands high on the front side and the bat behind | geometric | research R6 |
 | Outside the ideal band the bat angle is capped at ±50° and the root offset makes up the rest | exact | research R5 |
 | Early contact solves to a positive bat angle (pull side), late to negative | sign | research R5 |
 | A miss's square pose keeps the bat at least 1.0 unit from the ball | 1.0 | FR-011 |

@@ -7,12 +7,17 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
 ## Contact point (FR-010, clarification)
 
 - For an accepted swing that makes contact at `contact_step`, the contact point is
-  `Pitch::position_at(contact_step)`: where the ball actually is. It is published in
-  `FigureCues.contact` on the resolving step.
+  `Pitch::position_at(meet_step)`: where the bat meets the ball. `meet_step` is `contact_step`
+  unless the ball is further out front than the bat reaches from the box
+  (`batter_reach_ahead`, 1.12 units ahead of the batter); then it is the first step the pitch comes
+  on to that reach, at most 8 steps later (`meet_contact_step`). The cue, with the press step and
+  the meet step, is published in `FigureCues.contact` on the resolving step. Until the meet step
+  the ball is shown along its pitch; the hit's replay starts from the contact point after it.
 - Across the window it ranges from 2.40 units in front of `PITCH_CONTACT_POSITION` (window start) to
   2.40 behind (window end); the ideal band is ±0.96.
-- The batter's contact pose is solved to it: a natural swing within the ideal band, a lunge or lean
-  back beyond it (research R5).
+- The batter's contact pose is solved to it: a natural swing within the ideal band, the bat at full
+  reach out front with the batter in the box for very early contact, a lean back for very late
+  contact (research R5).
 - The contact flash, including the larger sweet-spot flash, plays at the contact point, and the
   contact or sweet-spot sound plays at the same moment (sound is not positional). Behavior with reduced motion is unchanged from spec 003.
 

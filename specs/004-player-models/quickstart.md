@@ -79,8 +79,8 @@ and result.
 3. Swing ideal, slightly early, and slightly late: the bat snaps to the ball with a streak and follows
    through, square for ideal, round toward left for early, behind toward right for late, with no
    lunge inside the ideal band.
-4. Swing very early and very late (still in the window): the batter lunges forward or leans back to
-   meet the ball; the hit leaves from the bat with no jump and lands on its marker (a ball chopped
+4. Swing very early and very late (still in the window): early, the batter stays in the box with the
+   bat out front and the ball comes on to meet it; late, the batter leans back to meet the ball; the hit leaves from the bat with no jump and lands on its marker (a ball chopped
    straight into the ground may bounce a little short of or past its marker, FR-010a).
 5. Swing far too early and far too late (misses), and let one pitch go: the bat clearly misses, and the
    ball carries on into the catcher's glove and stays there until the next windup.

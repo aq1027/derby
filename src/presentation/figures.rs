@@ -10,7 +10,7 @@
 //!
 //! Figure-local frame: +Y up, +Z the way the figure faces, +X its left side.
 
-use std::f32::consts::PI;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 
@@ -141,16 +141,16 @@ pub const BATTER_SPINE_OFF_PITCH_LINE: f32 = 0.80;
 pub const BAT_GRIP_OUT: f32 = 0.30;
 /// The grip above the spine joint at contact.
 pub const BAT_GRIP_UP: f32 = 0.16;
-/// Largest bat angle from square the arc reaches; past it the body lunges or leans back.
+/// Largest bat angle from square the arc reaches. Out front that is the bat's reach: the
+/// batter stays in the box and the ball comes on to the bat. Late, the body leans back.
 pub const MAX_BAT_ANGLE: f32 = 50.0 * PI / 180.0;
 /// The bat's start behind the batter, where the swing streak begins.
 pub const STREAK_START_ANGLE: f32 = -110.0 * PI / 180.0;
-/// The bat's angle at the end of the follow-through.
-pub const FINISH_BAT_ANGLE: f32 = 150.0 * PI / 180.0;
-/// The natural stride's range along the pitch line (toward the pitcher is positive).
+/// The natural stride's range along the pitch line (toward the pitcher is positive). The
+/// forward limit keeps the front foot inside the batter's box.
 pub const NATURAL_STRIDE_MIN: f32 = -0.30;
-pub const NATURAL_STRIDE_MAX: f32 = 0.40;
-/// The pelvis drops this much per unit of lunge or lean back.
+pub const NATURAL_STRIDE_MAX: f32 = 0.17;
+/// The pelvis drops this much per unit of lean back.
 pub const LUNGE_DROP_PER_UNIT: f32 = 0.10;
 
 // --- Reactions and idle motion (research R11) ---
@@ -629,9 +629,9 @@ pub fn batter_stance() -> Pose {
         feet: BATTER_STANCE_FEET,
         pelvis_turn: -10.0,
         spine_turn: -10.0,
-        lean: 12.0,
-        grip: Vec3::new(-0.12, 0.42, 0.14),
-        bat: Vec3::new(-0.25, 0.9, -0.35),
+        lean: 14.0,
+        grip: Vec3::new(-0.15, 0.48, 0.15),
+        bat: Vec3::new(-0.60, 0.72, -0.20),
     }
     .pose()
 }
@@ -872,8 +872,8 @@ pub fn batter_coil() -> Pose {
         pelvis_turn: -25.0,
         spine_turn: -20.0,
         lean: 14.0,
-        grip: Vec3::new(-0.20, 0.46, 0.06),
-        bat: Vec3::new(-0.15, 0.9, -0.45),
+        grip: Vec3::new(-0.24, 0.52, 0.06),
+        bat: Vec3::new(-0.45, 0.80, -0.40),
     }
     .pose()
 }
@@ -886,8 +886,8 @@ pub fn batter_sag() -> Pose {
         pelvis_turn: -5.0,
         spine_turn: 0.0,
         lean: 8.0,
-        grip: Vec3::new(-0.06, 0.30, 0.18),
-        bat: Vec3::new(-0.35, 0.75, -0.25),
+        grip: Vec3::new(-0.08, 0.34, 0.18),
+        bat: Vec3::new(-0.70, 0.60, -0.20),
     }
     .pose()
 }
@@ -997,13 +997,13 @@ impl BatterLoadTracker {
 /// Share of the contact's depth (along the pitch line) the natural stride follows, within
 /// `NATURAL_STRIDE_MIN..=NATURAL_STRIDE_MAX`. None at the ideal contact, which stays square.
 pub const STRIDE_FOLLOW: f32 = 0.25;
-/// The pelvis drops this much in every swing, before any lunge drop.
-pub const SWING_ROOT_DROP: f32 = 0.10;
+/// The pelvis drops this much in every swing, before any lean-back drop: knees bent, low.
+pub const SWING_ROOT_DROP: f32 = 0.16;
 /// Share of the body's turn taken by the pelvis; the spine turns the rest, so the shoulders face
 /// the bat.
 pub const PELVIS_TURN_SHARE: f32 = 0.4;
-/// The spine's forward lean through the swing, in degrees.
-pub const SWING_LEAN_DEG: f32 = 10.0;
+/// The spine's forward lean at contact, in degrees.
+pub const SWING_LEAN_DEG: f32 = 20.0;
 /// The head's downward tilt watching the bat meet the ball, in degrees.
 pub const SWING_HEAD_DOWN_DEG: f32 = 15.0;
 /// The front foot plants this far ahead of the pelvis on a stride or a lunge, and on a lean
@@ -1011,14 +1011,6 @@ pub const SWING_HEAD_DOWN_DEG: f32 = 15.0;
 pub const STRIDE_FOOT_LEAD: f32 = 0.35;
 /// Most the pelvis gets ahead of or behind a foot before the foot slides with it.
 pub const FOOT_MAX_LAG: f32 = 0.45;
-/// The body turns at most this far in the follow-through; the bat goes on round with the arms.
-pub const MAX_SWING_BODY_TURN: f32 = 90.0 * PI / 180.0;
-/// The knob stays within this angle of the chest's facing in the follow-through.
-pub const MAX_KNOB_LEAD: f32 = 30.0 * PI / 180.0;
-/// The bat's rise above level at the finish: up over the front shoulder.
-pub const FINISH_BAT_TILT: f32 = 40.0 * PI / 180.0;
-/// The hands rise this much from contact to the finish.
-pub const FINISH_GRIP_RISE: f32 = 0.18;
 
 /// The batter at the moment the bat meets the ball (or swings square on a miss).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1059,20 +1051,27 @@ fn heading(angle: f32) -> Vec3 {
     Vec3::new(angle.sin(), 0.0, angle.cos())
 }
 
-/// A swing pose: the body turned by `body_turn` about a pelvis at `root`, the knob at `knob`
-/// from the spine joint and the bat along `bat` (both figure-local), hands on the bat.
-fn swing_pose(root: Vec3, body_turn: f32, knob: Vec3, bat: Vec3) -> Pose {
+/// The swing's body: turned by `body_turn` (radians) about a pelvis at `root`, the hips taking
+/// `pelvis_share` of it, leaning forward `lean_deg`, feet set for the stride.
+fn swing_body(root: Vec3, body_turn: f32, pelvis_share: f32, lean_deg: f32) -> Pose {
     let mut pose = Pose::REST;
     pose.root = root;
     pose.feet = swing_feet(root.x);
     pose.set(
         Joint::Pelvis,
-        Quat::from_rotation_y(body_turn * PELVIS_TURN_SHARE),
+        Quat::from_rotation_y(body_turn * pelvis_share),
     );
     pose.set(
         Joint::Spine,
-        Quat::from_rotation_y(body_turn * (1.0 - PELVIS_TURN_SHARE)) * lean(SWING_LEAN_DEG),
+        Quat::from_rotation_y(body_turn * (1.0 - pelvis_share)) * lean(lean_deg),
     );
+    pose
+}
+
+/// A swing pose at contact: the body turned by `body_turn`, the knob at `knob` from the spine
+/// joint and the bat along `bat` (both figure-local), hands on the bat, head down on the ball.
+fn swing_pose(root: Vec3, body_turn: f32, knob: Vec3, bat: Vec3) -> Pose {
+    let mut pose = swing_body(root, body_turn, PELVIS_TURN_SHARE, SWING_LEAN_DEG);
     pose.set(Joint::Neck, lean(SWING_HEAD_DOWN_DEG));
     let spine = forward_kinematics(Transform::IDENTITY, &pose)[Joint::Spine.index()];
     let to_spine = spine.rotation.inverse();
@@ -1087,15 +1086,24 @@ fn spine_joint(root: Vec3) -> Vec3 {
     Vec3::Y * PELVIS_HEIGHT + root + SPINE_OFFSET
 }
 
-/// The batter's pose with the bat on `point` (world), the ball where it is at the contact
-/// step (research R5). The bat sweeps a near-horizontal arc about the spine, which stands
+/// How far ahead of the batter's anchor, along the pitch line, the bat can meet the ball with the
+/// batter in the box: the arc's reach at `MAX_BAT_ANGLE` from the longest natural stride. A ball
+/// met earlier than this comes on along its pitch to this point and meets the bat there.
+pub fn batter_reach_ahead() -> f32 {
+    NATURAL_STRIDE_MAX + BATTER_SPINE_OFF_PITCH_LINE * MAX_BAT_ANGLE.tan()
+}
+
+/// The batter's pose with the bat on `point` (world), where the bat meets the ball (research
+/// R5). The bat sweeps a near-horizontal arc about the spine, which stands
 /// `BATTER_SPINE_OFF_PITCH_LINE` off the pitch line: at heading θ it crosses the line
 /// `0.80 tan θ` along it, and the contact slides from the sweet spot toward the bat's end. Within
-/// `±MAX_BAT_ANGLE` that is the whole reach, with only a natural stride for the look; past it the
-/// heading caps and the body lunges forward or leans back along the line by the remainder.
+/// `±MAX_BAT_ANGLE` that is the whole reach, with only a natural stride for the look. The batter
+/// never lunges out of the box: a point further out front is met at `batter_reach_ahead`. Past
+/// the arc behind, the heading caps and the body leans back by the remainder.
 pub fn batter_contact_pose(point: Vec3) -> ContactPose {
     let anchor = FigureKind::Batter.anchor();
-    let target = anchor.rotation.inverse() * (point - anchor.translation);
+    let mut target = anchor.rotation.inverse() * (point - anchor.translation);
+    target.x = target.x.min(batter_reach_ahead());
     let off_line = target.z.max(BAT_GRIP_OUT);
     let stride = natural_stride(target.x);
     let mut bat_angle = ((target.x - stride) / off_line).atan();
@@ -1121,23 +1129,118 @@ pub fn batter_miss_pose() -> ContactPose {
     batter_contact_pose(PITCH_CONTACT_POSITION)
 }
 
-/// The follow-through `since` rule steps after the contact pose: the bat carries on round from
-/// the contact heading to `FINISH_BAT_ANGLE` and up over the front shoulder over
-/// `BATTER_FOLLOW_THROUGH_STEPS`, easing out, then holds the finish. The feet stay planted.
+/// One follow-through key after contact: the body's turn (radians) and forward lean (degrees),
+/// and the knob and the bat's direction in the spine's frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwingKey {
+    /// Share of the follow-through (after easing out) at which the key is reached.
+    pub at: f32,
+    pub body_turn: f32,
+    pub lean: f32,
+    pub knob: Vec3,
+    pub bat: Vec3,
+}
+
+/// The follow-through after contact: the arms extend toward the pitcher, the bat comes up over
+/// the front shoulder, and the finish wraps it behind the head with the hands high by the front
+/// shoulder and the chest square to the pitcher.
+pub const FOLLOW_THROUGH_KEYS: [SwingKey; 4] = [
+    // Extension: arms long toward the pitcher, the bat level out front.
+    SwingKey {
+        at: 0.40,
+        body_turn: 75.0 * PI / 180.0,
+        lean: 16.0,
+        knob: Vec3::new(0.05, 0.22, 0.28),
+        bat: Vec3::new(0.45, 0.05, 0.89),
+    },
+    // Rolling over: the bat comes up past the front shoulder.
+    SwingKey {
+        at: 0.72,
+        body_turn: 92.0 * PI / 180.0,
+        lean: 12.0,
+        knob: Vec3::new(0.20, 0.48, 0.24),
+        bat: Vec3::new(0.40, 0.90, -0.17),
+    },
+    // Over the shoulder: the hands near their height, the bat pointing up and back.
+    SwingKey {
+        at: 0.87,
+        body_turn: 97.0 * PI / 180.0,
+        lean: 13.0,
+        knob: Vec3::new(0.28, 0.60, 0.28),
+        bat: Vec3::new(0.25, 0.62, -0.74),
+    },
+    // The finish: hands high by the front shoulder, the bat wrapped behind the head.
+    SwingKey {
+        at: 1.0,
+        body_turn: 100.0 * PI / 180.0,
+        lean: 14.0,
+        knob: Vec3::new(0.22, 0.58, 0.12),
+        bat: Vec3::new(-0.55, -0.30, -0.78),
+    },
+];
+
+/// Share of the body's turn the hips take at the finish: they open fully to the pitcher.
+pub const FINISH_PELVIS_TURN_SHARE: f32 = 0.85;
+/// At the finish the back foot pivots: it slides this far toward the front foot and its heel
+/// comes up this much.
+pub const FINISH_BACK_FOOT_SLIDE: f32 = 0.18;
+pub const FINISH_BACK_HEEL_LIFT: f32 = 0.07;
+
+/// The pose for a follow-through key, the head turned to watch the ball go out toward the field.
+/// The hips open and the back foot pivots as the key goes on (`key.at`).
+fn follow_through_pose(root: Vec3, key: &SwingKey) -> Pose {
+    let share = PELVIS_TURN_SHARE + (FINISH_PELVIS_TURN_SHARE - PELVIS_TURN_SHARE) * key.at;
+    let mut pose = swing_body(root, key.body_turn, share, key.lean);
+    let back = &mut pose.feet[Side::Right.index()];
+    back.x += FINISH_BACK_FOOT_SLIDE * key.at;
+    back.y += FINISH_BACK_HEEL_LIFT * key.at;
+    let watch = (FRAC_PI_2 - key.body_turn).clamp(-FRAC_PI_2, FRAC_PI_2);
+    pose.set(Joint::Neck, Quat::from_rotation_y(watch) * lean(-5.0));
+    pose.grip = key.knob;
+    pose.set(Joint::Grip, aim_bat(key.bat));
+    settle_batter(pose)
+}
+
+/// The contact pose as a follow-through key.
+fn contact_key(contact: &ContactPose) -> SwingKey {
+    SwingKey {
+        at: 0.0,
+        body_turn: contact.bat_angle,
+        lean: SWING_LEAN_DEG,
+        knob: contact.pose.grip,
+        bat: contact.pose.rotation(Joint::Grip) * Vec3::Z,
+    }
+}
+
+/// The follow-through `since` rule steps after the bat meets the ball: from the contact pose
+/// through `FOLLOW_THROUGH_KEYS` over `BATTER_FOLLOW_THROUGH_STEPS`, easing out, then holding the
+/// finish. The feet stay planted.
 pub fn batter_follow_through(contact: &ContactPose, since: f32) -> Pose {
     let t = (since / BATTER_FOLLOW_THROUGH_STEPS as f32).clamp(0.0, 1.0);
     if t <= 0.0 {
         return contact.pose;
     }
-    let t = 1.0 - (1.0 - t) * (1.0 - t);
-    let angle = contact.bat_angle + (FINISH_BAT_ANGLE - contact.bat_angle) * t;
-    let tilt = contact.bat_tilt + (FINISH_BAT_TILT - contact.bat_tilt) * t;
-    let body_turn = angle.min(MAX_SWING_BODY_TURN);
-    let knob_heading = body_turn + (angle - body_turn).clamp(-MAX_KNOB_LEAD, MAX_KNOB_LEAD);
-    let knob =
-        heading(knob_heading) * BAT_GRIP_OUT + Vec3::Y * (BAT_GRIP_UP + FINISH_GRIP_RISE * t);
-    let bat = heading(angle) * tilt.cos() + Vec3::Y * tilt.sin();
-    swing_pose(contact.pose.root, body_turn, knob, bat)
+    let u = 1.0 - (1.0 - t) * (1.0 - t);
+    let mut from = contact_key(contact);
+    let mut key = FOLLOW_THROUGH_KEYS[FOLLOW_THROUGH_KEYS.len() - 1];
+    for next in FOLLOW_THROUGH_KEYS {
+        if u <= next.at {
+            let share = ((u - from.at) / (next.at - from.at)).clamp(0.0, 1.0);
+            let bat = Quat::from_rotation_arc(from.bat.normalize(), next.bat.normalize())
+                .slerp(Quat::IDENTITY, 1.0 - share)
+                * from.bat.normalize();
+            key = SwingKey {
+                at: u,
+                body_turn: from.body_turn + (next.body_turn - from.body_turn) * share,
+                lean: from.lean + (next.lean - from.lean) * share,
+                knob: from.knob.lerp(next.knob, share),
+                bat,
+            };
+            break;
+        }
+        from = next;
+    }
+    follow_through_pose(contact.pose.root, &key)
 }
 
 // --- The swing streak (research R6) ---
@@ -1203,7 +1306,7 @@ pub struct SwingStreak;
 // --- Figures (data-model.md `FigureKind`) ---
 
 /// Height of the mound's top, where the pitcher stands (stadium.rs builds the mound).
-pub const MOUND_TOP_HEIGHT: f32 = crate::presentation::stadium::MOUND_TOP.y;
+pub const MOUND_TOP_HEIGHT: f32 = crate::presentation::stadium::MOUND_TOP_HEIGHT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FigureKind {
@@ -1305,6 +1408,8 @@ pub struct BatterSwing {
     /// The pose at the press: solved to the contact point, or square for a miss.
     pub contact: ContactPose,
     /// Rule steps since the press.
+    pub since_press: u64,
+    /// Rule steps since the bat met the ball; the contact pose holds until then.
     pub since: u64,
 }
 
@@ -1318,7 +1423,8 @@ impl BatterSwing {
         Self {
             cue,
             contact,
-            since: step.saturating_sub(cue.step),
+            since_press: step.saturating_sub(cue.step),
+            since: step.saturating_sub(cue.meet_step),
         }
     }
 
@@ -1625,7 +1731,8 @@ fn update_figure_poses(
     let load = load_tracker.update(load.started_step(), clock.step());
     next.swing = cues.contact.map(|cue| match poses.swing {
         Some(swing) if swing.cue == cue => BatterSwing {
-            since: clock.step().saturating_sub(cue.step),
+            since_press: clock.step().saturating_sub(cue.step),
+            since: clock.step().saturating_sub(cue.meet_step),
             ..swing
         },
         _ => BatterSwing::new(cue, clock.step()),
@@ -1674,7 +1781,10 @@ fn update_swing_streak(
     let Ok((mesh, material, mut visibility)) = streaks.single_mut() else {
         return;
     };
-    let Some(swing) = poses.swing.filter(|swing| swing.since < SWING_STREAK_STEPS) else {
+    let Some(swing) = poses
+        .swing
+        .filter(|swing| swing.since_press < SWING_STREAK_STEPS)
+    else {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
@@ -1683,7 +1793,7 @@ fn update_swing_streak(
         // The handle is live (the streak holds it), so the insert cannot fail.
         let _ = meshes.insert(mesh.id(), streak_mesh(&swing_streak(&swing.contact)));
     }
-    let alpha = streak_alpha(swing.since);
+    let alpha = streak_alpha(swing.since_press);
     if let Some(current) = materials.get(&material.0)
         && current.base_color.alpha() != alpha
         && let Some(mut current) = materials.get_mut(&material.0)
@@ -2120,12 +2230,19 @@ mod tests {
         (step as i64 - PITCH_IDEAL_CONTACT_STEP as i64).abs() <= IDEAL_BAND_STEPS
     }
 
+    /// Where the bat meets the ball for a swing at `step`: where the ball is, or out front at the
+    /// bat's reach for a very early hit.
+    fn met_ball(step: u64) -> Vec3 {
+        let pitch = new_pitch(0);
+        pitch.position_at(crate::app::meet_contact_step(&pitch, step))
+    }
+
     #[test]
     fn the_bat_meets_the_ball_at_every_contact_step() {
         let anchor = FigureKind::Batter.anchor();
         assert_eq!(window().count(), 31);
         for step in window() {
-            let ball = pitched_ball(step);
+            let ball = met_ball(step);
             let contact = batter_contact_pose(ball);
             assert_limbs_reach(
                 FigureKind::Batter,
@@ -2143,9 +2260,23 @@ mod tests {
     }
 
     #[test]
+    fn only_very_early_hits_wait_for_the_ball_and_never_long() {
+        let pitch = new_pitch(0);
+        for step in window() {
+            let wait = crate::app::meet_contact_step(&pitch, step) - step;
+            if step >= PITCH_IDEAL_CONTACT_STEP - IDEAL_BAND_STEPS as u64 {
+                assert_eq!(wait, 0, "step {step}: met where the ball is");
+            }
+            assert!(wait <= 8, "step {step}: waits {wait} steps");
+        }
+        let wait = crate::app::meet_contact_step(&pitch, PITCH_WINDOW_START) - PITCH_WINDOW_START;
+        assert!(wait > 0, "the window's start is beyond the bat's reach");
+    }
+
+    #[test]
     fn there_is_no_lunge_inside_the_ideal_band() {
         for step in window().filter(|&step| in_ideal_band(step)) {
-            let contact = batter_contact_pose(pitched_ball(step));
+            let contact = batter_contact_pose(met_ball(step));
             let stride = contact.pose.root.x;
             assert!(
                 (NATURAL_STRIDE_MIN..=NATURAL_STRIDE_MAX).contains(&stride),
@@ -2156,10 +2287,13 @@ mod tests {
     }
 
     #[test]
-    fn past_the_arc_the_bat_angle_caps_and_the_body_makes_up_the_rest() {
+    fn out_front_the_batter_stays_in_the_box_and_late_it_leans_back() {
+        use crate::presentation::stadium::{BATTERS_BOX_CENTER, BATTERS_BOX_SIZE};
+        let anchor = FigureKind::Batter.anchor();
+        let box_front = BATTERS_BOX_CENTER.z + BATTERS_BOX_SIZE.y * 0.5;
         let mut previous_root = f32::INFINITY;
         for step in window() {
-            let contact = batter_contact_pose(pitched_ball(step));
+            let contact = batter_contact_pose(met_ball(step));
             assert!(
                 contact.bat_angle.abs() <= MAX_BAT_ANGLE + EPSILON,
                 "step {step}: {}",
@@ -2171,21 +2305,35 @@ mod tests {
                 "step {step}: later contact never moves the body forward"
             );
             previous_root = root;
+            if step <= PITCH_IDEAL_CONTACT_STEP {
+                assert!(
+                    root <= NATURAL_STRIDE_MAX + EPSILON,
+                    "step {step}: no lunge"
+                );
+                let joints = forward_kinematics(anchor, &contact.pose);
+                for side in Side::BOTH {
+                    let toe = ankle_position(&joints, side).z + FOOT_SIZE.z * 0.5;
+                    assert!(
+                        toe <= box_front,
+                        "step {step}: {side:?} foot out of the box"
+                    );
+                }
+            }
         }
-        // At the window's edges the arc is spent: the lunge forward and the lean back.
-        let early = batter_contact_pose(pitched_ball(PITCH_WINDOW_START));
-        let late = batter_contact_pose(pitched_ball(PITCH_WINDOW_END));
-        assert!((early.bat_angle - MAX_BAT_ANGLE).abs() < EPSILON);
+        let early = batter_contact_pose(met_ball(PITCH_WINDOW_START));
+        let late = batter_contact_pose(met_ball(PITCH_WINDOW_END));
+        assert!(
+            (early.bat_angle - MAX_BAT_ANGLE).abs() < 1e-3,
+            "out front at full reach"
+        );
         assert!((late.bat_angle + MAX_BAT_ANGLE).abs() < EPSILON);
-        assert!(early.pose.root.x > 1.3, "lunge {}", early.pose.root.x);
         assert!(late.pose.root.x < -1.3, "lean back {}", late.pose.root.x);
-        assert!(early.pose.root.y < late.pose.root.y + 0.05 && early.pose.root.y < -0.1);
     }
 
     #[test]
     fn early_contact_pulls_and_late_contact_goes_the_other_way() {
         for step in window() {
-            let angle = batter_contact_pose(pitched_ball(step)).bat_angle;
+            let angle = batter_contact_pose(met_ball(step)).bat_angle;
             match step.cmp(&PITCH_IDEAL_CONTACT_STEP) {
                 std::cmp::Ordering::Less => assert!(angle > 0.0, "early {step}: {angle}"),
                 std::cmp::Ordering::Greater => assert!(angle < 0.0, "late {step}: {angle}"),
@@ -2212,9 +2360,15 @@ mod tests {
         }
     }
 
+    /// The closest the bat's centerline comes to the head's center.
+    fn bat_to_head(joints: &[Transform; Joint::COUNT]) -> f32 {
+        let head = joints[Joint::Neck.index()].transform_point(HEAD_CENTER);
+        bat_point_nearest(joints, head).distance(head)
+    }
+
     #[test]
-    fn the_follow_through_carries_the_bat_round_to_the_finish_and_holds() {
-        let anchor = FigureKind::Batter.anchor();
+    fn the_follow_through_wraps_the_bat_behind_the_head_and_holds_the_finish() {
+        let clear = HEAD_SIZE * 0.5 + BAT_BARREL_THICKNESS * 0.5;
         for step in [
             PITCH_WINDOW_START,
             66,
@@ -2222,40 +2376,39 @@ mod tests {
             79,
             PITCH_WINDOW_END,
         ] {
-            let contact = batter_contact_pose(pitched_ball(step));
+            let contact = batter_contact_pose(met_ball(step));
             assert_eq!(batter_follow_through(&contact, 0.0), contact.pose);
-            let mut previous = contact.bat_angle;
             for since in 1..=BATTER_FOLLOW_THROUGH_STEPS + 4 {
                 let pose = batter_follow_through(&contact, since as f32);
                 let context = format!("contact {step}, {since} steps on");
                 assert_limbs_reach(FigureKind::Batter, &pose, &context);
-                assert_eq!(
-                    pose.root, contact.pose.root,
-                    "{context}: the feet stay planted"
-                );
-                let angle = bat_heading(&forward_kinematics(anchor, &pose), anchor);
+                assert_eq!(pose.root, contact.pose.root, "{context}: no hop");
+                let joints = forward_kinematics(Transform::IDENTITY, &pose);
                 assert!(
-                    angle >= previous - 1e-3,
-                    "{context}: the bat keeps going round"
+                    bat_to_head(&joints) >= clear,
+                    "{context}: the bat hits the head"
                 );
-                previous = angle;
             }
             let finish = batter_follow_through(&contact, BATTER_FOLLOW_THROUGH_STEPS as f32);
-            let heading = bat_heading(&forward_kinematics(anchor, &finish), anchor);
-            assert!((heading - FINISH_BAT_ANGLE).abs() < 1e-3, "{heading}");
             assert_eq!(
                 batter_follow_through(&contact, 500.0),
                 finish,
                 "the finish holds"
             );
+            // The finish: hands up by the front shoulder, the bat's end behind the head.
+            let joints = forward_kinematics(Transform::IDENTITY, &finish);
+            let spine = joints[Joint::Spine.index()];
+            let local = |point: Vec3| spine.rotation.inverse() * (point - spine.translation);
+            let knob = local(bat_point(&joints, 0.0));
+            let end = local(bat_point(&joints, BAT_LENGTH));
+            assert!(
+                knob.y > SHOULDER_OFFSET.y && knob.x > 0.0,
+                "hands high, front side"
+            );
+            assert!(end.z < 0.0, "the bat wraps behind");
+            let chest = spine.rotation * Vec3::Z;
+            assert!(chest.x > 0.9, "square to the pitcher: {chest}");
         }
-    }
-
-    /// The bat's heading round the batter, from square, positive toward the pull side.
-    fn bat_heading(joints: &[Transform; Joint::COUNT], anchor: Transform) -> f32 {
-        let along =
-            anchor.rotation.inverse() * (bat_point(joints, BAT_LENGTH) - bat_point(joints, 0.0));
-        along.x.atan2(along.z)
     }
 
     // --- T018: the load pose follows the gauge ---

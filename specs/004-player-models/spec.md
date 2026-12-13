@@ -50,6 +50,11 @@ scope here.
 - Q: (Raised during planning.) Arms, bat, and a normal stride reach only about the ideal band; how is
   contact further out shown? → A: The batter lunges forward for early contact or leans back for late
   contact, as far as needed, so the bat still meets the ball with no jump. Exaggerated, arcade style.
+- Q: (Owner playtest, 2026-12-12, revising the answer above for early contact.) The forward lunge
+  reads wrong; how should very early contact look? → A: The batter stays in the batter's box. The
+  bat gets out front at its full reach and the ball comes on along its pitch to meet it there, as an
+  early swing does in real life (at most 8 rule steps, about 67 ms, at the window's start). Late
+  contact keeps the lean back.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -150,7 +155,8 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 - The window is resized or the interface size changes: the pitcher's release and the batter's swing
   stay in view at every supported window size, as the pitch and batter do today.
 - Contact at the very start or end of the swing window: the ball is furthest from the plate (about 15
-  feet in front, or behind, at scene scale), and the batter lunges or leans back to meet it there.
+  feet in front, or behind, at scene scale). Early, the batter stays in the box with the bat out
+  front and the ball comes on to it; late, the batter leans back to meet it.
 - A late swing near the end of the window: the ball has not yet reached the catcher, so the bat never
   hits a ball that is already caught.
 - A sweet spot or a home run: the bat-meets-ball moment uses the same contact effects as today (flash,
@@ -186,8 +192,10 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 - **FR-010**: On contact, the bat MUST meet the pitch where the ball is at the contact moment: out in
   front of the plate for early contact, deeper for late contact. The bat MUST be at the ball as it
   leaves; the contact flash MUST appear at that point and the contact sound MUST play at that moment. Within the ideal band the batter
-  reaches the ball with a natural swing and stride; further out, the batter lunges forward (early) or
-  leans back (late) as far as needed to reach it.
+  reaches the ball with a natural swing and stride. The batter MUST stay in the batter's box: for
+  contact further out front than the bat reaches, the bat waits out front at its reach and the ball
+  comes on along its pitch to meet it there before it leaves. For late contact the batter leans back
+  as far as needed to reach it.
 - **FR-010a**: The hit on screen MUST leave from that contact point, with no jump, and MUST still come
   down where the landing marker shows and the distance reads (spec 003 FR-013). The one exception is a
   ball chopped into the ground almost at once (about 1% of hits): blending it onto its scored path

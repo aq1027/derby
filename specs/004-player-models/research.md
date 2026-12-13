@@ -99,25 +99,34 @@ spine, at radius `0.80 / cos θ`. So:
   moves from the sweet spot toward the end of the bat as timing worsens, matching spec 003's falling
   power. A normal stride (root offset -0.30 to +0.40 along the pitch line) goes with every swing for
   the look; it is not needed for reach.
-- **Lunge**: beyond ±0.95, θ stays at ±50° and the whole body shifts along the pitch line by the
-  remainder: a forward lunge up to 1.45 units at the window start, a lean back up to 1.45 units at
-  the window end (clarification: exaggerated, arcade style). The front foot plants and the back leg
-  extends on a lunge; the hips sit back on a lean.
+- **Out front, in the box** (owner playtest 2026-12-12, replacing the forward lunge): the stride
+  stops at +0.17 so the front foot stays in the batter's box, which is centered on the plate. With θ
+  at 50° that reaches 1.12 units out front (`batter_reach_ahead`). A ball met further out than that
+  comes on along its own pitch to the bat: the contact pose shows at the press, the ball reaches the
+  bat up to 8 steps later (`meet_contact_step`), and the hit leaves from there. The rules' result is
+  decided at the press, unchanged; only the shown start moves.
+- **Lean back**: beyond -0.95 late, θ stays at -50° and the body leans back along the pitch line by
+  the remainder, up to 1.45 units at the window end; the hips sit back.
 
 `batter_contact_pose(point)` is a pure solver. A test runs every contact step in the window (31
-points) and checks the bat point is within one ball radius (0.14) of the pitched ball (SC-003).
+points) and checks the bat point is within one ball radius (0.14) of the ball where they meet
+(SC-003).
 
 **Alternatives considered**: The ball sliding to the bat, or snapping beyond reach (both offered at
-clarification; the owner chose the lunge). Contact always at the sweet spot with only the body moving
-(loses the end-of-bat read and needs a longer lunge).
+clarification; the owner first chose the lunge, then replaced it for early contact after playing it).
+Contact always at the sweet spot with only the body moving (loses the end-of-bat read and needs a
+longer lunge).
 
 ## R6. The snap swing and its streak
 
 **Decision**: On an accepted swing the batter shows its contact pose (R5) on the first frame drawn
 after the press. Before that frame shows, nothing waits. A swing streak draws the bat's path: a thin
 translucent arc ribbon from θ = -110° (the bat's start behind the batter) round to the contact angle,
-visible for 8 steps and fading. The follow-through then rotates the bat on from the contact angle to
-+150° over 18 steps, easing out, and holds the finish until the next set position. A miss is always at
+visible for 8 steps and fading. The follow-through then plays over 18 steps from the moment the bat
+meets the ball, easing out, through keys (`FOLLOW_THROUGH_KEYS`): extension toward the pitcher, the
+bat up past the front shoulder, then over it, to a finish with the hands high by the front shoulder,
+the bat wrapped behind the neck, the hips open to the pitcher, and the back foot pivoted onto its toe
+(owner playtest 2026-12-12). It holds the finish until the next set position. A miss is always at
 least 15 steps from the ideal, since every in-window swing is contact in spec 003. It snaps to the
 square pose, so the bat crosses the pitch line well in front of or behind the ball, then follows
 through.

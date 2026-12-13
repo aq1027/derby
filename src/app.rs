@@ -197,13 +197,31 @@ pub enum ContactKind {
     Miss,
 }
 
-/// The current pitch's resolved swing, for the figures: when, where the ball was (scene units),
-/// and whether it was hit.
+/// The current pitch's resolved swing, for the figures: when it was pressed, when and where
+/// (scene units) the bat meets the ball, and whether it was hit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactCue {
+    /// Rule step of the press.
     pub step: u64,
+    /// Rule step the bat meets the ball: the press, or for contact further out front than the
+    /// batter reaches from the box, the step the pitch comes on to the bat.
+    pub meet_step: u64,
+    /// Where the bat meets the ball: the pitch's position at `meet_step`.
     pub point: Vec3,
     pub kind: ContactKind,
+}
+
+/// The pitch's step (after launch) at which a swing at `contact_step` meets the ball: the same
+/// step, unless the ball is still further out front than the batter reaches from the box, when
+/// the pitch comes on along its path to the bat (research R5).
+pub fn meet_contact_step(pitch: &Pitch, contact_step: u64) -> u64 {
+    use crate::presentation::figures::{BATTER_ANCHOR, batter_reach_ahead};
+    let reach = BATTER_ANCHOR.z + batter_reach_ahead();
+    let mut step = contact_step;
+    while pitch.position_at(step).z > reach && step < contact_step + PITCH_WINDOW_END {
+        step += 1;
+    }
+    step
 }
 
 /// Read-only timing cues for the figures, published after the rules run each step (research
@@ -339,8 +357,11 @@ struct GameplaySession {
     contact: Option<ContactCue>,
     /// How the current hit's replay is shown, if it is a hit.
     flight_display: Option<FlightDisplay>,
-    /// An unhit pitch carrying on to the catcher's glove after a swung miss or a no-swing.
+    /// The pitch carrying on: to the bat out front before an early hit leaves, or to the
+    /// catcher's glove after a swung miss or a no-swing.
     carry: Option<Pitch>,
+    /// Rule steps left before an early hit's ball reaches the bat and its flight starts.
+    meet_wait: u64,
 }
 
 impl Default for GameplaySession {
@@ -363,6 +384,7 @@ impl Default for GameplaySession {
             contact: None,
             flight_display: None,
             carry: None,
+            meet_wait: 0,
         }
     }
 }
@@ -394,6 +416,7 @@ impl GameplaySession {
         self.contact = None;
         self.flight_display = None;
         self.carry = None;
+        self.meet_wait = 0;
         self.pitch = None;
         self.flight_path.clear();
         self.flight_elapsed_steps = 0;
@@ -704,7 +727,16 @@ fn advance_rules(
             }
         }
         RoundState::Result => {
-            if !session.flight_path.is_empty() {
+            if session.meet_wait > 0 {
+                // An early hit: the pitch comes on to the bat before the ball flies.
+                session.meet_wait -= 1;
+                if let Some(carry) = session.carry.as_mut() {
+                    carry.advance();
+                    *ball = BallPresentation::Pitch {
+                        position: carry.position_at(carry.elapsed_steps()),
+                    };
+                }
+            } else if !session.flight_path.is_empty() {
                 session.flight_elapsed_steps += 1;
                 let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
                 let path = &session.flight_path;
@@ -760,13 +792,18 @@ fn record_result(
     session.flight_display = contact
         .filter(|cue| cue.kind == ContactKind::Contact && !flight_path.is_empty())
         .map(|cue| FlightDisplay::new(cue.point, &flight_path, result.landing()));
+    // An early hit's ball comes on to the bat first; the dwell after it lands is unchanged.
+    session.meet_wait = session
+        .flight_display
+        .and(contact)
+        .map_or(0, |cue| cue.meet_step.saturating_sub(cue.step));
     session.result_dwell_steps =
-        flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS;
+        flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS + session.meet_wait;
     session.flight_path = flight_path;
     session.flight_elapsed_steps = 0;
     session.begin_phase(step);
     // An unhit pitch carries on to the catcher's glove instead of vanishing (FR-011).
-    session.carry = pitch.filter(|_| session.flight_path.is_empty());
+    session.carry = pitch.filter(|_| session.flight_path.is_empty() || session.meet_wait > 0);
     if session.flight_path.is_empty() {
         *ball = session
             .carry
@@ -936,15 +973,22 @@ fn resolve_swing_requests(
             pitch.valid_window().clone(),
             seed,
         );
-        // Where the ball actually is at the press (contracts/contact-display.md).
+        // Where the bat meets the ball (contracts/contact-display.md): where it is at the
+        // press, or out front at the bat's reach for a very early hit.
+        let kind = if Outcome::of(&result) == Outcome::Miss {
+            ContactKind::Miss
+        } else {
+            ContactKind::Contact
+        };
+        let meet = match kind {
+            ContactKind::Contact => meet_contact_step(pitch, contact_step),
+            ContactKind::Miss => contact_step,
+        };
         let contact = ContactCue {
             step: swing.fixed_step,
-            point: pitch.position_at(contact_step),
-            kind: if Outcome::of(&result) == Outcome::Miss {
-                ContactKind::Miss
-            } else {
-                ContactKind::Contact
-            },
+            meet_step: swing.fixed_step + (meet - contact_step),
+            point: pitch.position_at(meet),
+            kind,
         };
         if record_result(
             &mut session,
@@ -1586,7 +1630,7 @@ mod tests {
     use super::{
         BallPresentation, CATCHER_GLOVE_DEPTH, ContactCue, ContactKind, FlightDisplay,
         FlightReplay, MIN_BLEND_POINTS, PITCH_CONTACT_POSITION, PITCH_WINDOW_START,
-        SCENE_UNITS_PER_FOOT, new_pitch,
+        SCENE_UNITS_PER_FOOT, meet_contact_step, new_pitch,
     };
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::hitting::LoadState;
@@ -1617,7 +1661,7 @@ mod tests {
     }
 
     #[test]
-    fn the_contact_cue_is_where_the_ball_was_at_the_swing() {
+    fn the_contact_cue_is_where_the_bat_meets_the_ball() {
         for contact_step in [
             PITCH_WINDOW_START,
             PITCH_IDEAL_CONTACT_STEP - 4,
@@ -1625,9 +1669,12 @@ mod tests {
         ] {
             let mut app = started_app();
             let swing_step = swing_at(&mut app, contact_step);
+            let pitch = new_pitch(0);
+            let meet = meet_contact_step(&pitch, contact_step);
             let expected = ContactCue {
                 step: swing_step,
-                point: new_pitch(0).position_at(contact_step),
+                meet_step: swing_step + (meet - contact_step),
+                point: pitch.position_at(meet),
                 kind: ContactKind::Contact,
             };
             assert_eq!(
@@ -1638,11 +1685,20 @@ mod tests {
             assert_eq!(
                 ball(&app),
                 BallPresentation::Pitch {
-                    position: expected.point
+                    position: pitch.position_at(contact_step)
                 },
-                "the ball is shown at the contact point on the swing's frame"
+                "no jump on the swing's frame"
             );
-            // The replay leaves from there: the first shown flight point is one rule step on.
+            // A very early hit: the pitch comes on to the bat out front, then leaves from it.
+            for waited in 1..=meet - contact_step {
+                app.world_mut().run_schedule(FixedUpdate);
+                assert_eq!(
+                    ball(&app),
+                    BallPresentation::Pitch {
+                        position: pitch.position_at(contact_step + waited)
+                    }
+                );
+            }
             app.world_mut().run_schedule(FixedUpdate);
             let BallPresentation::Flight { offset_feet } = ball(&app) else {
                 panic!("the hit is in flight");
@@ -1679,7 +1735,8 @@ mod tests {
                     continue;
                 };
                 hits += 1;
-                let contact = new_pitch(0).position_at(contact_step);
+                let pitch = new_pitch(0);
+                let contact = pitch.position_at(meet_contact_step(&pitch, contact_step));
                 let display = FlightDisplay::new(contact, &path, result.landing());
                 let context = format!("seed {seed}, contact {contact_step}");
                 assert_eq!(
@@ -1771,6 +1828,7 @@ mod tests {
             cues(&app).contact,
             Some(ContactCue {
                 step: swing_step,
+                meet_step: swing_step,
                 point: pitch.position_at(contact_step),
                 kind: ContactKind::Miss,
             })

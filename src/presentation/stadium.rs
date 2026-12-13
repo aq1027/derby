@@ -4,7 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-use crate::app::{PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, SCENE_UNITS_PER_FOOT};
+use crate::app::{PITCH_CONTACT_POSITION, SCENE_UNITS_PER_FOOT};
 use crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 
 pub const FENCE_RADIUS: f32 = DEFAULT_FENCE_DISTANCE_FEET * SCENE_UNITS_PER_FOOT;
@@ -13,16 +13,24 @@ const ARC_SEGMENTS: usize = 64;
 const BASE_PATH: f32 = 90.0 * SCENE_UNITS_PER_FOOT;
 const BASE_CORNER: f32 = BASE_PATH * std::f32::consts::FRAC_1_SQRT_2;
 const HOME: Vec3 = Vec3::new(0.0, 0.0, PITCH_CONTACT_POSITION.z);
-const MOUND: Vec3 = Vec3::new(0.0, 0.0, PITCH_RELEASE_POSITION.z);
-/// The mound: a low disc, its center raised this much.
-const MOUND_CENTER_HEIGHT: f32 = 0.15;
-const MOUND_THICKNESS: f32 = 0.22;
-/// The center of the mound's top, where the pitcher stands.
-pub const MOUND_TOP: Vec3 = Vec3::new(
-    MOUND.x,
-    MOUND_CENTER_HEIGHT + MOUND_THICKNESS * 0.5,
-    MOUND.z,
-);
+/// Height of the mound's flat top above the field, where the pitcher and the rubber stand.
+pub const MOUND_TOP_HEIGHT: f32 = 0.26;
+/// The mound's half-widths: across the pitch line (X) and along it (Z). An oval, a little
+/// longer toward home than it is wide.
+pub const MOUND_RADII: Vec2 = Vec2::new(9.0 * SCENE_UNITS_PER_FOOT, 10.0 * SCENE_UNITS_PER_FOOT);
+/// Share of the mound's radius that is its flat top; beyond it the slope eases down to meet the
+/// field with no lip.
+const MOUND_PLATEAU_SHARE: f32 = 0.30;
+const _: () = assert!(MOUND_RADII.y > MOUND_RADII.x, "an oval, longer toward home");
+/// The rubber sits this far behind the mound's center, as on a regulation mound.
+const RUBBER_BEHIND_CENTER: f32 = 1.5 * SCENE_UNITS_PER_FOOT;
+/// Rings and segments of the mound's mesh.
+const MOUND_RINGS: u32 = 24;
+const MOUND_SEGMENTS: u32 = 64;
+/// The batter's box for a right-handed batter: centered on the plate along the pitch line, off
+/// to the +X side; and its size (width across, length along the pitch line).
+pub const BATTERS_BOX_CENTER: Vec3 = Vec3::new(0.85, 0.0, PITCH_CONTACT_POSITION.z);
+pub const BATTERS_BOX_SIZE: Vec2 = Vec2::new(0.8, 1.3);
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
     Vec3::new(0.0, 0.0, HOME.z + 2.0 * BASE_CORNER),
@@ -70,7 +78,7 @@ fn spawn_stadium_lights(mut commands: Commands) {
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_xyz(-20.0, 40.0, -10.0).looking_at(MOUND, Vec3::Y),
+        Transform::from_xyz(-20.0, 40.0, -10.0).looking_at(mound_center(), Vec3::Y),
     ));
 }
 
@@ -153,16 +161,16 @@ pub fn spawn_stadium(
     ));
     commands.spawn((
         StadiumPart::Mound,
-        Mesh3d(meshes.add(Cylinder::new(9.0 * SCENE_UNITS_PER_FOOT, MOUND_THICKNESS))),
+        Mesh3d(meshes.add(mound_mesh())),
         MeshMaterial3d(dirt.clone()),
-        Transform::from_translation(MOUND + Vec3::Y * MOUND_CENTER_HEIGHT),
+        Transform::from_translation(mound_center()),
     ));
     commands.spawn((
         StadiumPart::Plate,
         Mesh3d(meshes.add(Cuboid::new(0.65, 0.04, RUBBER_DEPTH))),
         MeshMaterial3d(white.clone()),
         // The rubber sits under the pitcher's pivot foot, just behind it.
-        Transform::from_translation(Vec3::new(0.0, 0.28, pitcher_rubber_z())),
+        Transform::from_translation(Vec3::new(0.0, MOUND_TOP_HEIGHT + 0.02, pitcher_rubber_z())),
     ));
 
     let home_plate = [
@@ -206,20 +214,25 @@ pub fn spawn_stadium(
             Transform::from_translation(HOME + direction * FENCE_RADIUS + Vec3::Y * 3.0),
         ));
     }
-    let box_mesh = meshes.add(Cuboid::new(0.8, 0.025, 1.3));
-    let box_interior = meshes.add(Cuboid::new(0.66, 0.03, 1.16));
-    for x in [-0.85, 0.85] {
+    let box_mesh = meshes.add(Cuboid::new(BATTERS_BOX_SIZE.x, 0.025, BATTERS_BOX_SIZE.y));
+    let box_interior = meshes.add(Cuboid::new(
+        BATTERS_BOX_SIZE.x - 0.14,
+        0.03,
+        BATTERS_BOX_SIZE.y - 0.14,
+    ));
+    for side in [-1.0, 1.0] {
+        let center = BATTERS_BOX_CENTER * Vec3::new(side, 1.0, 1.0);
         commands.spawn((
             StadiumPart::Chalk,
             Mesh3d(box_mesh.clone()),
             MeshMaterial3d(white.clone()),
-            Transform::from_translation(HOME + Vec3::new(x, 0.1, -0.2)),
+            Transform::from_translation(center + Vec3::Y * 0.1),
         ));
         commands.spawn((
             StadiumPart::Field,
             Mesh3d(box_interior.clone()),
             MeshMaterial3d(dirt.clone()),
-            Transform::from_translation(HOME + Vec3::new(x, 0.12, -0.2)),
+            Transform::from_translation(center + Vec3::Y * 0.12),
         ));
     }
 
@@ -241,6 +254,66 @@ fn pitcher_rubber_z() -> f32 {
 
 /// The rubber's depth along the pitch line.
 const RUBBER_DEPTH: f32 = 0.18;
+
+/// The mound's center on the field, placed so the rubber is `RUBBER_BEHIND_CENTER` behind it.
+pub fn mound_center() -> Vec3 {
+    Vec3::new(0.0, 0.0, pitcher_rubber_z() - RUBBER_BEHIND_CENTER)
+}
+
+/// The mound's height `offset` (X, Z) from its center: the flat top, then a smoothstep slope
+/// that meets the field level and flat at the oval's edge, so there is no lip.
+pub fn mound_height(offset: Vec2) -> f32 {
+    let reach = (offset / MOUND_RADII).length();
+    let slope = ((reach - MOUND_PLATEAU_SHARE) / (1.0 - MOUND_PLATEAU_SHARE)).clamp(0.0, 1.0);
+    MOUND_TOP_HEIGHT * (1.0 - slope * slope * (3.0 - 2.0 * slope))
+}
+
+/// The mound's upward surface normal `offset` from its center.
+fn mound_normal(offset: Vec2) -> Vec3 {
+    let step = 1e-3;
+    let dx = (mound_height(offset + Vec2::X * step) - mound_height(offset - Vec2::X * step))
+        / (2.0 * step);
+    let dz = (mound_height(offset + Vec2::Y * step) - mound_height(offset - Vec2::Y * step))
+        / (2.0 * step);
+    Vec3::new(-dx, 1.0, -dz).normalize()
+}
+
+/// The mound as a smooth oval: rings out from the center over `mound_height`.
+fn mound_mesh() -> Mesh {
+    let mut positions = vec![Vec3::Y * mound_height(Vec2::ZERO)];
+    let mut normals = vec![Vec3::Y];
+    for ring in 1..=MOUND_RINGS {
+        let reach = ring as f32 / MOUND_RINGS as f32;
+        for segment in 0..MOUND_SEGMENTS {
+            let angle = std::f32::consts::TAU * segment as f32 / MOUND_SEGMENTS as f32;
+            let offset = Vec2::new(angle.cos(), angle.sin()) * MOUND_RADII * reach;
+            positions.push(Vec3::new(offset.x, mound_height(offset), offset.y));
+            normals.push(mound_normal(offset));
+        }
+    }
+    let vertex =
+        |ring: u32, segment: u32| 1 + (ring - 1) * MOUND_SEGMENTS + segment % MOUND_SEGMENTS;
+    let mut indices = Vec::new();
+    for segment in 0..MOUND_SEGMENTS {
+        indices.extend([0, vertex(1, segment + 1), vertex(1, segment)]);
+    }
+    for ring in 1..MOUND_RINGS {
+        for segment in 0..MOUND_SEGMENTS {
+            let (a, b) = (vertex(ring, segment), vertex(ring, segment + 1));
+            let (c, d) = (vertex(ring + 1, segment), vertex(ring + 1, segment + 1));
+            indices.extend([a, b, c, b, d, c]);
+        }
+    }
+    let uvs: Vec<[f32; 2]> = positions.iter().map(|point| [point.x, point.z]).collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+}
 
 fn arc_points(center: Vec3, radius: f32, start: f32, end: f32) -> Vec<Vec3> {
     (0..=ARC_SEGMENTS)
@@ -329,10 +402,12 @@ mod tests {
         for pair in diamond.windows(2) {
             assert!((pair[0].distance(pair[1]) / SCENE_UNITS_PER_FOOT - 90.0).abs() < 0.001);
         }
-        let pitching_distance = HOME.distance(MOUND) / SCENE_UNITS_PER_FOOT;
+        let release = Vec3::new(0.0, 0.0, crate::app::PITCH_RELEASE_POSITION.z);
+        let pitching_distance = HOME.distance(release) / SCENE_UNITS_PER_FOOT;
         assert!((pitching_distance - crate::app::PITCHING_DISTANCE_FEET).abs() < 0.001);
         assert!(pitching_distance >= 60.5);
-        assert!(MOUND.z > HOME.z && MOUND.z < BASES[1].z);
+        let mound = mound_center();
+        assert!(mound.z > HOME.z && mound.z + MOUND_RADII.y < BASES[1].z);
     }
 
     #[test]
@@ -408,13 +483,58 @@ mod tests {
 
     #[test]
     fn the_pitcher_and_its_rubber_stand_on_the_mound() {
-        let anchor = crate::presentation::figures::pitcher_anchor().translation;
-        let radius = 9.0 * SCENE_UNITS_PER_FOOT;
-        assert!(anchor.xz().distance(MOUND.xz()) < radius - 0.2, "{anchor}");
+        use crate::presentation::figures::{
+            ANKLE_HEIGHT, FigureKind, RELEASE_STEP, Side, ankle_position, forward_kinematics,
+            pitcher_pose,
+        };
+        let mound = mound_center();
+        let rubber = pitcher_rubber_z();
         assert!(
-            pitcher_rubber_z() + RUBBER_DEPTH < MOUND.z + radius,
-            "on the mound"
+            (rubber - mound.z - RUBBER_BEHIND_CENTER).abs() < 1e-5,
+            "the rubber is 1.5 feet behind the mound's center"
         );
-        assert!(pitcher_rubber_z() > MOUND.z, "behind the mound's center");
+        let offset = |point: Vec3| Vec2::new(point.x - mound.x, point.z - mound.z);
+        assert_eq!(
+            mound_height(offset(Vec3::new(0.0, 0.0, rubber))),
+            MOUND_TOP_HEIGHT,
+            "on the flat top"
+        );
+        // Every foot is on or above the mound through the whole windup, never in it.
+        let anchor = FigureKind::Pitcher.anchor();
+        for step in 0..=RELEASE_STEP + 40 {
+            let joints = forward_kinematics(anchor, &pitcher_pose(step as f32));
+            for side in Side::BOTH {
+                let ankle = ankle_position(&joints, side);
+                let surface = mound_height(offset(ankle));
+                assert!(
+                    ankle.y - ANKLE_HEIGHT >= surface - 0.03,
+                    "step {step}: {side:?} foot sinks {} into the mound",
+                    surface - (ankle.y - ANKLE_HEIGHT)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_mound_slopes_smoothly_down_to_the_field_with_no_lip() {
+        for angle in [0.0_f32, 0.7, 1.6, 2.5, 3.9] {
+            let direction = Vec2::new(angle.cos(), angle.sin()) * MOUND_RADII;
+            assert_eq!(
+                mound_height(direction),
+                0.0,
+                "level with the field at the edge"
+            );
+            assert!(
+                mound_height(direction * 0.98) < 0.002,
+                "and flat as it gets there"
+            );
+            let mut previous = MOUND_TOP_HEIGHT;
+            for tenth in 0..=100 {
+                let height = mound_height(direction * tenth as f32 / 100.0);
+                assert!(height <= previous + 1e-6, "never rises toward the edge");
+                assert!(previous - height < 0.02, "no step: {previous} to {height}");
+                previous = height;
+            }
+        }
     }
 }

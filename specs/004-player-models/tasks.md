@@ -103,7 +103,7 @@ step with the gauge, the bat is at the ball on every hit with no jump, and a mis
 - [X] T025 [US2] Publish the contact in `FigureCues.contact` (data-model.md `ContactCue.step`, `ContactCue.point`, `ContactCue.kind`), compute `display_offset_feet`, `landing_index`, and `blend_end` (`MIN_BLEND_POINTS` a named constant) when a hit resolves, and replay the shown point (data-model.md `Flight display`), in `src/app.rs`
 - [X] T026 [US2] Carry an unhit pitch on along its path after a swung miss or a no-swing, to the glove depth (data-model.md `Unhit pitch carry-on`), in `src/app.rs`
 - [X] T027 [US2] Show the landing marker when the replay reaches `landing_index` instead of by distance, and play the contact flash at the contact point (contracts/contact-display.md), in `src/presentation/animation.rs`
-- [ ] T028 [P] [US2] Extend the camera test so the batter at a full lunge and a full lean back with the bat out stays in view (research R12), in `src/presentation/camera.rs`
+- [ ] T028 [P] [US2] Extend the camera test so the batter at full reach out front and a full lean back with the bat out stays in view (research R12), in `src/presentation/camera.rs`
 - [ ] T029 [US2] Record the US2 browser check (quickstart steps 2 to 5) in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories are done. The windup and the batter make every swing readable.
@@ -142,7 +142,7 @@ the batter watches, and the catcher rises; with reduced motion the idle bob and 
 - [ ] T039 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/004-player-models/quickstart.md`
 - [ ] T040 Measure `.wasm` and audio growth against the T001 baseline and record it against the 2% budget in `specs/004-player-models/quickstart.md` (SC-006)
 - [ ] T041 Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself and record frame rate and swing latency in `tests/browser-smoke.md` (SC-004, SC-006)
-- [ ] T042 Check all three figures, a full lunge, and the catcher in view in every theme at 960x540 and 2560x1440, with the limbs and the bat distinguishable at 960x540 (FR-001, quickstart step 8), and record it in `tests/browser-smoke.md`
+- [ ] T042 Check all three figures, a full lean back, and the catcher in view in every theme at 960x540 and 2560x1440, with the limbs and the bat distinguishable at 960x540 (FR-001, quickstart step 8), and record it in `tests/browser-smoke.md`
 - [ ] T043 Run the owner playtest for SC-008 (does the windup make the load easier to time; does seeing the bat meet the ball make hits more satisfying) and record it in `tests/browser-smoke.md`
 - [ ] T044 Set the spec status to Complete after the gates pass in `specs/004-player-models/spec.md`
 
