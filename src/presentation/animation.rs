@@ -3,16 +3,14 @@ use bevy::prelude::*;
 
 use crate::app::{
     BallPresentation, GameAssets, GameRulesSet, Initialization, Outcome, PITCH_CONTACT_POSITION,
-    PITCH_RELEASE_POSITION, PresentationSnapshot, RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
+    PITCH_RELEASE_POSITION, PresentationSnapshot, SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
-use crate::presentation::stadium::{BATTER_POSITION, StadiumPart};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
-const SWING_FEEDBACK_STEPS: u64 = 12;
 const SHADOW_HEIGHT: f32 = 0.12;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
 /// A sweet spot's flash is this much larger and lasts this much longer (contracts/hit-readout.md).
@@ -32,11 +30,6 @@ const LANDING_MARKER_CROSS_LENGTH: f32 = 1.4;
 const LANDING_MARKER_CROSS_WIDTH: f32 = 0.26;
 /// The ball counts as landed within this many feet of the landing distance.
 const LANDING_REACHED_TOLERANCE_FEET: f32 = 1.0;
-
-#[derive(Debug, Default, Resource)]
-struct BatterSwing {
-    swing_step: Option<u64>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct BallVisual;
@@ -210,7 +203,6 @@ pub struct GameplayAnimationPlugin;
 
 impl Plugin for GameplayAnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BatterSwing>();
         app.init_resource::<PlayerSettings>();
         app.init_resource::<TimingFeedback>();
         app.init_resource::<LandingMarkerLatch>();
@@ -228,7 +220,6 @@ impl Plugin for GameplayAnimationPlugin {
             (
                 animate_ball_visual,
                 update_landing_marker,
-                animate_batter_swing,
                 (trigger_timing_feedback, animate_timing_feedback).chain(),
             )
                 .after(GameRulesSet),
@@ -539,42 +530,6 @@ pub fn ball_scene_position(ball: BallPresentation) -> Vec3 {
 
 pub fn flight_scene_position(offset_feet: Vec3) -> Vec3 {
     PITCH_CONTACT_POSITION + offset_feet * SCENE_UNITS_PER_FOOT
-}
-
-/// Batter turn during the swing feedback, in radians about the vertical axis.
-const BATTER_SWING_TURN_RADIANS: f32 = 0.35;
-/// Batter step away from the plate during the swing feedback, in scene units.
-const BATTER_SWING_STEP: f32 = 0.15;
-
-fn animate_batter_swing(
-    clock: Res<RuleClock>,
-    mut batter: ResMut<BatterSwing>,
-    mut swing_events: MessageReader<SwingRequested>,
-    mut stadium_query: Query<(&StadiumPart, &mut Transform)>,
-) {
-    for swing in swing_events.read() {
-        batter.swing_step = Some(swing.fixed_step);
-    }
-    let now = clock.step();
-
-    for (stadium_part, mut transform) in &mut stadium_query {
-        if *stadium_part != StadiumPart::Batter {
-            continue;
-        }
-
-        let is_swinging = batter.swing_step.is_some_and(|swing_step| {
-            now >= swing_step && now - swing_step <= SWING_FEEDBACK_STEPS
-        });
-
-        // A right-handed batter turns and steps toward +X, away from the plate.
-        if is_swinging {
-            transform.rotation = Quat::from_rotation_y(BATTER_SWING_TURN_RADIANS);
-            transform.translation.x = BATTER_POSITION.x + BATTER_SWING_STEP;
-        } else {
-            transform.rotation = Quat::IDENTITY;
-            transform.translation.x = BATTER_POSITION.x;
-        }
-    }
 }
 
 pub(crate) fn emit_sound_cues(

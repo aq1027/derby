@@ -167,7 +167,8 @@ mod tests {
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::swing::SwingResult;
     use crate::presentation::animation::{flight_scene_position, landing_marker_position};
-    use crate::presentation::stadium::{BATTER_POSITION, StadiumPart, spawn_stadium};
+    use crate::presentation::figures::{FigureKind, figure_points};
+    use crate::presentation::stadium::{StadiumPart, spawn_stadium};
 
     #[test]
     fn reduced_motion_disables_camera_shake() {
@@ -190,7 +191,10 @@ mod tests {
         let view_from_world = gameplay_camera_transform().to_matrix().inverse();
 
         for (width, height, min_pitch_fraction) in [
+            (960.0, 540.0, 0.24),
             (1280.0, 720.0, 0.24),
+            (1920.0, 1080.0, 0.24),
+            (2560.0, 1440.0, 0.24),
             (1000.0, 525.0, 0.23),
             (390.0, 844.0, 0.28),
             (1024.0, 768.0, 0.28),
@@ -225,11 +229,15 @@ mod tests {
                 "{viewport}: infield bounds {min} to {max}"
             );
 
-            let batter_body = clip_from_world.project_point3(BATTER_POSITION);
-            assert!(
-                batter_body.truncate().abs().cmple(Vec2::splat(0.985)).all(),
-                "{viewport}: the right-handed batter stays in view at {batter_body}"
-            );
+            for kind in FigureKind::ALL {
+                for point in figure_points(kind, kind.anchor(), &kind.starting_pose()) {
+                    let ndc = clip_from_world.project_point3(point);
+                    assert!(
+                        ndc.truncate().abs().cmple(Vec2::splat(0.985)).all(),
+                        "{viewport}: the {kind:?} in its starting pose leaves the view at {ndc}"
+                    );
+                }
+            }
 
             let batter = clip_from_world.project_point3(PITCH_CONTACT_POSITION);
             let pitcher = clip_from_world.project_point3(PITCH_RELEASE_POSITION);

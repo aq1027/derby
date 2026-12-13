@@ -13,14 +13,16 @@ const ARC_SEGMENTS: usize = 64;
 const BASE_PATH: f32 = 90.0 * SCENE_UNITS_PER_FOOT;
 const BASE_CORNER: f32 = BASE_PATH * std::f32::consts::FRAC_1_SQRT_2;
 const HOME: Vec3 = Vec3::new(0.0, 0.0, PITCH_CONTACT_POSITION.z);
-/// A right-handed batter stands in the +X box: looking out from home along +Z, +X is the
-/// third-base (left-field) side, so pulled hits go toward +X (spec 003 research R1).
-pub const BATTER_POSITION: Vec3 = Vec3::new(0.8, 0.93, -0.9);
-const _: () = assert!(
-    BATTER_POSITION.x > 0.0,
-    "the batter is right-handed (+X box)"
-);
 const MOUND: Vec3 = Vec3::new(0.0, 0.0, PITCH_RELEASE_POSITION.z);
+/// The mound: a low disc, its center raised this much.
+const MOUND_CENTER_HEIGHT: f32 = 0.15;
+const MOUND_THICKNESS: f32 = 0.22;
+/// The center of the mound's top, where the pitcher stands.
+pub const MOUND_TOP: Vec3 = Vec3::new(
+    MOUND.x,
+    MOUND_CENTER_HEIGHT + MOUND_THICKNESS * 0.5,
+    MOUND.z,
+);
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
     Vec3::new(0.0, 0.0, HOME.z + 2.0 * BASE_CORNER),
@@ -46,8 +48,6 @@ pub enum StadiumPart {
     Plate,
     Base,
     Chalk,
-    Batter,
-    Pitcher,
 }
 
 pub struct StadiumPlugin;
@@ -85,8 +85,6 @@ pub fn spawn_stadium(
     let white = materials.add(Color::srgb(0.96, 0.96, 0.91));
     let fence = materials.add(Color::srgb(0.08, 0.23, 0.21));
     let yellow = materials.add(Color::srgb(0.95, 0.74, 0.12));
-    let batter = materials.add(Color::srgb(0.08, 0.15, 0.71));
-    let pitcher = materials.add(Color::srgb(0.72, 0.17, 0.10));
 
     let mut perimeter = arc_points(HOME, FENCE_RADIUS + 4.0, -0.86, 0.86);
     perimeter.extend(arc_points(HOME, 5.0, FRAC_PI_2, 3.0 * FRAC_PI_2));
@@ -155,9 +153,9 @@ pub fn spawn_stadium(
     ));
     commands.spawn((
         StadiumPart::Mound,
-        Mesh3d(meshes.add(Cylinder::new(9.0 * SCENE_UNITS_PER_FOOT, 0.22))),
+        Mesh3d(meshes.add(Cylinder::new(9.0 * SCENE_UNITS_PER_FOOT, MOUND_THICKNESS))),
         MeshMaterial3d(dirt.clone()),
-        Transform::from_translation(MOUND + Vec3::Y * 0.15),
+        Transform::from_translation(MOUND + Vec3::Y * MOUND_CENTER_HEIGHT),
     ));
     commands.spawn((
         StadiumPart::Plate,
@@ -229,18 +227,6 @@ pub fn spawn_stadium(
         Mesh3d(meshes.add(build_fence_mesh())),
         MeshMaterial3d(fence),
         Transform::default(),
-    ));
-    commands.spawn((
-        StadiumPart::Batter,
-        Mesh3d(meshes.add(Cuboid::new(0.5, 1.7, 0.5))),
-        MeshMaterial3d(batter),
-        Transform::from_translation(BATTER_POSITION),
-    ));
-    commands.spawn((
-        StadiumPart::Pitcher,
-        Mesh3d(meshes.add(Cuboid::new(0.5, 1.8, 0.5))),
-        MeshMaterial3d(pitcher),
-        Transform::from_translation(MOUND + Vec3::Y * 1.16),
     ));
 }
 

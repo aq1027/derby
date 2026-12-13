@@ -16,6 +16,7 @@ use crate::platform::persistence::{LocalBest, LocalRecord, PersistencePlugin};
 use crate::presentation::{
     animation::{GameplayAnimationPlugin, SoundCue},
     camera::GameplayCameraPlugin,
+    figures::FiguresPlugin,
     input::GameplayInputPlugin,
     stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
@@ -188,6 +189,34 @@ pub enum BallPresentation {
     },
 }
 
+/// Whether an accepted swing met the ball (data-model.md `ContactCue`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContactKind {
+    Contact,
+    Miss,
+}
+
+/// The current pitch's resolved swing, for the figures: when, where the ball was (scene units),
+/// and whether it was hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactCue {
+    pub step: u64,
+    pub point: Vec3,
+    pub kind: ContactKind,
+}
+
+/// Read-only timing cues for the figures, published after the rules run each step (research
+/// R10). Pausing the game freezes the rule clock, so these stay put while paused.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct FigureCues {
+    /// Rule step the current pre-pitch pause began; `None` outside a round.
+    pub pause_started_step: Option<u64>,
+    /// `pause_started_step + READY_DWELL_STEPS`: the step the rules launch the pitch.
+    pub release_step: Option<u64>,
+    /// The current pitch's resolved swing; cleared at each new pre-pitch pause.
+    pub contact: Option<ContactCue>,
+}
+
 /// Seed of the current round's hitting randomness; the rules derive each pitch's stream from it.
 /// Chosen by the app on start and restart, never shown to the player.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -214,6 +243,10 @@ struct GameplaySession {
     flight_elapsed_steps: u64,
     /// Invariant: one entry per result recorded in `round`; cleared whenever the round resets.
     swing_log: Vec<SwingLogEntry>,
+    /// Rule step the current pre-pitch pause began; `None` outside a round.
+    pause_started_step: Option<u64>,
+    /// The current pitch's resolved swing, if any.
+    contact: Option<ContactCue>,
 }
 
 impl Default for GameplaySession {
@@ -232,6 +265,8 @@ impl Default for GameplaySession {
             flight_path: Vec::new(),
             flight_elapsed_steps: 0,
             swing_log: Vec::new(),
+            pause_started_step: None,
+            contact: None,
         }
     }
 }
@@ -256,7 +291,11 @@ impl GameplaySession {
         };
     }
 
+    /// Clears the ball after a round starts, restarts, ends, or a result's dwell ends. Called after
+    /// the round's state has changed, so a new pre-pitch pause starts here when it is `Ready`.
     fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
+        self.pause_started_step = (self.round.state() == RoundState::Ready).then_some(step);
+        self.contact = None;
         self.pitch = None;
         self.flight_path.clear();
         self.flight_elapsed_steps = 0;
@@ -310,6 +349,7 @@ pub fn build_render_app() -> App {
         GameAssetsPlugin,
         StadiumPlugin,
         GameplayCameraPlugin,
+        FiguresPlugin,
         GameplayAnimationPlugin,
         GameplayInputPlugin,
         GameplayUiPlugin,
@@ -323,12 +363,16 @@ fn configure_shared_app(app: &mut App) {
     app.init_resource::<PresentationSnapshot>();
     app.init_resource::<RuleClock>();
     app.init_resource::<BallPresentation>();
+    app.init_resource::<FigureCues>();
     app.init_resource::<LocalBest>();
     app.add_message::<AssetsReady>();
     app.add_message::<AssetsFailed>();
     app.add_message::<RetryLoading>();
     app.add_systems(Startup, configure_fixed_step);
-    app.add_systems(FixedUpdate, (advance_rules, synchronize_snapshot).chain());
+    app.add_systems(
+        FixedUpdate,
+        (advance_rules, synchronize_snapshot, publish_figure_cues).chain(),
+    );
     app.add_systems(
         Update,
         (
@@ -339,6 +383,7 @@ fn configure_shared_app(app: &mut App) {
             apply_return_to_title_requests,
             resolve_swing_requests,
             synchronize_snapshot,
+            publish_figure_cues,
         )
             .chain()
             .in_set(GameRulesSet),
@@ -783,6 +828,18 @@ fn resolve_swing_requests(
     swing_requests.clear();
 }
 
+/// Copies the figures' cues out of the session after the rules have run (research R10).
+fn publish_figure_cues(session: Res<GameplaySession>, mut cues: ResMut<FigureCues>) {
+    let published = FigureCues {
+        pause_started_step: session.pause_started_step,
+        release_step: session
+            .pause_started_step
+            .map(|started| started + READY_DWELL_STEPS),
+        contact: session.contact,
+    };
+    cues.set_if_neq(published);
+}
+
 fn synchronize_snapshot(
     mut snapshot: ResMut<PresentationSnapshot>,
     mut session: ResMut<GameplaySession>,
@@ -829,10 +886,10 @@ mod tests {
     use bevy::app::{App, FixedUpdate};
 
     use super::{
-        AssetLoadOutcome, AssetsFailed, AssetsReady, FixedRoundSeed, GameplaySession,
+        AssetLoadOutcome, AssetsFailed, AssetsReady, FigureCues, FixedRoundSeed, GameplaySession,
         Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
-        RetryLoading, RoundSeed, RuleClock, StartRound, SwingLogEntry, build_app,
-        combine_load_states, pitch_number,
+        READY_DWELL_STEPS, RetryLoading, RoundSeed, RuleClock, StartRound, SwingLogEntry,
+        build_app, combine_load_states, pitch_number,
     };
     use crate::game::hitting::{FieldZone, LoadTiming};
     use crate::game::state::RoundState;
@@ -1220,5 +1277,69 @@ mod tests {
             combine_load_states([NotLoaded, Loaded]),
             AssetLoadOutcome::Pending
         );
+    }
+
+    // --- Spec 004 T008: figure cues ---
+
+    fn cues(app: &App) -> FigureCues {
+        *app.world().resource::<FigureCues>()
+    }
+
+    fn step(app: &App) -> u64 {
+        app.world().resource::<RuleClock>().step()
+    }
+
+    /// A fresh pre-pitch pause starting on the current step, with no swing.
+    fn assert_fresh_pause(app: &App, context: &str) {
+        let now = step(app);
+        assert_eq!(
+            cues(app),
+            FigureCues {
+                pause_started_step: Some(now),
+                release_step: Some(now + READY_DWELL_STEPS),
+                contact: None,
+            },
+            "{context}"
+        );
+    }
+
+    #[test]
+    fn figure_cues_start_with_each_pre_pitch_pause_and_clear_on_restart_and_title() {
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        assert_eq!(cues(&app), FigureCues::default(), "nothing at the title");
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_fresh_pause(&app, "a new round");
+        let started = cues(&app).pause_started_step;
+
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        assert_eq!(
+            cues(&app).pause_started_step,
+            started,
+            "kept through the pitch"
+        );
+
+        play_pitch(&mut app, true);
+        run_fixed_until(&mut app, RoundState::Ready);
+        assert_fresh_pause(&app, "the next pitch's pause");
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_fresh_pause(&app, "a restart");
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        assert_eq!(cues(&app), FigureCues::default(), "empty back at the title");
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_fresh_pause(&app, "another new round");
     }
 }

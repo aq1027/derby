@@ -506,6 +506,457 @@ pub fn plant_feet(pose: &mut Pose) {
     }
 }
 
+// --- Rotation helpers (figure-local; limbs hang along -Y at rest) ---
+
+/// Swings a hanging limb forward (+Z) by `degrees`; negative swings it back.
+pub fn flex(degrees: f32) -> Quat {
+    Quat::from_rotation_x(-degrees.to_radians())
+}
+
+/// Bends a knee: the shin folds back by `degrees`.
+pub fn bend(degrees: f32) -> Quat {
+    Quat::from_rotation_x(degrees.to_radians())
+}
+
+/// Raises a hanging limb out to its own side by `degrees`.
+pub fn abduct(side: Side, degrees: f32) -> Quat {
+    Quat::from_rotation_z(side.sign() * degrees.to_radians())
+}
+
+/// Turns about the vertical, toward the figure's left for positive `degrees`.
+pub fn turn(degrees: f32) -> Quat {
+    Quat::from_rotation_y(degrees.to_radians())
+}
+
+/// Leans forward by `degrees`.
+pub fn lean(degrees: f32) -> Quat {
+    Quat::from_rotation_x(degrees.to_radians())
+}
+
+/// Points the bat (the grip's +Z) along `direction`, given in the spine's frame.
+pub fn aim_bat(direction: Vec3) -> Quat {
+    Quat::from_rotation_arc(Vec3::Z, direction.normalize())
+}
+
+/// Solves an arm toward a target given in the spine's frame.
+pub fn reach_from_spine(pose: &mut Pose, side: Side, spine_target: Vec3, hint: Vec3) {
+    let spine = forward_kinematics(Transform::IDENTITY, pose)[Joint::Spine.index()];
+    reach_with_arm(pose, side, spine.transform_point(spine_target), hint);
+}
+
+// --- Starting poses (contracts/figure-timeline.md; data-model.md `FigureKind`) ---
+
+/// The bottom (left) hand's place along the bat, from the knob.
+pub const BAT_BOTTOM_HAND: f32 = 0.04;
+/// The top (right) hand's place along the bat.
+pub const BAT_TOP_HAND: f32 = 0.14;
+
+/// Puts both hands on the bat: the left by the knob, the right just above it.
+pub fn grip_bat(pose: &mut Pose) {
+    let joints = forward_kinematics(Transform::IDENTITY, pose);
+    for (side, along) in [(Side::Left, BAT_BOTTOM_HAND), (Side::Right, BAT_TOP_HAND)] {
+        let target = bat_point(&joints, along);
+        reach_with_arm(pose, side, target, Vec3::new(side.sign() * 0.4, -1.0, -0.3));
+    }
+}
+
+/// The batter waiting: knees bent, feet apart along the pitch line, bat up over the back
+/// shoulder, head turned to the pitcher.
+pub fn batter_stance() -> Pose {
+    let mut pose = Pose::REST;
+    pose.root = Vec3::new(0.0, -0.08, 0.0);
+    pose.feet = [
+        Vec3::new(0.30, ANKLE_HEIGHT, 0.02),
+        Vec3::new(-0.30, ANKLE_HEIGHT, -0.02),
+    ];
+    pose.set(Joint::Pelvis, turn(-10.0));
+    pose.set(Joint::Spine, turn(-10.0) * lean(12.0));
+    pose.set(Joint::Neck, turn(75.0) * lean(-8.0));
+    pose.grip = Vec3::new(-0.12, 0.42, 0.14);
+    pose.set(Joint::Grip, aim_bat(Vec3::new(-0.25, 0.9, -0.35)));
+    plant_feet(&mut pose);
+    grip_bat(&mut pose);
+    pose
+}
+
+/// The pitcher's set: feet together, ball and glove at the chest.
+pub fn pitcher_set() -> Pose {
+    let mut pose = Pose::REST;
+    pose.root = Vec3::new(0.0, -0.02, 0.0);
+    pose.feet = [
+        Vec3::new(0.13, ANKLE_HEIGHT, 0.04),
+        Vec3::new(-0.13, ANKLE_HEIGHT, -0.04),
+    ];
+    reach_from_spine(
+        &mut pose,
+        Side::Left,
+        Vec3::new(0.03, 0.30, 0.25),
+        Vec3::new(1.0, -1.0, 0.0),
+    );
+    reach_from_spine(
+        &mut pose,
+        Side::Right,
+        Vec3::new(-0.03, 0.31, 0.21),
+        Vec3::new(-1.0, -1.0, 0.0),
+    );
+    plant_feet(&mut pose);
+    pose
+}
+
+// --- Figures (data-model.md `FigureKind`) ---
+
+/// Height of the mound's top, where the pitcher stands (stadium.rs builds the mound).
+pub const MOUND_TOP_HEIGHT: f32 = crate::presentation::stadium::MOUND_TOP.y;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FigureKind {
+    Pitcher,
+    Batter,
+}
+
+impl FigureKind {
+    pub const COUNT: usize = 2;
+    pub const ALL: [FigureKind; FigureKind::COUNT] = [FigureKind::Pitcher, FigureKind::Batter];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    pub fn team_color(self) -> Color {
+        match self {
+            FigureKind::Pitcher => FIELDING_TEAM_COLOR,
+            FigureKind::Batter => BATTING_TEAM_COLOR,
+        }
+    }
+
+    /// The hand wearing a glove, if any.
+    pub fn glove_side(self) -> Option<Side> {
+        match self {
+            FigureKind::Pitcher => Some(Side::Left),
+            FigureKind::Batter => None,
+        }
+    }
+
+    pub fn holds_bat(self) -> bool {
+        self == FigureKind::Batter
+    }
+
+    /// Where the figure stands and which way it faces.
+    pub fn anchor(self) -> Transform {
+        match self {
+            FigureKind::Pitcher => pitcher_anchor(),
+            // Facing the plate (-X): its left side, and front shoulder, is toward the pitcher.
+            FigureKind::Batter => {
+                Transform::from_translation(BATTER_ANCHOR).with_rotation(turn(-90.0))
+            }
+        }
+    }
+
+    /// The pose at each pre-pitch pause's start, a restart, and a new round (FR-012).
+    pub fn starting_pose(self) -> Pose {
+        match self {
+            FigureKind::Pitcher => pitcher_set(),
+            FigureKind::Batter => batter_stance(),
+        }
+    }
+}
+
+/// On the mound, facing home (-Z).
+pub fn pitcher_anchor() -> Transform {
+    Transform::from_xyz(
+        0.0,
+        MOUND_TOP_HEIGHT,
+        crate::presentation::stadium::MOUND_TOP.z,
+    )
+    .with_rotation(turn(180.0))
+}
+
+/// Points that bound a posed figure: every joint, the hands, the ankles, the head's top, and
+/// the bat's ends for the batter.
+pub fn figure_points(kind: FigureKind, anchor: Transform, pose: &Pose) -> Vec<Vec3> {
+    let joints = forward_kinematics(anchor, pose);
+    let mut points: Vec<Vec3> = joints.iter().map(|joint| joint.translation).collect();
+    for side in Side::BOTH {
+        points.push(hand_position(&joints, side));
+        points.push(ankle_position(&joints, side));
+    }
+    points.push(joints[Joint::Neck.index()].transform_point(HEAD_CENTER + Vec3::Y * HEAD_SIZE));
+    if kind.holds_bat() {
+        points.push(bat_point(&joints, BAT_LENGTH));
+    }
+    points
+}
+
+/// A figure's anchor and pose for the current frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FigurePose {
+    pub anchor: Transform,
+    pub pose: Pose,
+}
+
+/// Every figure's anchor and pose for the current frame, read by the drawing systems.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct FigurePoses {
+    pub figures: [FigurePose; FigureKind::COUNT],
+}
+
+impl Default for FigurePoses {
+    fn default() -> Self {
+        Self {
+            figures: FigureKind::ALL.map(|kind| FigurePose {
+                anchor: kind.anchor(),
+                pose: kind.starting_pose(),
+            }),
+        }
+    }
+}
+
+impl FigurePoses {
+    pub fn get(&self, kind: FigureKind) -> &FigurePose {
+        &self.figures[kind.index()]
+    }
+}
+
+/// A figure's root entity, placed at its anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub struct Figure(pub FigureKind);
+
+/// One joint of one figure; its transform comes from that figure's pose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub struct FigureJoint {
+    pub figure: FigureKind,
+    pub joint: Joint,
+}
+
+pub struct FiguresPlugin;
+
+impl Plugin for FiguresPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<FigurePoses>();
+        app.add_systems(Startup, spawn_figures);
+        app.add_systems(
+            Update,
+            (update_figure_poses, apply_figure_poses)
+                .chain()
+                .after(crate::app::GameRulesSet),
+        );
+    }
+}
+
+/// Shared meshes for every figure's parts.
+struct PartMeshes {
+    head: Handle<Mesh>,
+    cap: Handle<Mesh>,
+    torso: Handle<Mesh>,
+    pelvis: Handle<Mesh>,
+    upper_arm: Handle<Mesh>,
+    forearm: Handle<Mesh>,
+    hand: Handle<Mesh>,
+    glove: Handle<Mesh>,
+    thigh: Handle<Mesh>,
+    shin: Handle<Mesh>,
+    foot: Handle<Mesh>,
+    bat_handle: Handle<Mesh>,
+    bat_barrel: Handle<Mesh>,
+}
+
+impl PartMeshes {
+    fn new(meshes: &mut Assets<Mesh>) -> Self {
+        let handle_length = BAT_LENGTH * BAT_HANDLE_SHARE;
+        Self {
+            head: meshes.add(Cuboid::from_length(HEAD_SIZE)),
+            cap: meshes.add(Cuboid::from_size(CAP_SIZE)),
+            torso: meshes.add(Cuboid::from_size(TORSO_SIZE)),
+            pelvis: meshes.add(Cuboid::from_size(PELVIS_BLOCK_SIZE)),
+            upper_arm: meshes.add(Cuboid::new(ARM_THICKNESS, UPPER_ARM_LENGTH, ARM_THICKNESS)),
+            forearm: meshes.add(Cuboid::new(ARM_THICKNESS, FOREARM_LENGTH, ARM_THICKNESS)),
+            hand: meshes.add(Cuboid::from_length(HAND_SIZE)),
+            glove: meshes.add(Cuboid::from_size(GLOVE_SIZE)),
+            thigh: meshes.add(Cuboid::new(LEG_THICKNESS, THIGH_LENGTH, LEG_THICKNESS)),
+            shin: meshes.add(Cuboid::new(LEG_THICKNESS, SHIN_LENGTH, LEG_THICKNESS)),
+            foot: meshes.add(Cuboid::from_size(FOOT_SIZE)),
+            bat_handle: meshes.add(Cuboid::new(
+                BAT_HANDLE_THICKNESS,
+                BAT_HANDLE_THICKNESS,
+                handle_length,
+            )),
+            bat_barrel: meshes.add(Cuboid::new(
+                BAT_BARREL_THICKNESS,
+                BAT_BARREL_THICKNESS,
+                BAT_LENGTH - handle_length,
+            )),
+        }
+    }
+}
+
+/// Shared materials; only the team color differs between figures.
+struct PartMaterials {
+    pants: Handle<StandardMaterial>,
+    skin: Handle<StandardMaterial>,
+    dark: Handle<StandardMaterial>,
+    wood: Handle<StandardMaterial>,
+}
+
+pub fn spawn_figures(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    poses: Res<FigurePoses>,
+) {
+    let parts = PartMeshes::new(&mut meshes);
+    let shared = PartMaterials {
+        pants: materials.add(PANTS_COLOR),
+        skin: materials.add(SKIN_COLOR),
+        dark: materials.add(DARK_COLOR),
+        wood: materials.add(WOOD_COLOR),
+    };
+    for kind in FigureKind::ALL {
+        let team = materials.add(kind.team_color());
+        spawn_figure(&mut commands, kind, poses.get(kind), &parts, &shared, &team);
+    }
+}
+
+fn spawn_figure(
+    commands: &mut Commands,
+    kind: FigureKind,
+    posed: &FigurePose,
+    parts: &PartMeshes,
+    shared: &PartMaterials,
+    team: &Handle<StandardMaterial>,
+) {
+    let root = commands
+        .spawn((Figure(kind), posed.anchor, Visibility::default()))
+        .id();
+    let mut joints = [root; Joint::COUNT];
+    for joint in Joint::ALL {
+        let parent = joint.parent().map_or(root, |parent| joints[parent.index()]);
+        joints[joint.index()] = commands
+            .spawn((
+                FigureJoint {
+                    figure: kind,
+                    joint,
+                },
+                Transform::from_translation(local_translation(joint, &posed.pose))
+                    .with_rotation(posed.pose.rotation(joint)),
+                Visibility::default(),
+                ChildOf(parent),
+            ))
+            .id();
+    }
+
+    let mut part =
+        |joint: Joint, mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3| {
+            commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(at),
+                ChildOf(joints[joint.index()]),
+            ));
+        };
+    part(Joint::Pelvis, &parts.pelvis, &shared.pants, Vec3::ZERO);
+    part(
+        Joint::Spine,
+        &parts.torso,
+        team,
+        Vec3::Y * TORSO_SIZE.y * 0.5,
+    );
+    part(Joint::Neck, &parts.head, &shared.skin, HEAD_CENTER);
+    part(
+        Joint::Neck,
+        &parts.cap,
+        team,
+        HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03),
+    );
+    for side in Side::BOTH {
+        part(
+            side.shoulder(),
+            &parts.upper_arm,
+            team,
+            Vec3::NEG_Y * UPPER_ARM_LENGTH * 0.5,
+        );
+        part(
+            side.elbow(),
+            &parts.forearm,
+            &shared.skin,
+            Vec3::NEG_Y * FOREARM_LENGTH * 0.5,
+        );
+        if kind.glove_side() == Some(side) {
+            part(
+                side.elbow(),
+                &parts.glove,
+                &shared.dark,
+                Vec3::new(0.0, -HAND_REACH, 0.04),
+            );
+        } else {
+            part(
+                side.elbow(),
+                &parts.hand,
+                &shared.skin,
+                Vec3::NEG_Y * HAND_REACH,
+            );
+        }
+        part(
+            side.hip(),
+            &parts.thigh,
+            &shared.pants,
+            Vec3::NEG_Y * THIGH_LENGTH * 0.5,
+        );
+        part(
+            side.knee(),
+            &parts.shin,
+            &shared.pants,
+            Vec3::NEG_Y * SHIN_LENGTH * 0.5,
+        );
+        part(
+            side.knee(),
+            &parts.foot,
+            &shared.dark,
+            Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05),
+        );
+    }
+    if kind.holds_bat() {
+        let handle_length = BAT_LENGTH * BAT_HANDLE_SHARE;
+        part(
+            Joint::Grip,
+            &parts.bat_handle,
+            &shared.wood,
+            Vec3::Z * handle_length * 0.5,
+        );
+        part(
+            Joint::Grip,
+            &parts.bat_barrel,
+            &shared.wood,
+            Vec3::Z * (handle_length + BAT_LENGTH) * 0.5,
+        );
+    }
+}
+
+/// Works out every figure's pose for this frame.
+fn update_figure_poses(mut poses: ResMut<FigurePoses>) {
+    let starting = FigurePoses::default();
+    poses.set_if_neq(starting);
+}
+
+/// Writes each figure's anchor and joint transforms from its pose.
+fn apply_figure_poses(
+    poses: Res<FigurePoses>,
+    mut figures: Query<(&Figure, &mut Transform), Without<FigureJoint>>,
+    mut joints: Query<(&FigureJoint, &mut Transform), Without<Figure>>,
+) {
+    if !poses.is_changed() {
+        return;
+    }
+    for (figure, mut transform) in &mut figures {
+        transform.set_if_neq(poses.get(figure.0).anchor);
+    }
+    for (joint, mut transform) in &mut joints {
+        let pose = &poses.get(joint.figure).pose;
+        let posed = Transform::from_translation(local_translation(joint.joint, pose))
+            .with_rotation(pose.rotation(joint.joint));
+        transform.set_if_neq(posed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,5 +1179,47 @@ mod tests {
                 "{side:?}: the knee bends forward"
             );
         }
+    }
+
+    // --- T007: starting poses ---
+
+    /// Ankles on their targets and, for the batter, both hands on the bat.
+    fn assert_limbs_reach(kind: FigureKind, pose: &Pose, context: &str) {
+        assert!(pose.is_valid(), "{context}: invalid pose");
+        let joints = forward_kinematics(Transform::IDENTITY, pose);
+        for side in Side::BOTH {
+            let ankle = ankle_position(&joints, side);
+            assert!(
+                near(ankle, pose.feet[side.index()], 2e-3),
+                "{context}: {side:?} foot off its target ({ankle} vs {})",
+                pose.feet[side.index()]
+            );
+        }
+        if kind.holds_bat() {
+            for (side, along) in [(Side::Left, BAT_BOTTOM_HAND), (Side::Right, BAT_TOP_HAND)] {
+                let hand = hand_position(&joints, side);
+                assert!(
+                    near(hand, bat_point(&joints, along), 2e-3),
+                    "{context}: {side:?} hand off the bat"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn starting_poses_are_valid_with_feet_planted_and_hands_on_the_bat() {
+        for kind in FigureKind::ALL {
+            assert_limbs_reach(kind, &kind.starting_pose(), &format!("{kind:?}"));
+        }
+    }
+
+    #[test]
+    fn the_batter_faces_the_plate_with_its_front_shoulder_to_the_pitcher() {
+        let anchor = FigureKind::Batter.anchor();
+        assert!((anchor.rotation * Vec3::Z).distance(Vec3::NEG_X) < EPSILON);
+        assert!((anchor.rotation * Vec3::X).distance(Vec3::Z) < EPSILON);
+        let pitcher = FigureKind::Pitcher.anchor();
+        assert!((pitcher.rotation * Vec3::Z).distance(Vec3::NEG_Z) < EPSILON);
+        assert!((pitcher.translation.y - MOUND_TOP_HEIGHT).abs() < EPSILON);
     }
 }
