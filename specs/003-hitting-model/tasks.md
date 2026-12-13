@@ -190,10 +190,10 @@ themes.
 
 ## Phase 7: Polish and Release Gates
 
-- [ ] T051 Remove leftover per-timing-class launch tables and any now-unused helpers in `src/game/swing.rs`
-- [ ] T052 Run the spec 002 theme audit grep and fix any literal under `src/presentation/ui/`
-- [ ] T053 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/003-hitting-model/quickstart.md`
-- [ ] T054 Measure `.wasm` and audio growth against the T001 baseline and record it against the 2% budget in `specs/003-hitting-model/quickstart.md` (SC-010)
+- [X] T051 Remove leftover per-timing-class launch tables and any now-unused helpers in `src/game/swing.rs`
+- [X] T052 Run the spec 002 theme audit grep and fix any literal under `src/presentation/ui/`
+- [X] T053 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/003-hitting-model/quickstart.md`
+- [X] T054 Measure `.wasm` and audio growth against the T001 baseline and record it against the 2% budget in `specs/003-hitting-model/quickstart.md` (SC-010)
 - [ ] T055 Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself and record frame rate and swing latency in `tests/browser-smoke.md` (SC-010)
 - [ ] T056 Run a short playtest for SC-009 (do hits feel more varied; can players say where early and late swings go) and record it in `tests/browser-smoke.md`
 - [ ] T057 Set the spec status to Complete after the gates pass in `specs/003-hitting-model/spec.md`

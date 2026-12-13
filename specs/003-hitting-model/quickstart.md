@@ -48,10 +48,17 @@ cargo test hitting::tests::report_distribution -- --ignored --nocapture
 
 This ignored test prints the zone, hit-type, distance, and home-run tables for the current constants.
 
+**Recorded 2026-12-12 (T053)**, at commit `9ffea6d`: `cargo fmt --check` and
+`cargo clippy --all-targets -- -D warnings` pass with no output. `cargo test`: 230 passed (216 lib
+unit, 14 `tests/round_flow.rs`), 0 failed, 1 ignored (`report_distribution`). That is 85 more than the
+T001 baseline of 145.
+
 ## Theme Audit
 
 Unchanged from spec 002: the grep in
 [spec 002's quickstart](../002-unified-game-ui/quickstart.md#theme-audit-sc-001) must print nothing.
+
+**Recorded 2026-12-12 (T052)**, at commit `9ffea6d`: no output; nothing to fix.
 
 ## Size Budget (SC-010)
 
@@ -62,6 +69,17 @@ du -cb dist/assets/audio/*.wav | tail -1
 ```
 
 Expected: growth in the `.wasm` size plus audio bytes is at most 2% of the baseline `.wasm` size.
+
+**Recorded 2026-12-12 (T054)**, at commit `9ffea6d`, release build:
+
+| Measure | Baseline (T001) | Now | Growth |
+|---------|-----------------|-----|--------|
+| Release `.wasm` | 9,276,194 bytes | 9,301,538 bytes | 25,344 bytes |
+| Audio | 90,622 bytes | 109,188 bytes | 18,566 bytes (`sweet_spot.wav`) |
+| Total growth | | | 43,910 bytes |
+
+43,910 bytes is 0.47% of the baseline `.wasm`, inside the 2% budget of 185,523 bytes (24% of the
+budget used). Pass.
 
 ## Browser Walkthrough (record in `tests/browser-smoke.md`)
 

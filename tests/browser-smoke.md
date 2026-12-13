@@ -333,3 +333,42 @@ Phase 4b (T064):
 - [ ] Slightly early and slightly late ideal swings often homer toward left-center and right-center;
       the rest are mostly deep fly balls.
 - [ ] The meter shows the perfect band inside the ideal band in all four themes.
+
+## Spec 003 US3: Timed Load and Sweet Spot (T044) - pending owner check
+
+Quickstart steps 4-8. Ballpark theme, Medium size, 1280x720, Chrome; record browser, viewport,
+input method, theme, size, and result.
+
+- [ ] Hold Shift during a pitch: the bottom-center load gauge fills and reads `LOAD`, then `FULL`
+      with a notch, then `STALE` with a striped fill. Release: the gauge disappears and the next swing
+      reads `Load: none` on the meter.
+- [ ] Hold the right mouse button and left-click: a loaded swing, and no browser context menu appears.
+- [ ] Mixed input works: hold Shift and left-click; hold the right button and press Space.
+- [ ] A full load with an ideal-band swing: `SWEET SPOT` badge, the sweet-spot sound instead of the
+      contact sound, and the larger, longer flash.
+- [ ] With reduced motion on, a sweet spot still plays its sound and shows the badge, with the normal
+      flash.
+- [ ] Pause while holding a load, then resume: the gauge is gone and a swing is unloaded until the
+      load is pressed again.
+- [ ] Hold a load through the whole pitch without swinging: `NO SWING`.
+- [ ] Loaded rounds hit farther, with more grounders and pop-ups when the load is mistimed, than
+      unloaded rounds.
+
+## Spec 003 US4: Read Every Hit (T050) - pending owner check
+
+Quickstart step 9 plus the callout rows of `contracts/hit-readout.md`. Check in all four themes
+(Ballpark Scoreboard, TV Broadcast, Clean Minimal, and Retro Arcade) at 1280x720, then the results table at
+960x540 in every interface size.
+
+- [ ] Fair hits: the headline names the hit type (`GROUNDER`, `LINE DRIVE`, `FLY BALL`, `POP-UP`)
+      and the detail reads zone, distance, and points, for example `Left-center | 362 ft | +90`.
+- [ ] Home run: `HOME RUN!` with zone, distance, and points; foul: `FOUL` with `Foul | +0`; miss and
+      no swing unchanged.
+- [ ] TV Broadcast: the banner tag shows the headline and the bar shows the detail line.
+- [ ] The meter's label row shows `Load: none`, `Load: early`, `Load: full`, or `Load: late` to match
+      the swing.
+- [ ] Results table: seven columns (`#`, Timing, Hit, Direction, Load, Distance, Points), the summary
+      in one row above it, and the Load column showing None, Early, Full, Late, and `Full*` for a
+      sweet spot.
+- [ ] At 960x540, no table text wraps or clips in any theme or interface size (`Right-center` in Retro
+      Arcade's face is the tightest case).
