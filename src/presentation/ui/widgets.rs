@@ -693,4 +693,30 @@ mod tests {
         assert!(!state(&app, button).pressed);
         assert_eq!(fired(&app), [UiAction::Start]);
     }
+
+    // --- Spec 006 US4: PC guards (T023) -----------------------------------------------------
+
+    #[test]
+    fn without_touch_ui_no_button_carries_a_touch_minimum_size() {
+        use crate::platform::persistence::{PlayerSettings, UiSize};
+        use crate::presentation::ui::test_support::desktop_ui_app;
+
+        let mut app = desktop_ui_app(1280, 720);
+        for size in [UiSize::Medium, UiSize::Small, UiSize::Large] {
+            app.world_mut().resource_mut::<PlayerSettings>().ui_size = size;
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let nodes: Vec<(UiButton, Node)> = world
+                .query::<(&UiButton, &Node)>()
+                .iter(world)
+                .map(|(button, node)| (*button, node.clone()))
+                .collect();
+            assert!(nodes.len() > 10, "every screen's buttons exist");
+            for (button, node) in nodes {
+                assert_eq!(node.min_width, Val::Auto, "{size:?} {:?}", button.action);
+                assert_eq!(node.min_height, Val::Auto, "{size:?} {:?}", button.action);
+            }
+        }
+    }
 }

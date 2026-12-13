@@ -280,6 +280,73 @@ pub fn outcome_text(outcome: Outcome) -> &'static str {
     }
 }
 
+/// Shared by the PC guard tests (spec 006 US4, T023): the whole UI on a keyboard-and-mouse
+/// device, so every touch-only piece added later must stay out of sight in it.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use bevy::prelude::*;
+    use bevy::window::{PrimaryWindow, WindowResolution};
+
+    use super::GameplayUiPlugin;
+    use crate::app::{AssetsReady, build_app};
+    use crate::presentation::animation::PlaySound;
+    use crate::presentation::touch::InputMode;
+
+    /// The headless round with the whole UI in a `width`x`height` desktop window, touch UI off,
+    /// on the title screen.
+    pub fn desktop_ui_app(width: u32, height: u32) -> App {
+        let mut app = build_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UiScale>()
+            .add_message::<PlaySound>()
+            .add_plugins(GameplayUiPlugin)
+            .insert_resource(InputMode::new(false));
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(width, height),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.update();
+        app
+    }
+
+    /// Whether `entity` would be drawn: neither it nor any ancestor is hidden or `Display::None`.
+    pub fn shown(world: &World, entity: Entity) -> bool {
+        let mut current = Some(entity);
+        while let Some(entity) = current {
+            if world.get::<Visibility>(entity) == Some(&Visibility::Hidden)
+                || world
+                    .get::<Node>(entity)
+                    .is_some_and(|node| node.display == Display::None)
+            {
+                return false;
+            }
+            current = world.get::<ChildOf>(entity).map(ChildOf::parent);
+        }
+        true
+    }
+
+    /// The texts of every shown `Text` entity.
+    pub fn shown_texts(app: &mut App) -> Vec<String> {
+        let world = app.world_mut();
+        let texts: Vec<(Entity, String)> = world
+            .query::<(Entity, &Text)>()
+            .iter(world)
+            .map(|(entity, text)| (entity, text.0.clone()))
+            .collect();
+        texts
+            .into_iter()
+            .filter(|(entity, _)| shown(world, *entity))
+            .map(|(_, text)| text)
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ReturnTo, SettingsOverlay, UiScreen, ui_scale_for, ui_screen};

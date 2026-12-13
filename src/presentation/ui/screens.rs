@@ -1685,4 +1685,117 @@ mod tests {
         assert_eq!(app.world().resource::<RuleClock>().step(), step);
         assert_eq!(counts(&app).1, 0);
     }
+
+    // --- Spec 006 US4: PC guards (T023) -----------------------------------------------------
+
+    use crate::presentation::ui::test_support::{desktop_ui_app, shown};
+
+    /// Spec 005's title and pause controls lists, byte for byte. Written out here, not taken from
+    /// `controls_for`, so a change to the keyboard wording fails this guard.
+    const SPEC_005_TITLE_CONTROLS: [(&str, &str); 7] = [
+        ("Space / Click", "Swing"),
+        ("Esc", "Pause"),
+        ("Enter", "Start"),
+        ("R", "Restart"),
+        ("M", "Mute"),
+        ("V", "Reduced motion"),
+        ("C", "Camera view"),
+    ];
+    const SPEC_005_PAUSE_CONTROLS: [(&str, &str); 6] = [
+        ("Space / Click", "Swing"),
+        ("Esc / Enter", "Resume"),
+        ("R", "Restart"),
+        ("M", "Mute"),
+        ("V", "Reduced motion"),
+        ("C", "Camera view"),
+    ];
+
+    /// The shown texts on `screen`'s panel, in reading order.
+    fn panel_texts(app: &mut App, screen: UiScreen) -> Vec<String> {
+        let world = app.world_mut();
+        let root = world
+            .query::<(Entity, &MenuScreen)>()
+            .iter(world)
+            .find(|(_, menu)| menu.0 == screen)
+            .map(|(entity, _)| entity)
+            .expect("the screen's panel");
+        descendants(world, root)
+            .into_iter()
+            .filter(|entity| shown(world, *entity))
+            .filter_map(|entity| world.get::<Text>(entity).map(|text| text.0.clone()))
+            .collect()
+    }
+
+    fn assert_lists(texts: &[String], expected: &[(&str, &str)], screen: UiScreen) {
+        let flat: Vec<&str> = expected
+            .iter()
+            .flat_map(|(keys, action)| [*keys, *action])
+            .collect();
+        let found = texts
+            .windows(flat.len())
+            .any(|window| window.iter().map(String::as_str).eq(flat.iter().copied()));
+        assert!(
+            found,
+            "{screen:?} lists {flat:?} in order; shown: {texts:?}"
+        );
+        for keys in [
+            "Hold left side",
+            "Right side",
+            "Left side",
+            "Hold right side",
+        ] {
+            assert!(
+                !texts.iter().any(|text| text == keys),
+                "{screen:?} shows touch wording {keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_touch_ui_the_title_and_pause_lists_read_exactly_as_spec_005() {
+        let mut app = desktop_ui_app(1280, 720);
+        assert_eq!(round_state(&app), RoundState::Title);
+        let title = panel_texts(&mut app, UiScreen::Title);
+        assert_lists(&title, &SPEC_005_TITLE_CONTROLS, UiScreen::Title);
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.world_mut().write_message(crate::game::PauseRequested);
+        app.update();
+        app.update();
+        assert_eq!(round_state(&app), RoundState::Paused);
+        let paused = panel_texts(&mut app, UiScreen::Paused);
+        assert_lists(&paused, &SPEC_005_PAUSE_CONTROLS, UiScreen::Paused);
+    }
+
+    #[test]
+    fn desktop_windows_never_use_any_compact_arrangement() {
+        for (width, height) in [(960, 540), (1024, 768), (1280, 720), (1920, 1080)] {
+            let mut app = desktop_ui_app(width, height);
+            let world = app.world_mut();
+            let parts: Vec<(CompactPart, Node)> = world
+                .query::<(&CompactPart, &Node)>()
+                .iter(world)
+                .map(|(part, node)| (*part, node.clone()))
+                .collect();
+            assert!(!parts.is_empty(), "the screens have compact parts");
+            for (part, node) in parts {
+                let size = format!("{width}x{height} {part:?}");
+                match part {
+                    CompactPart::SideBySide => {
+                        assert_eq!(node.flex_direction, FlexDirection::Column, "{size}");
+                    }
+                    CompactPart::StackedActions => {
+                        assert_eq!(node.flex_direction, FlexDirection::Row, "{size}");
+                    }
+                    CompactPart::Half => {
+                        assert_eq!(node.width, Val::Percent(100.0), "{size}");
+                    }
+                    CompactPart::CompactOnly => {
+                        assert_eq!(node.display, Display::None, "{size}");
+                    }
+                }
+            }
+        }
+    }
 }

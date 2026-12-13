@@ -94,9 +94,9 @@ input on a touchscreen laptop.
 **Independent Test**: `cargo test` with the guards below, then quickstart step 1 (in Polish, once every
 touch piece exists).
 
-- [ ] T023 [P] [US4] Add guard tests: with touch UI off, the controls reminder and the title and pause controls lists equal spec 005's text byte for byte; no entity with `TouchControl` or a zone label is visible; the Touch zones row has `Display::None` and no focus stop; `UiButton` nodes carry no touch minimum size; desktop windows 960x540 and larger never use a compact arrangement, in `src/presentation/ui/hud.rs` (reminder, pause control, labels), `src/presentation/ui/screens.rs` (lists, compact), and `src/presentation/ui/settings.rs` (row) — each test passes now and keeps guarding as US2 and US3 land
-- [ ] T024 [P] [US4] Add a mixed-input app test: in one round, a `Space` swing, a left-click swing, and a touch swing each register on their own pitch, and a Shift load followed by a touch load each give their own `LoadTiming`, in `src/presentation/input.rs`
-- [ ] T025 [US4] Confirm `spec_003_golden_round_is_unchanged` and every existing test pass with unchanged expectations after US1, in `tests/round_flow.rs`
+- [X] T023 [P] [US4] Add guard tests: with touch UI off, the controls reminder and the title and pause controls lists equal spec 005's text byte for byte; no entity with `TouchControl` or a zone label is visible; the Touch zones row has `Display::None` and no focus stop; `UiButton` nodes carry no touch minimum size; desktop windows 960x540 and larger never use a compact arrangement, in `src/presentation/ui/hud.rs` (reminder, pause control, labels), `src/presentation/ui/screens.rs` (lists, compact), and `src/presentation/ui/settings.rs` (row) — each test passes now and keeps guarding as US2 and US3 land
+- [X] T024 [P] [US4] Add a mixed-input app test: in one round, a `Space` swing, a left-click swing, and a touch swing each register on their own pitch, and a Shift load followed by a touch load each give their own `LoadTiming`, in `src/presentation/input.rs`
+- [X] T025 [US4] Confirm `spec_003_golden_round_is_unchanged` and every existing test pass with unchanged expectations after US1, in `tests/round_flow.rs`
 
 **Checkpoint**: PC behaviour is pinned by tests.
 

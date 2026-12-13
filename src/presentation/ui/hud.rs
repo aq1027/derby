@@ -2164,4 +2164,94 @@ mod tests {
         assert_eq!(segments, SEGMENTS);
         assert_eq!(world.query::<&UiButton>().iter(world).count(), 0);
     }
+
+    // --- Spec 006 US4: PC guards (T023) -----------------------------------------------------
+
+    use crate::presentation::touch::TouchControl;
+    use crate::presentation::ui::test_support::{desktop_ui_app, shown};
+
+    /// Spec 005's controls reminder, byte for byte. Written out here, not taken from the
+    /// constant, so a change to the keyboard wording fails this guard.
+    const SPEC_005_REMINDER: &str = "Space or click: swing  |  Esc: pause";
+
+    fn shown_reminder_texts(app: &mut App) -> Vec<String> {
+        let world = app.world_mut();
+        let roots: Vec<Entity> = world
+            .query_filtered::<Entity, With<super::ControlsReminder>>()
+            .iter(world)
+            .collect();
+        let texts: Vec<(Entity, String)> = world
+            .query::<(Entity, &Text, &ChildOf)>()
+            .iter(world)
+            .filter(|(_, _, parent)| roots.contains(&parent.parent()))
+            .map(|(entity, text, _)| (entity, text.0.clone()))
+            .collect();
+        texts
+            .into_iter()
+            .filter(|(entity, _)| shown(world, *entity))
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    fn no_touch_piece_shows(app: &mut App, moment: &str) {
+        let world = app.world_mut();
+        let controls: Vec<Entity> = world
+            .query_filtered::<Entity, With<TouchControl>>()
+            .iter(world)
+            .collect();
+        for entity in controls {
+            assert!(!shown(world, entity), "a touch control shows at {moment}");
+        }
+        // The menus' controls lists say "Swing" too; zone labels are HUD captions.
+        let hud_texts: Vec<(Entity, String)> = world
+            .query_filtered::<(Entity, &Text), With<HudElement>>()
+            .iter(world)
+            .map(|(entity, text)| (entity, text.0.clone()))
+            .collect();
+        for (entity, text) in hud_texts {
+            assert!(
+                !shown(world, entity) || (text != "Load" && text != "Swing"),
+                "a zone label {text:?} shows at {moment}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_touch_ui_the_reminder_reads_exactly_as_spec_005() {
+        let mut app = desktop_ui_app(1280, 720);
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(shown_reminder_texts(&mut app), [SPEC_005_REMINDER]);
+    }
+
+    #[test]
+    fn without_touch_ui_no_pause_control_or_zone_label_ever_shows() {
+        let mut app = desktop_ui_app(1280, 720);
+        no_touch_piece_shows(&mut app, "the title");
+        app.world_mut().write_message(StartRound);
+        app.update();
+        // The first three pitches are when the zone labels would show; let each one expire.
+        for pitch in 1..=3 {
+            app.update();
+            assert_eq!(state(&app), RoundState::Ready, "pitch {pitch}");
+            no_touch_piece_shows(&mut app, &format!("pitch {pitch} Ready"));
+            while state(&app) == RoundState::Ready {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            }
+            assert_eq!(state(&app), RoundState::PitchInFlight, "pitch {pitch}");
+            no_touch_piece_shows(&mut app, &format!("pitch {pitch} in flight"));
+            while state(&app) != RoundState::Ready {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            }
+        }
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        no_touch_piece_shows(&mut app, "the pause menu");
+    }
 }

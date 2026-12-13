@@ -821,4 +821,69 @@ mod tests {
             .map(|(_, text)| text.0.clone());
         assert_eq!(volume.as_deref(), Some("Muted"));
     }
+
+    // --- Spec 006 US4: PC guards (T023) -----------------------------------------------------
+
+    use crate::presentation::ui::test_support::{desktop_ui_app, shown_texts};
+    use crate::presentation::ui::widgets::{Focusable, UiFocus};
+
+    fn press(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+        app.update();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.clear();
+    }
+
+    fn focused_action(app: &mut App) -> UiAction {
+        let world = app.world_mut();
+        let focused = world
+            .resource::<UiFocus>()
+            .focused
+            .expect("a stop has focus");
+        world
+            .get::<Focusable>(focused)
+            .expect("the focused stop")
+            .action
+    }
+
+    #[test]
+    fn without_touch_ui_settings_has_spec_005_rows_and_focus_order_only() {
+        let mut app = desktop_ui_app(1280, 720);
+        app.world_mut()
+            .write_message(UiActionRequested(UiAction::OpenSettings));
+        app.update();
+        app.update();
+        assert!(app.world().resource::<SettingsOverlay>().open);
+
+        // Spec 005's Settings focus order, written out so a new stop fails this guard.
+        let expected = [
+            UiAction::StepSetting(SettingRow::Theme, Step::Next),
+            UiAction::StepSetting(SettingRow::Volume, Step::Next),
+            UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
+            UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
+            UiAction::StepSetting(SettingRow::Camera, Step::Next),
+            UiAction::ToggleSetting(SettingRow::CameraShake),
+            UiAction::ToggleSetting(SettingRow::TimingMeter),
+            UiAction::CloseSettings,
+            UiAction::RestoreDefaults,
+        ];
+        let mut visited = vec![focused_action(&mut app)];
+        for _ in 0..expected.len() {
+            press(&mut app, KeyCode::Tab);
+            visited.push(focused_action(&mut app));
+        }
+        assert_eq!(visited[..expected.len()], expected, "Tab order");
+        assert_eq!(visited[expected.len()], expected[0], "Tab wraps to Theme");
+
+        let texts = shown_texts(&mut app);
+        for label in ["Touch zones", "Left loads", "Right loads"] {
+            assert!(
+                !texts.iter().any(|text| text.contains(label)),
+                "{label:?} shows without touch UI"
+            );
+        }
+    }
 }
