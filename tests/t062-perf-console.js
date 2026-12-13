@@ -32,6 +32,10 @@
   const BUDGET_MS = 100;
   const MAX_INTERVAL_MS = 1000;
   const HITCH_WINDOW_MS = 1000;
+  // A 60 Hz frame is 16.67 ms, and requestAnimationFrame timestamps jitter by about 0.1 ms, so a
+  // steady 60 Hz display reports intervals of 16.6 and 16.8 ms in equal measure. Allow 0.8 ms of
+  // jitter: a dropped frame at 60 Hz is about 33 ms, so nothing real falls between.
+  const SMOOTH_MS = 17.5;
 
   const readSettings = (raw) => {
     try {
@@ -129,7 +133,7 @@
     const intervals = frames.map((f) => f.ms);
     const total = intervals.reduce((sum, v) => sum + v, 0);
     const fps = total ? (intervals.length * 1000) / total : NaN;
-    const smooth = intervals.filter((v) => v <= 16.7).length / (intervals.length || 1);
+    const smooth = intervals.filter((v) => v <= SMOOTH_MS).length / (intervals.length || 1);
     return `| ${label} | ${(total / 1000).toFixed(1)} s | ${fps.toFixed(2)} | ${ms(quantile(intervals, 0.5))} | ${ms(
       quantile(intervals, 0.95),
     )} | ${(smooth * 100).toFixed(1)}% | ${pass(smooth >= 0.95)} |`;
@@ -143,9 +147,9 @@
       `Browser: ${navigator.userAgent}. Viewport ${innerWidth}x${innerHeight}, device pixel ratio ${devicePixelRatio}, screen ${screen.width}x${screen.height}.`,
     );
     lines.push("");
-    lines.push("**Frame rate** (SC-007, spec 001 SC-003: 60 displayed FPS; pass when at least 95% of frames take 16.7 ms or less)");
+    lines.push(`**Frame rate** (SC-007, spec 001 SC-003: 60 displayed FPS; pass when at least 95% of frames take 16.7 ms or less, with ${(SMOOTH_MS - 16.7).toFixed(1)} ms allowed for timestamp jitter)`);
     lines.push("");
-    lines.push("| Theme | Sampled | FPS | p50 | p95 | Frames <= 16.7 ms | Result |");
+    lines.push(`| Theme | Sampled | FPS | p50 | p95 | Frames <= ${SMOOTH_MS} ms | Result |`);
     lines.push("|-------|---------|-----|-----|-----|-------------------|--------|");
     for (const theme of themes) lines.push(frameRow(theme, state.frames.filter((f) => f.theme === theme)));
     if (themes.length > 1) lines.push(frameRow("all", state.frames));

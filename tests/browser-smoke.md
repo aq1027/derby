@@ -379,3 +379,24 @@ Quickstart step 9 plus the callout rows of `contracts/hit-readout.md`. Check in 
       sweet spot.
 - [x] At 960x540, no table text wraps or clips in any theme or interface size (`Right-center` in Retro
       Arcade's face is the tightest case).
+
+## Spec 003 Performance: Frame Rate and Swing Latency (T055) - passed
+
+Recorded 2026-12-13 01:19 by the project owner with `tests/t062-perf-console.js`, on the release build
+(code at commit `9ffea6d`, docs-only commits since) served from WSL at `/derby/`. Chrome 159 on
+Windows 10, viewport 1365x945, device pixel ratio 1, screen 1920x1080, Retro Arcade theme. The
+display ran at 60 Hz (not a Remote Desktop cap: that shows 32 FPS). Which PC and monitor was not
+recorded.
+
+| Check | Result | Measurement |
+|-------|--------|-------------|
+| Frame rate, Retro Arcade (SC-010) | Pass | 42.2 s sampled; 60.00 FPS, p50 16.7 ms, p95 16.8 ms |
+| Swing input to drawn frame, Retro Arcade (SC-010) | Pass | 8 Space, 2 clicks; next frame p50 10.6 ms, max 16.0 ms; drawn p50 27.2 ms, p95 32.7 ms, max 32.7 ms (budget 100 ms) |
+| Theme or interface-size switch | Not run | Not part of T055 |
+
+The script first reported the frame rate as **Fail**, with 49.3% of frames at 16.7 ms or less. That
+was the threshold, not the game: a 60 Hz frame is 16.67 ms and `requestAnimationFrame` timestamps
+jitter by about 0.1 ms, so a steady 60 Hz display reports 16.6 and 16.8 ms about equally. A p95 of
+16.8 ms means no dropped frames (a dropped frame at 60 Hz is about 33 ms). The script now allows
+0.8 ms of jitter (`SMOOTH_MS = 17.5`); under that rule this run passes, since 95% of frames took
+16.8 ms or less.
