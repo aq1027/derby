@@ -483,3 +483,24 @@ Quickstart steps 5 and 6 in `specs/004-player-models/quickstart.md`.
 - [ ] On hits, the pitcher turns to follow the ball, the batter watches it, and the catcher rises.
 - [ ] With reduced motion on: no idle bob or reactions; the windup, load pose, swing, and catch
       still play.
+
+## Spec 004 Performance: Frame Rate and Swing Latency (T041) - passed
+
+Recorded 2026-12-13 05:33 by the project owner with `tests/t062-perf-console.js`, on the build at
+commit `1829d7e` (game code identical to `528870e`) during a round in Retro Arcade, with all three
+figures animating. Chrome 159 on Windows 10, viewport 1365x945, device pixel ratio 1, screen
+1920x1080. The display ran at 60 Hz, so this was not the Remote Desktop cap (that shows 32 FPS).
+
+| Check | Result | Measurement |
+|-------|--------|-------------|
+| Frame rate, Retro Arcade (SC-006) | Pass | 52.5 s sampled; 60.00 FPS, p50 16.7 ms, p95 16.8 ms |
+| Swing input to drawn frame, Retro Arcade (SC-004) | Pass | 10 Space, 2 clicks; next frame p50 8.6 ms, max 15.9 ms; drawn p50 25.2 ms, p95 32.6 ms, max 32.6 ms (budget 100 ms) |
+| Theme or interface-size switch | Not run | Not part of T041 |
+
+The console printed the frame rate as **Fail**, with 60.1% of frames at 16.7 ms or less. The copy
+of the script pasted into the console predated the jitter allowance added in spec 003 T055 (its
+header still read "Frames <= 16.7 ms"). As recorded there, a steady 60 Hz display reports 16.6 and
+16.8 ms about equally, and a p95 of 16.8 ms means no dropped frames (a dropped frame at 60 Hz is about
+33 ms). Under the script's current rule (`SMOOTH_MS = 17.5`) this run passes. Against spec 003's run
+on the same setup (60.00 FPS, p95 16.8 ms, drawn p50 27.2 ms), the figures cost no frame rate or
+latency.
