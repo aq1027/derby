@@ -527,3 +527,24 @@ for the owner and at least 80% of any other players; with one player these are t
 
 No new feel critique was given. Spec 003's hit-feel follow-up (balls that look "pinball" fast)
 stays open on its own track.
+
+## Spec 005 US1: See the Pitch Come In from Behind the Plate (T013) - passed
+
+Recorded 2026-12-13 by the project owner, served locally with `trunk serve`, in the default plate view.
+On commit `8435535` the owner found it "really good for a first attempt" and gave four notes: the ball
+looked like a softball, the camera could come a bit closer, the foul lines and batter's boxes should
+look part of the ground, and home plate should sit slightly above the ground or level with it. Commit
+`7317f37` made those changes (research R14: ball radius 0.08 in the plate view, eye at depth -5.5,
+flat chalk and ground layers, plate 0.01 above the dirt). On that build the owner reported "Looks
+good". Browser, viewport, theme, and size were not recorded; the suggested setup was Chrome at
+1280x720, Ballpark theme, Medium size, keyboard and mouse, with `derby.settings` cleared.
+
+Quickstart steps 1 to 3 in `specs/005-plate-view-camera/quickstart.md`.
+
+- [x] Start a round: the plate is centered near the bottom, the batter stands in the left box, the
+      pitcher winds up in the distance, and no catcher is drawn. The windup and release are easy to
+      follow.
+- [x] Watch a pitch: the ball grows as it nears and is never hidden. Load at the release and swing at
+      the ideal moment: `FULL`, and the timing reads at least as well as from the side.
+- [x] Swing far too early and far too late, and let one pitch go: the bat misses, and the ball passes
+      the plate and leaves the bottom of the screen without filling it.

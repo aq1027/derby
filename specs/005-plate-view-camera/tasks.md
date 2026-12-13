@@ -75,7 +75,7 @@ before, and misses leave the bottom of the screen.
 - [X] T011 [US1] Hide the catcher figure (body and mitt) while the plate view is chosen and show it in the side view (research R4), in `src/presentation/figures.rs`
 - [X] T012 [US1] In the plate view, draw an unhit pitch on along its line past the glove depth to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hide it until the next pre-pitch pause; keep the side view's hold in the mitt (research R4), in `src/presentation/animation.rs`
 - [X] T013a [US1] Apply the owner's US1 browser-check feedback (research R14): `PLATE_VIEW_BALL_RADIUS` for a smaller ball and shadow in the plate view in `src/presentation/animation.rs`, `PITCH_EYE` closer in `src/presentation/plate_view.rs`, and flat ground layers, chalk, plate, and bases with a test in `src/presentation/stadium.rs`
-- [ ] T013 [US1] Record the US1 browser check (quickstart steps 1 to 3) in `tests/browser-smoke.md`
+- [X] T013 [US1] Record the US1 browser check (quickstart steps 1 to 3) in `tests/browser-smoke.md`
 
 **Checkpoint**: The plate view is playable for every pitch; hits fly off from the still shot. The MVP.
 
