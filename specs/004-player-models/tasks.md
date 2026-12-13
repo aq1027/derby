@@ -103,7 +103,7 @@ step with the gauge, the bat is at the ball on every hit with no jump, and a mis
 - [X] T025 [US2] Publish the contact in `FigureCues.contact` (data-model.md `ContactCue.step`, `ContactCue.point`, `ContactCue.kind`), compute `display_offset_feet`, `landing_index`, and `blend_end` (`MIN_BLEND_POINTS` a named constant) when a hit resolves, and replay the shown point (data-model.md `Flight display`), in `src/app.rs`
 - [X] T026 [US2] Carry an unhit pitch on along its path after a swung miss or a no-swing, to the glove depth (data-model.md `Unhit pitch carry-on`), in `src/app.rs`
 - [X] T027 [US2] Show the landing marker when the replay reaches `landing_index` instead of by distance, and play the contact flash at the contact point (contracts/contact-display.md), in `src/presentation/animation.rs`
-- [ ] T028 [P] [US2] Extend the camera test so the batter at full reach out front and a full lean back with the bat out stays in view (research R12), in `src/presentation/camera.rs`
+- [X] T028 [P] [US2] Extend the camera test so the batter at full reach out front and a full lean back with the bat out stays in view (research R12), in `src/presentation/camera.rs`
 - [ ] T029 [US2] Record the US2 browser check (quickstart steps 2 to 5) in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories are done. The windup and the batter make every swing readable.

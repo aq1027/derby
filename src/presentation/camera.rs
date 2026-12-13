@@ -315,6 +315,49 @@ mod tests {
         }
     }
 
+    /// The four landscape viewports the figures must stay inside (research R12).
+    const FIGURE_VIEWPORTS: [Vec2; 4] = [
+        Vec2::new(960.0, 540.0),
+        Vec2::new(1280.0, 720.0),
+        Vec2::new(1920.0, 1080.0),
+        Vec2::new(2560.0, 1440.0),
+    ];
+
+    #[test]
+    fn the_batter_at_full_reach_and_full_lean_back_stays_in_view() {
+        use crate::app::{PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch};
+        use crate::presentation::figures::{
+            BATTER_FOLLOW_THROUGH_STEPS, batter_contact_pose, batter_follow_through,
+        };
+
+        let pitch = new_pitch(0);
+        let anchor = FigureKind::Batter.anchor();
+        // Every contact in the window, from the bat at full reach out front (window start) to the
+        // full lean back (window end), through the follow-through with the bat out.
+        let mut poses = Vec::new();
+        for step in PITCH_WINDOW_START..=PITCH_WINDOW_END {
+            let contact = batter_contact_pose(pitch.position_at(meet_contact_step(&pitch, step)));
+            for since in 0..=BATTER_FOLLOW_THROUGH_STEPS {
+                poses.push((step, since, batter_follow_through(&contact, since as f32)));
+            }
+        }
+
+        for viewport in FIGURE_VIEWPORTS {
+            let clip_from_world =
+                viewport_projection(viewport) * gameplay_camera_transform().to_matrix().inverse();
+            for (step, since, pose) in &poses {
+                for point in figure_points(FigureKind::Batter, anchor, pose) {
+                    let ndc = clip_from_world.project_point3(point);
+                    assert!(
+                        ndc.truncate().abs().cmple(Vec2::splat(0.985)).all(),
+                        "{viewport}: the batter's swing at step {step}, {since} steps on, \
+                         leaves the view at {ndc}"
+                    );
+                }
+            }
+        }
+    }
+
     fn viewport_projection(viewport: Vec2) -> Mat4 {
         let mut projection = gameplay_camera_projection();
         projection.viewport_origin = camera_viewport_origin(viewport);
