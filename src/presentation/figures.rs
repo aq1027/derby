@@ -564,13 +564,25 @@ pub const BAT_BOTTOM_HAND: f32 = 0.04;
 /// The top (right) hand's place along the bat.
 pub const BAT_TOP_HAND: f32 = 0.14;
 
-/// Puts both hands on the bat: the left by the knob, the right just above it.
-pub fn grip_bat(pose: &mut Pose) {
+/// Elbow bend directions (spine frame, `[left, right]`) through the swing: both elbows down.
+pub const SWING_ELBOWS: [Vec3; 2] = [Vec3::new(0.4, -1.0, -0.3), Vec3::new(-0.4, -1.0, -0.3)];
+/// Elbow bend directions in the stance and the load: the front (left) elbow down across the
+/// chest, the back (right) elbow raised and pointing back toward the catcher.
+pub const LOAD_ELBOWS: [Vec3; 2] = [Vec3::new(0.2, -1.0, 0.35), Vec3::new(-1.0, 0.05, -0.25)];
+
+/// Puts both hands on the bat, the left by the knob and the right just above it, each elbow
+/// bending toward its hint (spine frame, `[left, right]`).
+pub fn grip_bat_with(pose: &mut Pose, elbows: [Vec3; 2]) {
     let joints = forward_kinematics(Transform::IDENTITY, pose);
     for (side, along) in [(Side::Left, BAT_BOTTOM_HAND), (Side::Right, BAT_TOP_HAND)] {
         let target = bat_point(&joints, along);
-        reach_with_arm(pose, side, target, Vec3::new(side.sign() * 0.4, -1.0, -0.3));
+        reach_with_arm(pose, side, target, elbows[side.index()]);
     }
+}
+
+/// Puts both hands on the bat with the swing's elbows.
+pub fn grip_bat(pose: &mut Pose) {
+    grip_bat_with(pose, SWING_ELBOWS);
 }
 
 /// Re-plants the feet and puts both hands back on the bat, after a blend or a change to the
@@ -578,6 +590,13 @@ pub fn grip_bat(pose: &mut Pose) {
 fn settle_batter(mut pose: Pose) -> Pose {
     plant_feet(&mut pose);
     grip_bat(&mut pose);
+    pose
+}
+
+/// `settle_batter` for the stance and the load, with the back elbow up.
+fn settle_load(mut pose: Pose) -> Pose {
+    plant_feet(&mut pose);
+    grip_bat_with(&mut pose, LOAD_ELBOWS);
     pose
 }
 
@@ -617,7 +636,7 @@ impl BatterKey {
         );
         pose.grip = self.grip;
         pose.set(Joint::Grip, aim_bat(self.bat));
-        settle_batter(pose)
+        settle_load(pose)
     }
 }
 
@@ -630,8 +649,8 @@ pub fn batter_stance() -> Pose {
         pelvis_turn: -10.0,
         spine_turn: -10.0,
         lean: 14.0,
-        grip: Vec3::new(-0.15, 0.48, 0.15),
-        bat: Vec3::new(-0.60, 0.72, -0.20),
+        grip: Vec3::new(-0.20, 0.42, 0.24),
+        bat: Vec3::new(0.38, 0.90, 0.0),
     }
     .pose()
 }
@@ -872,8 +891,8 @@ pub fn batter_coil() -> Pose {
         pelvis_turn: -25.0,
         spine_turn: -20.0,
         lean: 14.0,
-        grip: Vec3::new(-0.24, 0.52, 0.06),
-        bat: Vec3::new(-0.45, 0.80, -0.40),
+        grip: Vec3::new(-0.28, 0.46, 0.22),
+        bat: Vec3::new(0.48, 0.86, -0.02),
     }
     .pose()
 }
@@ -886,8 +905,8 @@ pub fn batter_sag() -> Pose {
         pelvis_turn: -5.0,
         spine_turn: 0.0,
         lean: 8.0,
-        grip: Vec3::new(-0.08, 0.34, 0.18),
-        bat: Vec3::new(-0.70, 0.60, -0.20),
+        grip: Vec3::new(-0.12, 0.32, 0.26),
+        bat: Vec3::new(0.10, 0.97, 0.05),
     }
     .pose()
 }
@@ -916,12 +935,12 @@ pub fn batter_load_pose(held: u64) -> Pose {
     match LoadState::from_held(held) {
         LoadState::None => keys.stance,
         LoadState::Building { fraction } => {
-            settle_batter(Pose::lerp(&keys.stance, &keys.coil, smoothstep(fraction)))
+            settle_load(Pose::lerp(&keys.stance, &keys.coil, smoothstep(fraction)))
         }
         LoadState::Full => keys.coil,
         LoadState::Stale { fade } => {
             let sag = STALE_SAG_AT_ONSET + (1.0 - STALE_SAG_AT_ONSET) * smoothstep(fade);
-            settle_batter(Pose::lerp(&keys.coil, &keys.sag, sag))
+            settle_load(Pose::lerp(&keys.coil, &keys.sag, sag))
         }
     }
 }
@@ -946,7 +965,7 @@ pub fn batter_pose(load: BatterLoad) -> Pose {
         BatterLoad::Held { held } => batter_load_pose(held),
         BatterLoad::Released { held, since } => {
             let back = since as f32 / LOAD_RELEASE_EASE_STEPS as f32;
-            settle_batter(Pose::lerp(
+            settle_load(Pose::lerp(
                 &batter_load_pose(held),
                 &batter_keys().stance,
                 smoothstep(back),
@@ -2485,6 +2504,36 @@ mod tests {
             "stale on the gauge's step"
         );
         assert_eq!(batter_load_pose(stale_at + LOAD_FADE_STEPS), sag);
+    }
+
+    #[test]
+    fn the_stance_holds_the_bat_up_toward_the_pitcher_with_the_back_elbow_out() {
+        let clear = HEAD_SIZE * 0.5 + BAT_HANDLE_THICKNESS * 0.5;
+        for held in 0..=130 {
+            let pose = batter_load_pose(held);
+            let joints = forward_kinematics(Transform::IDENTITY, &pose);
+            let context = format!("held {held}");
+            assert!(
+                bat_to_head(&joints) >= clear,
+                "{context}: the bat is in the head"
+            );
+            let (knob, end) = (bat_point(&joints, 0.0), bat_point(&joints, BAT_LENGTH));
+            assert!(end.y > knob.y + 0.7, "{context}: the bat is up");
+            assert!(
+                end.x > knob.x,
+                "{context}: its top leans toward the pitcher"
+            );
+            let elbow = joints[Joint::ElbowR.index()].translation;
+            let shoulder = joints[Joint::ShoulderR.index()].translation;
+            assert!(
+                elbow.y > shoulder.y - 0.1,
+                "{context}: the back elbow is up"
+            );
+            assert!(
+                elbow.x < shoulder.x,
+                "{context}: and back toward the catcher"
+            );
+        }
     }
 
     #[test]
