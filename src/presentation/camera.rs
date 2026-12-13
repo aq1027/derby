@@ -358,6 +358,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_catcher_and_the_reactions_stay_in_view() {
+        use crate::presentation::animation::flight_scene_position;
+        use crate::presentation::figures::{
+            MAX_REACTION_TURN, catcher_pose, pitcher_anchor, pitcher_pose, turned_toward,
+        };
+
+        // The catcher crouched, rising, and risen and turned toward hits across the field; the
+        // pitcher turned to follow them.
+        let mut figures = Vec::new();
+        for spray_deg in [-50.0_f32, 0.0, 50.0] {
+            let spray = spray_deg.to_radians();
+            let landing = flight_scene_position(
+                Vec3::new(spray.sin(), 0.0, spray.cos()) * 300.0 - CONTACT_ORIGIN_FEET,
+            );
+            for rise in [0.0, 0.5, 1.0] {
+                let pose = catcher_pose(rise);
+                let anchor = turned_toward(
+                    FigureKind::Catcher.anchor(),
+                    &pose,
+                    landing,
+                    MAX_REACTION_TURN,
+                    rise,
+                );
+                figures.push((FigureKind::Catcher, anchor, pose));
+            }
+            let pose = pitcher_pose(400.0);
+            let anchor = turned_toward(pitcher_anchor(), &pose, landing, MAX_REACTION_TURN, 1.0);
+            figures.push((FigureKind::Pitcher, anchor, pose));
+        }
+
+        for viewport in FIGURE_VIEWPORTS {
+            let clip_from_world =
+                viewport_projection(viewport) * gameplay_camera_transform().to_matrix().inverse();
+            for (kind, anchor, pose) in &figures {
+                for point in figure_points(*kind, *anchor, pose) {
+                    let ndc = clip_from_world.project_point3(point);
+                    assert!(
+                        ndc.truncate().abs().cmple(Vec2::splat(0.985)).all(),
+                        "{viewport}: the {kind:?} leaves the view at {ndc}"
+                    );
+                }
+            }
+        }
+    }
+
     fn viewport_projection(viewport: Vec2) -> Mat4 {
         let mut projection = gameplay_camera_projection();
         projection.viewport_origin = camera_viewport_origin(viewport);

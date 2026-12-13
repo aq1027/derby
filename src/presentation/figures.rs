@@ -17,8 +17,13 @@ use bevy::prelude::*;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 
-use crate::app::{ContactCue, ContactKind, FigureCues, PITCH_CONTACT_POSITION, RuleClock};
+use crate::app::{
+    ContactCue, ContactKind, FigureCues, PITCH_CONTACT_POSITION, PresentationSnapshot, RuleClock,
+};
+use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::LoadState;
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::animation::flight_scene_position;
 use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
@@ -157,9 +162,46 @@ pub const LUNGE_DROP_PER_UNIT: f32 = 0.10;
 
 /// Most the pitcher turns to follow a hit.
 pub const MAX_REACTION_TURN: f32 = 150.0 * PI / 180.0;
+/// Most the batter turns its head and shoulders to watch a hit after the follow-through.
+pub const MAX_WATCH_TURN: f32 = 90.0 * PI / 180.0;
+/// Share of the batter's watch turn taken by the shoulders (spine); the head turns the rest.
+pub const WATCH_SPINE_SHARE: f32 = 0.35;
 /// Idle breathing bob: frequency and height.
 pub const IDLE_BOB_HZ: f32 = 0.5;
 pub const IDLE_BOB_AMPLITUDE: f32 = 0.01;
+
+// --- The catcher (research R8; data-model.md `CatcherState`) ---
+
+/// Depth (scene Z) of the catcher's pelvis, on the pitch line behind the glove.
+pub const CATCHER_PELVIS_DEPTH: f32 = -3.0;
+/// How far the pelvis drops from standing into the crouch.
+pub const CATCHER_CROUCH_DROP: f32 = 0.48;
+/// The crouch's forward lean, in degrees; the head tilts back as much to watch the pitcher.
+pub const CATCHER_CROUCH_LEAN_DEG: f32 = 8.0;
+/// Ankles in the crouch, figure-local: wide, a little ahead of the hips.
+pub const CATCHER_CROUCH_FEET: [Vec3; 2] = [
+    Vec3::new(0.27, ANKLE_HEIGHT, 0.08),
+    Vec3::new(-0.27, ANKLE_HEIGHT, 0.08),
+];
+/// The bare (right) hand in the crouch, figure-local: tucked by the right thigh.
+pub const CATCHER_BARE_HAND_CROUCH: Vec3 = Vec3::new(-0.30, 0.52, 0.12);
+/// How far the pelvis sits below standing once the catcher has risen.
+pub const CATCHER_RISE_DROP: f32 = 0.04;
+/// Ankles once risen, figure-local.
+pub const CATCHER_RISE_FEET: [Vec3; 2] = [
+    Vec3::new(0.16, ANKLE_HEIGHT, 0.02),
+    Vec3::new(-0.16, ANKLE_HEIGHT, -0.02),
+];
+/// The glove at the chest once risen, in the spine's frame.
+pub const CATCHER_RISE_GLOVE: Vec3 = Vec3::new(0.10, 0.32, 0.26);
+/// The bare hand by the side once risen, figure-local.
+pub const CATCHER_BARE_HAND_RISE: Vec3 = Vec3::new(-0.33, 0.62, 0.04);
+/// Where the catcher stands: under the pelvis, facing the pitcher (+Z).
+pub const CATCHER_ANCHOR: Vec3 = Vec3::new(0.0, 0.0, CATCHER_PELVIS_DEPTH);
+const _: () = assert!(
+    CATCHER_PELVIS_DEPTH < crate::app::CATCHER_GLOVE_DEPTH,
+    "the catcher's body is behind its glove"
+);
 
 // --- Anchors (data-model.md `FigureKind`) ---
 
@@ -1337,11 +1379,13 @@ pub const MOUND_TOP_HEIGHT: f32 = crate::presentation::stadium::MOUND_TOP_HEIGHT
 pub enum FigureKind {
     Pitcher,
     Batter,
+    Catcher,
 }
 
 impl FigureKind {
-    pub const COUNT: usize = 2;
-    pub const ALL: [FigureKind; FigureKind::COUNT] = [FigureKind::Pitcher, FigureKind::Batter];
+    pub const COUNT: usize = 3;
+    pub const ALL: [FigureKind; FigureKind::COUNT] =
+        [FigureKind::Pitcher, FigureKind::Batter, FigureKind::Catcher];
 
     pub fn index(self) -> usize {
         self as usize
@@ -1349,7 +1393,7 @@ impl FigureKind {
 
     pub fn team_color(self) -> Color {
         match self {
-            FigureKind::Pitcher => FIELDING_TEAM_COLOR,
+            FigureKind::Pitcher | FigureKind::Catcher => FIELDING_TEAM_COLOR,
             FigureKind::Batter => BATTING_TEAM_COLOR,
         }
     }
@@ -1357,7 +1401,7 @@ impl FigureKind {
     /// The hand wearing a glove, if any.
     pub fn glove_side(self) -> Option<Side> {
         match self {
-            FigureKind::Pitcher => Some(Side::Left),
+            FigureKind::Pitcher | FigureKind::Catcher => Some(Side::Left),
             FigureKind::Batter => None,
         }
     }
@@ -1374,6 +1418,8 @@ impl FigureKind {
             FigureKind::Batter => {
                 Transform::from_translation(BATTER_ANCHOR).with_rotation(turn(-90.0))
             }
+            // Facing the pitcher (+Z): its left side, and glove, is toward the batter's box.
+            FigureKind::Catcher => Transform::from_translation(CATCHER_ANCHOR),
         }
     }
 
@@ -1382,8 +1428,156 @@ impl FigureKind {
         match self {
             FigureKind::Pitcher => pitcher_set(),
             FigureKind::Batter => batter_stance(),
+            FigureKind::Catcher => catcher_crouch(),
         }
     }
+}
+
+// --- The catcher's poses (research R8, R11; contracts/figure-timeline.md `Catcher`) ---
+
+/// Where every unhit pitch is caught (world): the pitch at the catcher's glove depth. One pitch,
+/// so it never changes.
+pub fn catch_point() -> Vec3 {
+    let pitch = crate::app::new_pitch(0);
+    crate::app::carried_pitch_position(&pitch, 10 * crate::app::PITCH_WINDOW_END)
+}
+
+/// The glove's pocket, where a caught ball sits (world, for joints posed at an anchor).
+pub fn glove_pocket(joints: &[Transform; Joint::COUNT], side: Side) -> Vec3 {
+    joints[side.elbow().index()].transform_point(GLOVE_POCKET)
+}
+
+/// Solves an arm so its glove's pocket, not its hand, lands on `pocket` (figure-local). The
+/// pocket sits off the hand along the forearm, so the hand's target is corrected a few times.
+fn reach_with_glove(pose: &mut Pose, side: Side, pocket: Vec3, hint: Vec3) {
+    let mut hand = pocket;
+    for _ in 0..6 {
+        reach_with_arm(pose, side, hand, hint);
+        let reached = glove_pocket(&forward_kinematics(Transform::IDENTITY, pose), side);
+        hand += pocket - reached;
+    }
+    reach_with_arm(pose, side, hand, hint);
+}
+
+/// The crouch: low behind the plate, glove up with its pocket on the catch point.
+pub fn catcher_crouch() -> Pose {
+    static CROUCH: std::sync::OnceLock<Pose> = std::sync::OnceLock::new();
+    *CROUCH.get_or_init(|| {
+        let mut pose = Pose::REST;
+        pose.root = Vec3::new(0.0, -CATCHER_CROUCH_DROP, 0.0);
+        pose.feet = CATCHER_CROUCH_FEET;
+        pose.set(Joint::Spine, lean(CATCHER_CROUCH_LEAN_DEG));
+        pose.set(Joint::Neck, lean(-CATCHER_CROUCH_LEAN_DEG));
+        plant_feet(&mut pose);
+        let anchor = FigureKind::Catcher.anchor();
+        let catch = anchor.rotation.inverse() * (catch_point() - anchor.translation);
+        reach_with_glove(&mut pose, Side::Left, catch, GLOVE_ELBOW);
+        reach_with_arm(
+            &mut pose,
+            Side::Right,
+            CATCHER_BARE_HAND_CROUCH,
+            THROWING_ELBOW,
+        );
+        pose
+    })
+}
+
+/// Risen to watch a hit: standing, glove at the chest.
+pub fn catcher_risen() -> Pose {
+    let mut pose = Pose::REST;
+    pose.root = Vec3::new(0.0, -CATCHER_RISE_DROP, 0.0);
+    pose.feet = CATCHER_RISE_FEET;
+    plant_feet(&mut pose);
+    reach_from_spine(&mut pose, Side::Left, CATCHER_RISE_GLOVE, GLOVE_ELBOW);
+    reach_with_arm(
+        &mut pose,
+        Side::Right,
+        CATCHER_BARE_HAND_RISE,
+        THROWING_ELBOW,
+    );
+    pose
+}
+
+/// The catcher `rise` of the way (0 to 1, eased) from the crouch to risen, feet planted.
+pub fn catcher_pose(rise: f32) -> Pose {
+    if rise <= 0.0 {
+        return catcher_crouch();
+    }
+    let mut pose = Pose::lerp(&catcher_crouch(), &catcher_risen(), smoothstep(rise));
+    plant_feet(&mut pose);
+    pose
+}
+
+// --- Reactions and idle motion (research R11; contracts/figure-timeline.md) ---
+
+/// The signed turn (radians, about the vertical; positive toward the figure's left) from
+/// `facing` to `toward`, using only their horizontal parts, capped at `max`.
+pub fn reaction_turn(facing: Vec3, toward: Vec3, max: f32) -> f32 {
+    let (facing, toward) = (facing.xz(), toward.xz());
+    if facing.length_squared() < 1e-10 || toward.length_squared() < 1e-10 {
+        return 0.0;
+    }
+    // About +Y, Z turns toward X: the cross product's Y part is z1 x2 - x1 z2.
+    let cross = facing.y * toward.x - facing.x * toward.y;
+    cross.atan2(facing.dot(toward)).clamp(-max, max)
+}
+
+/// `anchor` turned toward the point `target` (world) by `share` of a turn capped at `max`,
+/// pivoting about the figure's pelvis so it turns in place.
+pub fn turned_toward(
+    anchor: Transform,
+    pose: &Pose,
+    target: Vec3,
+    max: f32,
+    share: f32,
+) -> Transform {
+    let pelvis = forward_kinematics(anchor, pose)[Joint::Pelvis.index()].translation;
+    let angle = reaction_turn(anchor.rotation * Vec3::Z, target - pelvis, max) * share;
+    let mut turned = anchor;
+    turned.rotate_around(pelvis, Quat::from_rotation_y(angle));
+    turned
+}
+
+/// Turns a joint by `angle` about the vertical, keeping its parent where it is.
+fn yaw_joint(pose: &mut Pose, joint: Joint, angle: f32) {
+    let parent = joint.parent().map_or(Quat::IDENTITY, |parent| {
+        forward_kinematics(Transform::IDENTITY, pose)[parent.index()].rotation
+    });
+    let local = parent.inverse() * Quat::from_rotation_y(angle) * parent * pose.rotation(joint);
+    pose.set(joint, local.normalize());
+}
+
+/// The batter's head and shoulders turned `share` of the way to watch the ball come down at
+/// `target` (world), at most `MAX_WATCH_TURN`. Arms, hands, and bat are on the spine, so they
+/// turn with the shoulders and stay on the bat.
+pub fn watch_ball(pose: &mut Pose, anchor: Transform, target: Vec3, share: f32) {
+    let joints = forward_kinematics(anchor, pose);
+    let head = joints[Joint::Neck.index()];
+    let angle = reaction_turn(
+        head.rotation * Vec3::Z,
+        target - head.translation,
+        MAX_WATCH_TURN,
+    ) * share;
+    yaw_joint(pose, Joint::Spine, angle * WATCH_SPINE_SHARE);
+    yaw_joint(pose, Joint::Neck, angle * (1.0 - WATCH_SPINE_SHARE));
+}
+
+/// The idle breathing bob's height `idle_steps` rule steps after a figure settles; it starts
+/// from zero so it never jumps.
+pub fn idle_bob(idle_steps: f32) -> f32 {
+    let seconds = idle_steps / crate::app::FIXED_UPDATE_HZ as f32;
+    IDLE_BOB_AMPLITUDE * (std::f32::consts::TAU * IDLE_BOB_HZ * seconds).sin()
+}
+
+/// `pose` raised by `bob` with the feet re-planted. Hands on the spine (the bat, the glove)
+/// rise with it.
+fn bobbed(mut pose: Pose, bob: f32) -> Pose {
+    if bob == 0.0 {
+        return pose;
+    }
+    pose.root.y += bob;
+    plant_feet(&mut pose);
+    pose
 }
 
 /// On the mound, facing home (-Z), placed so the throwing hand at the release keyframe is
@@ -1465,6 +1659,8 @@ pub struct FigurePoses {
     pub figures: [FigurePose; FigureKind::COUNT],
     /// Where the ball is drawn while the pitcher holds it (glove, then throwing hand).
     pub pitcher_ball: Vec3,
+    /// The catcher's glove pocket, where a caught ball is drawn.
+    pub catcher_ball: Vec3,
     /// The batter's swing, from the press until the next pre-pitch pause.
     pub swing: Option<BatterSwing>,
 }
@@ -1476,12 +1672,120 @@ impl Default for FigurePoses {
             pose: kind.starting_pose(),
         });
         let pitcher = figures[FigureKind::Pitcher.index()];
+        let catcher = figures[FigureKind::Catcher.index()];
         Self {
             figures,
             pitcher_ball: pitcher_ball_position(pitcher.anchor, &pitcher.pose, 0.0),
+            catcher_ball: glove_pocket(
+                &forward_kinematics(catcher.anchor, &catcher.pose),
+                Side::Left,
+            ),
             swing: None,
         }
     }
+}
+
+/// What the figures follow this frame besides the app's cues.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct FigureInputs {
+    /// The rule clock's step.
+    pub step: u64,
+    /// The batter's load control.
+    pub load: BatterLoad,
+    /// Where the current pitch's hit comes down (world), if the bat met it.
+    pub hit_landing: Option<Vec3>,
+    /// Reduced motion is in effect: no idle bob and no reactions (FR-014).
+    pub reduced_motion: bool,
+}
+
+/// Every figure's pose for this frame: a pure function of the cues, the inputs, and the swing
+/// already shown in `previous`, so it freezes with the rule clock and can be tested without
+/// rendering. The windup, the load pose, the swing, and the catch play whatever the motion
+/// setting; the idle bob and the reactions to a hit only without reduced motion (research R11).
+pub fn pose_figures(
+    previous: &FigurePoses,
+    cues: &FigureCues,
+    inputs: &FigureInputs,
+) -> FigurePoses {
+    let mut next = previous.clone();
+    let step = inputs.step;
+    let pause = cues
+        .pause_started_step
+        .map_or(0.0, |started| step.saturating_sub(started) as f32);
+    let lively = !inputs.reduced_motion;
+
+    // An accepted swing shows from the first frame drawn after the press: the rules resolve it
+    // earlier in the same frame and publish the cue (FR-009). It holds until the cue clears at
+    // the next pre-pitch pause.
+    next.swing = cues.contact.map(|cue| match previous.swing {
+        Some(swing) if swing.cue == cue => BatterSwing {
+            since_press: step.saturating_sub(cue.step),
+            since: step.saturating_sub(cue.meet_step),
+            ..swing
+        },
+        _ => BatterSwing::new(cue, step),
+    });
+    // Reactions start when the bat meets a hit ball: where it comes down, and steps since.
+    let reaction = inputs
+        .hit_landing
+        .zip(next.swing)
+        .filter(|_| lively)
+        .map(|(landing, swing)| (landing, swing.since as f32));
+    let react_share = |delay: f32| {
+        reaction.map_or(0.0, |(_, since)| {
+            smoothstep((since - delay) / REACTION_TURN_STEPS as f32)
+        })
+    };
+
+    // The pitcher: the windup and release, then the fielding stance; turns to follow a hit.
+    let settled = (RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS) as f32;
+    let mut pose = pitcher_pose(pause);
+    if lively && pause >= settled {
+        pose = bobbed(pose, idle_bob(pause - settled));
+    }
+    let mut anchor = pitcher_anchor();
+    if let Some((landing, _)) = reaction {
+        anchor = turned_toward(anchor, &pose, landing, MAX_REACTION_TURN, react_share(0.0));
+    }
+    next.pitcher_ball = pitcher_ball_position(anchor, &pose, pause);
+    next.figures[FigureKind::Pitcher.index()] = FigurePose { anchor, pose };
+
+    // The batter: the stance and the load, or the swing; watches a hit after the follow-through.
+    let anchor = FigureKind::Batter.anchor();
+    let pose = match next.swing {
+        Some(swing) => {
+            let mut pose = swing.pose();
+            let finish = BATTER_FOLLOW_THROUGH_STEPS as f32;
+            let finished = swing.since as f32 - finish;
+            if lively && finished >= 0.0 {
+                pose = bobbed(pose, idle_bob(finished));
+                if let Some((landing, _)) = reaction {
+                    watch_ball(&mut pose, anchor, landing, react_share(finish));
+                }
+            }
+            pose
+        }
+        None if lively && inputs.load == BatterLoad::Stance => {
+            bobbed(batter_pose(inputs.load), idle_bob(pause))
+        }
+        None => batter_pose(inputs.load),
+    };
+    next.figures[FigureKind::Batter.index()] = FigurePose { anchor, pose };
+
+    // The catcher: crouched with the glove on the catch point; rises and turns to watch a hit.
+    let rise = react_share(0.0);
+    let mut pose = catcher_pose(rise);
+    if lively {
+        pose = bobbed(pose, idle_bob(pause));
+    }
+    let mut anchor = FigureKind::Catcher.anchor();
+    if let Some((landing, _)) = reaction {
+        anchor = turned_toward(anchor, &pose, landing, MAX_REACTION_TURN, rise);
+    }
+    next.catcher_ball = glove_pocket(&forward_kinematics(anchor, &pose), Side::Left);
+    next.figures[FigureKind::Catcher.index()] = FigurePose { anchor, pose };
+
+    next
 }
 
 /// Steps into the current pre-pitch pause, counting on through the pitch and its result; 0
@@ -1522,6 +1826,9 @@ impl Plugin for FiguresPlugin {
         app.init_resource::<RuleClock>();
         app.init_resource::<LoadControl>();
         app.init_resource::<BatterLoadTracker>();
+        app.init_resource::<PresentationSnapshot>();
+        app.init_resource::<PlayerSettings>();
+        app.init_resource::<SystemMotionPreference>();
         app.add_systems(
             Update,
             (update_figure_poses, apply_figure_poses, update_swing_streak)
@@ -1735,40 +2042,37 @@ fn spawn_figure(
 }
 
 /// Works out every figure's pose for this frame from the rule clock and the app's cues.
+#[allow(clippy::too_many_arguments)]
 fn update_figure_poses(
     cues: Res<FigureCues>,
     clock: Res<RuleClock>,
     load: Res<LoadControl>,
+    snapshot: Res<PresentationSnapshot>,
+    settings: Res<PlayerSettings>,
+    system_motion: Res<SystemMotionPreference>,
     mut load_tracker: ResMut<BatterLoadTracker>,
     mut poses: ResMut<FigurePoses>,
 ) {
-    let mut next = poses.clone();
-    let step = pause_step(&cues, &clock);
-
-    let pitcher = &mut next.figures[FigureKind::Pitcher.index()];
-    pitcher.anchor = pitcher_anchor();
-    pitcher.pose = pitcher_pose(step);
-    next.pitcher_ball = pitcher_ball_position(pitcher.anchor, &pitcher.pose, step);
-
-    // An accepted swing shows from the first frame drawn after the press: the rules resolve it
-    // earlier in the same frame and publish the cue (FR-009). It holds until the cue clears at
-    // the next pre-pitch pause.
-    let load = load_tracker.update(load.started_step(), clock.step());
-    next.swing = cues.contact.map(|cue| match poses.swing {
-        Some(swing) if swing.cue == cue => BatterSwing {
-            since_press: clock.step().saturating_sub(cue.step),
-            since: clock.step().saturating_sub(cue.meet_step),
-            ..swing
-        },
-        _ => BatterSwing::new(cue, clock.step()),
-    });
-    let batter = &mut next.figures[FigureKind::Batter.index()];
-    batter.anchor = FigureKind::Batter.anchor();
-    batter.pose = next
-        .swing
-        .map_or_else(|| batter_pose(load), |swing| swing.pose());
-
+    let inputs = FigureInputs {
+        step: clock.step(),
+        load: load_tracker.update(load.started_step(), clock.step()),
+        hit_landing: hit_landing(&cues, &snapshot),
+        reduced_motion: settings.effective_reduced_motion(system_motion.prefers_reduced_motion),
+    };
+    let next = pose_figures(&poses, &cues, &inputs);
     poses.set_if_neq(next);
+}
+
+/// Where the current pitch's hit comes down (world), if the bat met it: its scored landing, or
+/// straight out to center if it has none.
+fn hit_landing(cues: &FigureCues, snapshot: &PresentationSnapshot) -> Option<Vec3> {
+    cues.contact
+        .filter(|cue| cue.kind == ContactKind::Contact)?;
+    let landing = snapshot
+        .last_result
+        .and_then(|result| result.landing)
+        .map_or(Vec3::Z * 400.0, |landing| landing - CONTACT_ORIGIN_FEET);
+    Some(flight_scene_position(landing))
 }
 
 /// Writes each figure's anchor and joint transforms from its pose.
@@ -2659,6 +2963,12 @@ mod tests {
         *query.single(app.world()).expect("one streak") != Visibility::Hidden
     }
 
+    fn reduce_motion(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<crate::platform::persistence::PlayerSettings>()
+            .reduced_motion = Some(true);
+    }
+
     fn step_and_draw(app: &mut App, steps: u64) {
         for _ in 0..steps {
             app.world_mut().run_schedule(FixedUpdate);
@@ -2670,6 +2980,8 @@ mod tests {
     fn the_drawn_batter_snaps_to_its_contact_pose_and_follows_through() {
         use crate::game::state::RoundState;
         let mut app = app_with_figures();
+        // Reduced motion keeps the finish still; watching the hit is checked with the reactions.
+        reduce_motion(&mut app);
         let contact_step = PITCH_IDEAL_CONTACT_STEP - 6;
         swing_in(&mut app, contact_step);
         let contact = batter_contact_pose(pitched_ball(contact_step));
@@ -2743,5 +3055,288 @@ mod tests {
         assert_eq!(streak_alpha(0), STREAK_COLOR.alpha());
         assert!(streak_alpha(4) < streak_alpha(3) && streak_alpha(4) > 0.0);
         assert_eq!(streak_alpha(SWING_STREAK_STEPS), 0.0);
+    }
+
+    // --- T030: the catcher, reactions, and reduced motion ---
+
+    #[test]
+    fn the_catcher_crouches_with_its_glove_behind_the_deepest_contact() {
+        let anchor = FigureKind::Catcher.anchor();
+        let crouch = catcher_crouch();
+        assert_limbs_reach(FigureKind::Catcher, &crouch, "crouch");
+        let joints = forward_kinematics(anchor, &crouch);
+        let pocket = glove_pocket(&joints, Side::Left);
+        let deepest = pitched_ball(PITCH_WINDOW_END);
+        assert!(
+            pocket.z < -2.60 && pocket.z < deepest.z,
+            "glove at {pocket}"
+        );
+        assert!(
+            near(pocket, catch_point(), 0.01),
+            "the pocket {pocket} is on the catch point {}",
+            catch_point()
+        );
+        assert!((catch_point().z - crate::app::CATCHER_GLOVE_DEPTH).abs() < EPSILON);
+        let pelvis = joints[Joint::Pelvis.index()].translation;
+        assert!(pelvis.x.abs() < EPSILON, "on the pitch line");
+        assert!((pelvis.z - CATCHER_PELVIS_DEPTH).abs() < EPSILON);
+        assert!(pelvis.y < PELVIS_HEIGHT - 0.4, "low in the crouch");
+        let head = joints[Joint::Neck.index()].transform_point(HEAD_CENTER);
+        assert!(
+            head.z < pocket.z,
+            "the glove is held out in front of the face"
+        );
+        for rise in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            assert_limbs_reach(
+                FigureKind::Catcher,
+                &catcher_pose(rise),
+                &format!("rise {rise}"),
+            );
+        }
+        let risen = forward_kinematics(anchor, &catcher_risen())[Joint::Pelvis.index()];
+        assert!(
+            risen.translation.y > pelvis.y + 0.4,
+            "stands up to watch a hit"
+        );
+    }
+
+    #[test]
+    fn reaction_turns_point_the_right_way_and_stop_at_the_cap() {
+        let turn_of = |degrees: f32| Quat::from_rotation_y(degrees.to_radians()) * Vec3::Z;
+        for degrees in [-170.0_f32, -90.0, -30.0, 0.0, 30.0, 90.0, 170.0] {
+            let angle = reaction_turn(Vec3::Z, turn_of(degrees), PI);
+            assert!((angle.to_degrees() - degrees).abs() < 1e-3, "{degrees}°");
+            let capped = reaction_turn(Vec3::Z, turn_of(degrees), MAX_REACTION_TURN);
+            assert!(capped.abs() <= MAX_REACTION_TURN + EPSILON);
+        }
+        assert_eq!(
+            reaction_turn(Vec3::Z, Vec3::Y, PI),
+            0.0,
+            "no horizontal direction"
+        );
+    }
+
+    /// A ball coming down `feet` from home at `spray_deg` (positive toward +X), in the scene.
+    fn landing_at(spray_deg: f32, feet: f32) -> Vec3 {
+        let spray = spray_deg.to_radians();
+        crate::presentation::animation::flight_scene_position(
+            Vec3::new(spray.sin(), 0.0, spray.cos()) * feet - CONTACT_ORIGIN_FEET,
+        )
+    }
+
+    /// Cues for an ideal hit pressed at `press` in a pre-pitch pause that began at step 0.
+    fn hit_cues(press: u64) -> FigureCues {
+        FigureCues {
+            pause_started_step: Some(0),
+            release_step: Some(RELEASE_STEP),
+            contact: Some(ContactCue {
+                step: press,
+                meet_step: press,
+                point: pitched_ball(PITCH_IDEAL_CONTACT_STEP),
+                kind: ContactKind::Contact,
+            }),
+        }
+    }
+
+    /// Poses every frame from the press to `step`, as the drawing does.
+    fn posed_through(cues: &FigureCues, inputs: FigureInputs, from: u64) -> FigurePoses {
+        let mut poses = FigurePoses::default();
+        for step in from..=inputs.step {
+            poses = pose_figures(&poses, cues, &FigureInputs { step, ..inputs });
+        }
+        poses
+    }
+
+    fn facing_change(poses: &FigurePoses, kind: FigureKind) -> f32 {
+        let base = kind.anchor().rotation * Vec3::Z;
+        let now = poses.get(kind).anchor.rotation * Vec3::Z;
+        reaction_turn(base, now, PI).abs()
+    }
+
+    #[test]
+    fn after_a_hit_the_pitcher_turns_at_most_150_degrees_and_the_others_react() {
+        let press = RELEASE_STEP + PITCH_IDEAL_CONTACT_STEP;
+        let cues = hit_cues(press);
+        let done = press + BATTER_FOLLOW_THROUGH_STEPS + 2 * REACTION_TURN_STEPS;
+        for spray in [-50.0_f32, -30.0, 0.0, 30.0, 50.0] {
+            for feet in [60.0, 150.0, 400.0] {
+                let landing = landing_at(spray, feet);
+                let inputs = FigureInputs {
+                    step: done,
+                    hit_landing: Some(landing),
+                    ..default()
+                };
+                let poses = posed_through(&cues, inputs, press);
+                let context = format!("{spray}° {feet} ft");
+                let pitcher_turn = facing_change(&poses, FigureKind::Pitcher);
+                assert!(
+                    pitcher_turn <= MAX_REACTION_TURN + EPSILON,
+                    "{context}: the pitcher turns {}°",
+                    pitcher_turn.to_degrees()
+                );
+                if feet > crate::app::PITCHING_DISTANCE_FEET {
+                    assert!(
+                        pitcher_turn > 0.5,
+                        "{context}: the pitcher turns to follow it"
+                    );
+                } else if spray == 0.0 {
+                    assert!(
+                        pitcher_turn < 15.0_f32.to_radians(),
+                        "{context}: already about facing a ball in front"
+                    );
+                }
+                let pitcher = poses.get(FigureKind::Pitcher);
+                let pelvis = forward_kinematics(pitcher.anchor, &pitcher.pose)
+                    [Joint::Pelvis.index()]
+                .translation;
+                let before = forward_kinematics(pitcher_anchor(), &pitcher.pose)
+                    [Joint::Pelvis.index()]
+                .translation;
+                assert!(near(pelvis, before, 1e-3), "{context}: turns in place");
+
+                let catcher = poses.get(FigureKind::Catcher);
+                assert_limbs_reach(FigureKind::Catcher, &catcher.pose, &context);
+                let risen = forward_kinematics(catcher.anchor, &catcher.pose);
+                assert!(
+                    risen[Joint::Pelvis.index()].translation.y
+                        > forward_kinematics(catcher.anchor, &catcher_crouch())
+                            [Joint::Pelvis.index()]
+                        .translation
+                        .y + 0.3,
+                    "{context}: the catcher rises"
+                );
+
+                let batter = poses.get(FigureKind::Batter);
+                assert_limbs_reach(FigureKind::Batter, &batter.pose, &context);
+                let finish = poses.swing.unwrap().pose();
+                let head_gap = |pose: &Pose| {
+                    let head = forward_kinematics(batter.anchor, pose)[Joint::Neck.index()];
+                    reaction_turn(head.rotation * Vec3::Z, landing - head.translation, PI).abs()
+                };
+                assert!(
+                    head_gap(&batter.pose) < head_gap(&finish) - 0.05 || head_gap(&finish) < 0.05,
+                    "{context}: the batter turns to watch it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_drops_the_bob_and_reactions_but_keeps_the_timing_motion() {
+        let calm = |step, load, hit_landing| FigureInputs {
+            step,
+            load,
+            hit_landing,
+            reduced_motion: true,
+        };
+        let lively = |inputs: FigureInputs| FigureInputs {
+            reduced_motion: false,
+            ..inputs
+        };
+        let cues = FigureCues {
+            pause_started_step: Some(0),
+            release_step: Some(RELEASE_STEP),
+            contact: None,
+        };
+
+        // The windup and release play in full either way, the same every pitch.
+        for step in 0..=RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS {
+            for inputs in [
+                calm(step, BatterLoad::Stance, None),
+                lively(calm(step, BatterLoad::Stance, None)),
+            ] {
+                let poses = pose_figures(&FigurePoses::default(), &cues, &inputs);
+                assert_eq!(
+                    poses.get(FigureKind::Pitcher).pose,
+                    pitcher_pose(step as f32)
+                );
+                assert_eq!(poses.get(FigureKind::Pitcher).anchor, pitcher_anchor());
+            }
+        }
+
+        // The load pose follows the gauge either way.
+        for held in [
+            0,
+            20,
+            LOAD_FULL_STEPS,
+            LOAD_FULL_STEPS + LOAD_HOLD_STEPS + 5,
+        ] {
+            let load = BatterLoad::Held { held };
+            for inputs in [calm(160, load, None), lively(calm(160, load, None))] {
+                let poses = pose_figures(&FigurePoses::default(), &cues, &inputs);
+                assert_eq!(poses.get(FigureKind::Batter).pose, batter_load_pose(held));
+            }
+        }
+
+        // The idle bob: only with motion.
+        let idle = (0.5 / IDLE_BOB_HZ * crate::app::FIXED_UPDATE_HZ as f32 * 0.5) as u64;
+        let still = pose_figures(
+            &FigurePoses::default(),
+            &cues,
+            &calm(idle, BatterLoad::Stance, None),
+        );
+        assert_eq!(still.get(FigureKind::Batter).pose, batter_stance());
+        assert_eq!(still.get(FigureKind::Catcher).pose, catcher_crouch());
+        assert!(
+            near(still.catcher_ball, catch_point(), 0.01),
+            "the catch is still there"
+        );
+        let bobbing = pose_figures(
+            &FigurePoses::default(),
+            &cues,
+            &lively(calm(idle, BatterLoad::Stance, None)),
+        );
+        for kind in [FigureKind::Batter, FigureKind::Catcher] {
+            let rise = bobbing.get(kind).pose.root.y - still.get(kind).pose.root.y;
+            assert!(
+                (rise - IDLE_BOB_AMPLITUDE).abs() < 1e-4,
+                "{kind:?} bobs {rise} at the top of the breath"
+            );
+            assert_limbs_reach(kind, &bobbing.get(kind).pose, "bobbing");
+        }
+        assert!(
+            near(
+                bobbing.catcher_ball,
+                catch_point(),
+                IDLE_BOB_AMPLITUDE + 0.01
+            ),
+            "the glove barely moves"
+        );
+
+        // A hit: the swing plays either way; the reactions only with motion.
+        let press = RELEASE_STEP + PITCH_IDEAL_CONTACT_STEP;
+        let cues = hit_cues(press);
+        let landing = Some(landing_at(20.0, 300.0));
+        let done = press + BATTER_FOLLOW_THROUGH_STEPS + 2 * REACTION_TURN_STEPS;
+        let at_press = pose_figures(
+            &FigurePoses::default(),
+            &cues,
+            &calm(press, BatterLoad::Stance, landing),
+        );
+        let contact = batter_contact_pose(pitched_ball(PITCH_IDEAL_CONTACT_STEP));
+        assert_eq!(at_press.get(FigureKind::Batter).pose, contact.pose);
+        let still = posed_through(&cues, calm(done, BatterLoad::Stance, landing), press);
+        assert_eq!(still.get(FigureKind::Pitcher).anchor, pitcher_anchor());
+        assert_eq!(
+            still.get(FigureKind::Catcher).anchor,
+            FigureKind::Catcher.anchor()
+        );
+        assert_eq!(still.get(FigureKind::Catcher).pose, catcher_crouch());
+        assert_eq!(
+            still.get(FigureKind::Batter).pose,
+            batter_follow_through(&contact, (done - press) as f32),
+            "the finish holds"
+        );
+        let moving = posed_through(
+            &cues,
+            lively(calm(done, BatterLoad::Stance, landing)),
+            press,
+        );
+        assert!(facing_change(&moving, FigureKind::Pitcher) > 0.5);
+        assert!(facing_change(&moving, FigureKind::Catcher) > 0.01);
+        assert_ne!(
+            moving.get(FigureKind::Batter).pose,
+            still.get(FigureKind::Batter).pose
+        );
     }
 }

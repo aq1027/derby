@@ -2,9 +2,9 @@ use bevy::audio::Volume;
 use bevy::prelude::*;
 
 use crate::app::{
-    BallPresentation, FigureCues, FlightReplay, GameAssets, GameRulesSet, Initialization, Outcome,
-    PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot, SCENE_UNITS_PER_FOOT,
-    SwingLogEntry,
+    BallPresentation, CATCHER_GLOVE_DEPTH, FigureCues, FlightReplay, GameAssets, GameRulesSet,
+    Initialization, Outcome, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot,
+    SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
@@ -513,9 +513,14 @@ fn animate_ball_visual(
         Err(_) => return,
     };
     // Before the release the ball is in the pitcher's glove, then the throwing hand
-    // (contracts/figure-timeline.md); at the release the rules take it from the hand.
+    // (contracts/figure-timeline.md); at the release the rules take it from the hand. An unhit
+    // pitch held at the glove depth is drawn in the catcher's glove, which it moves with
+    // (contracts/contact-display.md `Unhit pitches`).
     let ball_position = match (*ball, figures) {
         (BallPresentation::Waiting, Some(figures)) => figures.pitcher_ball,
+        (BallPresentation::Pitch { position }, Some(figures)) if is_caught(position) => {
+            figures.catcher_ball
+        }
         (ball, _) => ball_scene_position(ball),
     };
     ball_transform.translation = ball_position;
@@ -523,6 +528,11 @@ fn animate_ball_visual(
     if let Ok(mut shadow_transform) = shadow_query.single_mut() {
         shadow_transform.translation = Vec3::new(ball_position.x, SHADOW_HEIGHT, ball_position.z);
     }
+}
+
+/// Whether a pitched ball has reached the catcher's glove, where the app holds it.
+pub fn is_caught(position: Vec3) -> bool {
+    position.z <= CATCHER_GLOVE_DEPTH + 1e-4
 }
 
 pub fn ball_scene_position(ball: BallPresentation) -> Vec3 {
@@ -1113,6 +1123,55 @@ mod tests {
             Visibility::Hidden,
             "hidden on the next pitch"
         );
+    }
+
+    // --- Spec 004 T033: a caught ball is drawn in the catcher's glove ---
+
+    #[test]
+    fn a_caught_pitch_is_drawn_in_the_catchers_glove_until_the_next_pause() {
+        use super::{BallVisual, is_caught};
+        use crate::presentation::figures::{FigurePoses, FiguresPlugin, catch_point};
+        let mut app = build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin)
+            .add_systems(Startup, super::spawn_ball_visual)
+            .add_systems(
+                Update,
+                super::animate_ball_visual.after(crate::presentation::figures::FigurePoseSet),
+            );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let drawn = |app: &mut App| {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<&Transform, With<BallVisual>>();
+            query.single(app.world()).unwrap().translation
+        };
+        let state = |app: &App| app.world().resource::<crate::app::Initialization>().state();
+        while state(&app) != RoundState::Result {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        let mut caught_frames = 0;
+        while state(&app) == RoundState::Result {
+            if let BallPresentation::Pitch { position } =
+                *app.world().resource::<BallPresentation>()
+                && is_caught(position)
+            {
+                let pocket = app.world().resource::<FigurePoses>().catcher_ball;
+                assert_eq!(drawn(&mut app), pocket, "drawn in the glove");
+                assert!((pocket - catch_point()).length() < 0.02, "{pocket}");
+                caught_frames += 1;
+            }
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert!(caught_frames > 10, "held in the glove through the result");
+        let pitcher_ball = app.world().resource::<FigurePoses>().pitcher_ball;
+        assert_eq!(drawn(&mut app), pitcher_ball, "back in the pitcher's glove");
     }
 
     // --- Spec 004 T027: the contact flash plays at the contact point ---

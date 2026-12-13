@@ -1883,4 +1883,54 @@ mod tests {
         }
         assert_eq!(ball(&app), BallPresentation::Pitch { position });
     }
+
+    // --- Spec 004 T031: the catch ---
+
+    #[test]
+    fn an_unhit_pitch_is_held_in_the_glove_until_the_next_pause_and_never_hit() {
+        for swung in [true, false] {
+            let context = if swung { "swung miss" } else { "no swing" };
+            let mut app = started_app();
+            if swung {
+                swing_at(&mut app, 20);
+            } else {
+                play_pitch(&mut app, false);
+            }
+            let results = snapshot(&app).results_recorded();
+            let mut caught = None;
+            while state(&app) == RoundState::Result {
+                let BallPresentation::Pitch { position } = ball(&app) else {
+                    panic!("{context}: the ball stays on screen until the next pause");
+                };
+                if position.z <= CATCHER_GLOVE_DEPTH + 1e-4 {
+                    match caught {
+                        None => caught = Some(position),
+                        Some(held) => assert_eq!(position, held, "{context}: held still"),
+                    }
+                    // A swing at the caught ball does nothing: the rules take no swing now.
+                    let now = step(&app);
+                    app.world_mut().write_message(SwingRequested {
+                        fixed_step: now,
+                        load_started_step: None,
+                    });
+                    app.update();
+                    assert_eq!(snapshot(&app).results_recorded(), results, "{context}");
+                    assert_eq!(
+                        ball(&app),
+                        BallPresentation::Pitch { position },
+                        "{context}"
+                    );
+                }
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert!(caught.is_some(), "{context}: caught before the next pause");
+            assert_eq!(state(&app), RoundState::Ready, "{context}");
+            assert_eq!(
+                ball(&app),
+                BallPresentation::Waiting,
+                "{context}: released on the step the next pause begins"
+            );
+            assert_fresh_pause(&app, context);
+        }
+    }
 }
