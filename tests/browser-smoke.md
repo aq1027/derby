@@ -548,3 +548,43 @@ Quickstart steps 1 to 3 in `specs/005-plate-view-camera/quickstart.md`.
       the ideal moment: `FULL`, and the timing reads at least as well as from the side.
 - [x] Swing far too early and far too late, and let one pitch go: the bat misses, and the ball passes
       the plate and leaves the bottom of the screen without filling it.
+
+## Spec 005 Performance: Frame Rate, Swing Latency, and Camera Switch (T034) - accepted with a known first-use stall
+
+Recorded 2026-12-13 by the project owner with `tests/t062-perf-console.js`, on the build at commit
+`9d498cf` (game code unchanged since), served locally with `trunk serve`, during rounds in Retro
+Arcade. Chrome 159 on Windows 10, viewport 1365x945, device pixel ratio 1, screen 1920x1080. The
+display ran at 60 Hz.
+
+Three runs in the same session:
+
+1. 15:54, an old copy of the script (before spec 003's jitter allowance; no camera tracking): plate
+   view only, 50.0 s, 59.78 FPS, p50 16.7 ms, p95 16.8 ms. Its frame-rate **Fail** (61.5% at 16.7 ms
+   or less) is that copy's threshold, as in spec 004 T041, not the game. Swing latency: 10 Space and 1
+   click, drawn p50 26.9 ms, but one input took **214.1 ms**. No camera switch was recorded.
+2. 15:56, a fresh copy (`spec 005 T034`), in the same tab, plate view only: 49.2 s, 60.00 FPS, p95
+   16.8 ms, longest frame 17.0 ms, none over 25 ms. Swing latency: 10 Space and 1 click, drawn p50
+   21.1 ms, max 34.4 ms. Pass. No camera switch was recorded.
+3. 15:58, a fresh copy, right after a page reload, in both views, with camera switches. This is the
+   run of record:
+
+| Check | Result | Measurement |
+|-------|--------|-------------|
+| Frame rate, plate view (SC-005) | Pass | 23.0 s; 59.74 FPS, p50 16.7 ms, p95 16.8 ms, 99.9% of frames 17.5 ms or less; 1 frame over 25 ms (116.5 ms) |
+| Frame rate, side view (SC-005) | Pass | 38.7 s; 59.84 FPS, p50 16.7 ms, p95 16.8 ms, 100.0% of frames 17.5 ms or less; 1 frame over 25 ms (116.7 ms) |
+| Swing input to drawn frame, plate view (SC-005) | Accepted, 1 over budget | 1 Space, 5 clicks; next frame p50 9.8 ms, max 13.0 ms; drawn p50 29.3 ms, max **126.3 ms** (a click at 8.8 s) |
+| Swing input to drawn frame, side view (SC-005) | Accepted, 1 over budget | 9 Space, 1 click; next frame p50 9.4 ms, max 16.5 ms; drawn p50 28.8 ms, max **121.2 ms** (Space at 22.6 s) |
+| Camera switch, input to visible (SC-006, 100 ms) | 4 of 5 pass | Settings row by mouse: plate -> side **143.1 ms** (the first switch), side -> plate 45.4 ms; C key: 39.8, 37.5, and 42.1 ms. No hitch in the second after any switch (longest frame 16.8 ms) |
+
+Every input that went over budget was read on the next frame (16.5 ms or less) and then waited on a
+single frame of about 117 ms. Each stall happened once after the page load and did not come back in
+the warm run 2. Likely cause: Bevy builds separate mesh shaders for perspective and orthographic
+cameras (`MeshPipelineKey::VIEW_PROJECTION_*` in bevy_pbr 0.20.1), and WebGL2 compiles them on the
+frame they are first needed. The plate view is now the default, so the side view's shaders are built
+on the first switch to it (the 143 ms switch, very likely the 126 ms click at 8.8 s too). Pieces
+hidden until a hit (the landing marker, the bat streak) are built on the first hit (the 121 ms swing,
+the first hit of the session). This was not confirmed by a profile.
+
+**Owner decision (2026-12-13)**: accept the once-per-load stall and record it; no fix in spec 005.
+Possible follow-up: draw every piece once from both camera types behind the loading screen, so the
+shaders exist before play. Partially restyled frame seen by eye: not recorded.
