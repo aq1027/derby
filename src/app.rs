@@ -529,7 +529,8 @@ pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
 );
 pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
 
-fn new_pitch(id: u64) -> Pitch {
+/// The round's pitch: the same constant path every time, released at `PITCH_RELEASE_POSITION`.
+pub fn new_pitch(id: u64) -> Pitch {
     let seconds_to_plate = PITCH_IDEAL_CONTACT_STEP as f32 / FIXED_UPDATE_HZ as f32;
     let velocity = (PITCH_CONTACT_POSITION - PITCH_RELEASE_POSITION) / seconds_to_plate;
     Pitch::new(

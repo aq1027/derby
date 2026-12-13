@@ -89,15 +89,15 @@ step with the gauge, the bat is at the ball on every hit with no jump, and a mis
 
 ### Tests for User Story 2
 
-- [ ] T017 [P] [US2] Add contact-solver tests per contracts/figures.md: the bat point is within 0.14 of the pitched ball for all 31 window steps (SC-003); no lunge inside the ideal band; the bat angle caps at ±50° with the root offset making up the rest; early is a positive angle and late negative; a miss's square pose keeps the bat at least 1.0 from the ball (FR-011), in `src/presentation/figures.rs`
-- [ ] T018 [P] [US2] Add tests that the load pose's stage equals the `LoadState::from_held` phase for every held step from 0 to 130 (SC-004a), in `src/presentation/figures.rs`
+- [X] T017 [P] [US2] Add contact-solver tests per contracts/figures.md: the bat point is within 0.14 of the pitched ball for all 31 window steps (SC-003); no lunge inside the ideal band; the bat angle caps at ±50° with the root offset making up the rest; early is a positive angle and late negative; a miss's square pose keeps the bat at least 1.0 from the ball (FR-011), in `src/presentation/figures.rs`
+- [X] T018 [P] [US2] Add tests that the load pose's stage equals the `LoadState::from_held` phase for every held step from 0 to 130 (SC-004a), in `src/presentation/figures.rs`
 - [ ] T019 [P] [US2] Add contact-display tests per contracts/contact-display.md: `ContactCue.point` (data-model.md) equals `Pitch::position_at(contact_step)`; `display_offset_feet` (data-model.md `Flight display.display_offset_feet`) is shown in full at point 0 and is zero at `landing_index` (data-model.md `Flight display.landing_index`) for hits landing at or after `MIN_BLEND_POINTS`, and within the FR-010a allowance for earlier ones (data-model.md `Flight display.blend_end`); across all 31 contact steps and at least 200 seeds the blend adds at most 0.5 units to the shown ball's movement in any rule step (SC-003); a swung miss's ball carries on along the pitch (data-model.md `Unhit pitch carry-on`); spec 003's results are unchanged, in `src/app.rs`
-- [ ] T020 [P] [US2] Run the T001 golden test and spec 003's seeded replay test unchanged and confirm both pass (SC-005); do not edit their expectations, in `tests/round_flow.rs`
+- [X] T020 [P] [US2] Run the T001 golden test and spec 003's seeded replay test unchanged and confirm both pass (SC-005); do not edit their expectations, in `tests/round_flow.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T021 [US2] Add the batter's stance, coil, and sag keyframes and `batter_pose` for Stance and Load (data-model.md `BatterState` `Load.stage`), reading the input layer's load tracking (research R9), in `src/presentation/figures.rs`
-- [ ] T022 [US2] Implement `batter_contact_pose` (arc angle, contact along the barrel, natural stride, lunge and lean back; research R5) and the follow-through sampler, in `src/presentation/figures.rs`
+- [X] T021 [US2] Add the batter's stance, coil, and sag keyframes and `batter_pose` for Stance and Load (data-model.md `BatterState` `Load.stage`), reading the input layer's load tracking (research R9), in `src/presentation/figures.rs`
+- [X] T022 [US2] Implement `batter_contact_pose` (arc angle, contact along the barrel, natural stride, lunge and lean back; research R5) and the follow-through sampler, in `src/presentation/figures.rs`
 - [ ] T023 [US2] Drive the batter's state from `SwingRequested` and `FigureCues.contact` (data-model.md `BatterState`): contact pose on the first frame drawn after the press, follow-through over 18 steps, finish, in `src/presentation/figures.rs`
 - [ ] T024 [US2] Draw the swing streak: a fading translucent arc from -110° to the contact angle for 8 steps (research R6), in `src/presentation/figures.rs`
 - [ ] T025 [US2] Publish the contact in `FigureCues.contact` (data-model.md `ContactCue.step`, `ContactCue.point`, `ContactCue.kind`), compute `display_offset_feet`, `landing_index`, and `blend_end` (`MIN_BLEND_POINTS` a named constant) when a hit resolves, and replay the shown point (data-model.md `Flight display`), in `src/app.rs`

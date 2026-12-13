@@ -15,6 +15,8 @@ use std::f32::consts::PI;
 use bevy::prelude::*;
 
 use crate::app::{FigureCues, PITCH_CONTACT_POSITION, RuleClock};
+use crate::game::hitting::LoadState;
+use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
 
@@ -568,23 +570,67 @@ pub fn grip_bat(pose: &mut Pose) {
     }
 }
 
-/// The batter waiting: knees bent, feet apart along the pitch line, bat up over the back
-/// shoulder, head turned to the pitcher.
-pub fn batter_stance() -> Pose {
-    let mut pose = Pose::REST;
-    pose.root = Vec3::new(0.0, -0.08, 0.0);
-    pose.feet = [
-        Vec3::new(0.30, ANKLE_HEIGHT, 0.02),
-        Vec3::new(-0.30, ANKLE_HEIGHT, -0.02),
-    ];
-    pose.set(Joint::Pelvis, turn(-10.0));
-    pose.set(Joint::Spine, turn(-10.0) * lean(12.0));
-    pose.set(Joint::Neck, turn(75.0) * lean(-8.0));
-    pose.grip = Vec3::new(-0.12, 0.42, 0.14);
-    pose.set(Joint::Grip, aim_bat(Vec3::new(-0.25, 0.9, -0.35)));
+/// Re-plants the feet and puts both hands back on the bat, after a blend or a change to the
+/// body, so limbs never slide off their targets.
+fn settle_batter(mut pose: Pose) -> Pose {
     plant_feet(&mut pose);
     grip_bat(&mut pose);
     pose
+}
+
+/// The batter's stance, both feet down along the pitch line.
+const BATTER_STANCE_FEET: [Vec3; 2] = [
+    Vec3::new(0.30, ANKLE_HEIGHT, 0.02),
+    Vec3::new(-0.30, ANKLE_HEIGHT, -0.02),
+];
+/// The batter's head turn toward the pitcher, from the way its hips face.
+const BATTER_HEAD_TO_PITCHER: f32 = 55.0;
+
+/// One batter key pose for the stance and the load, by body placement and bat.
+struct BatterKey {
+    root: Vec3,
+    feet: [Vec3; 2],
+    /// Pelvis turn, the spine's turn on top of it, and the forward lean, in degrees.
+    pelvis_turn: f32,
+    spine_turn: f32,
+    lean: f32,
+    /// The knob, in the spine's frame.
+    grip: Vec3,
+    /// The bat's direction, in the spine's frame.
+    bat: Vec3,
+}
+
+impl BatterKey {
+    fn pose(&self) -> Pose {
+        let mut pose = Pose::REST;
+        pose.root = self.root;
+        pose.feet = self.feet;
+        pose.set(Joint::Pelvis, turn(self.pelvis_turn));
+        pose.set(Joint::Spine, turn(self.spine_turn) * lean(self.lean));
+        // The head keeps watching the pitcher however the body coils.
+        pose.set(
+            Joint::Neck,
+            turn(BATTER_HEAD_TO_PITCHER - self.pelvis_turn - self.spine_turn) * lean(-8.0),
+        );
+        pose.grip = self.grip;
+        pose.set(Joint::Grip, aim_bat(self.bat));
+        settle_batter(pose)
+    }
+}
+
+/// The batter waiting: knees bent, feet apart along the pitch line, bat up over the back
+/// shoulder, head turned to the pitcher.
+pub fn batter_stance() -> Pose {
+    BatterKey {
+        root: Vec3::new(0.0, -0.08, 0.0),
+        feet: BATTER_STANCE_FEET,
+        pelvis_turn: -10.0,
+        spine_turn: -10.0,
+        lean: 12.0,
+        grip: Vec3::new(-0.12, 0.42, 0.14),
+        bat: Vec3::new(-0.25, 0.9, -0.35),
+    }
+    .pose()
 }
 
 /// The pitcher's set: feet together, ball and glove at the chest.
@@ -806,6 +852,291 @@ pub fn pitcher_ball_position(anchor: Transform, pose: &Pose, pause_step: f32) ->
     }
 }
 
+// --- The batter's load (research R9; data-model.md `BatterState` Stance and Load) ---
+
+/// Share of the sag shown the moment the load goes stale, so the stage change shows on the
+/// gauge's own frame (SC-004a); the fade carries it the rest of the way.
+pub const STALE_SAG_AT_ONSET: f32 = 0.25;
+
+/// A full load: hands back, front knee lifted, shoulders turned in.
+pub fn batter_coil() -> Pose {
+    BatterKey {
+        root: Vec3::new(-0.06, -0.12, 0.0),
+        feet: [
+            Vec3::new(0.20, ANKLE_HEIGHT + 0.10, 0.04),
+            BATTER_STANCE_FEET[1],
+        ],
+        pelvis_turn: -25.0,
+        spine_turn: -20.0,
+        lean: 14.0,
+        grip: Vec3::new(-0.20, 0.46, 0.06),
+        bat: Vec3::new(-0.15, 0.9, -0.45),
+    }
+    .pose()
+}
+
+/// A stale load: knees straightened, hands dropped, shoulders open.
+pub fn batter_sag() -> Pose {
+    BatterKey {
+        root: Vec3::new(0.0, -0.03, 0.0),
+        feet: BATTER_STANCE_FEET,
+        pelvis_turn: -5.0,
+        spine_turn: 0.0,
+        lean: 8.0,
+        grip: Vec3::new(-0.06, 0.30, 0.18),
+        bat: Vec3::new(-0.35, 0.75, -0.25),
+    }
+    .pose()
+}
+
+/// The batter's key poses, built once.
+struct BatterKeys {
+    stance: Pose,
+    coil: Pose,
+    sag: Pose,
+}
+
+fn batter_keys() -> &'static BatterKeys {
+    static KEYS: std::sync::OnceLock<BatterKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| BatterKeys {
+        stance: batter_stance(),
+        coil: batter_coil(),
+        sag: batter_sag(),
+    })
+}
+
+/// The batter's pose after holding the load control for `held` rule steps: the same
+/// `LoadState::from_held` the gauge reads, so the pose changes stage on the gauge's frame.
+/// Building blends the stance into the coil, full holds the coil, and stale sags it.
+pub fn batter_load_pose(held: u64) -> Pose {
+    let keys = batter_keys();
+    match LoadState::from_held(held) {
+        LoadState::None => keys.stance,
+        LoadState::Building { fraction } => {
+            settle_batter(Pose::lerp(&keys.stance, &keys.coil, smoothstep(fraction)))
+        }
+        LoadState::Full => keys.coil,
+        LoadState::Stale { fade } => {
+            let sag = STALE_SAG_AT_ONSET + (1.0 - STALE_SAG_AT_ONSET) * smoothstep(fade);
+            settle_batter(Pose::lerp(&keys.coil, &keys.sag, sag))
+        }
+    }
+}
+
+/// What the batter's load control is doing this frame.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BatterLoad {
+    /// No load held.
+    #[default]
+    Stance,
+    /// The load held for `held` rule steps.
+    Held { held: u64 },
+    /// Let go `since` steps ago after holding it for `held` steps; easing back to the stance.
+    Released { held: u64, since: u64 },
+}
+
+/// The batter's pose for its load: the stance, the load pose, or the ease back to the stance
+/// over `LOAD_RELEASE_EASE_STEPS` after the load is let go.
+pub fn batter_pose(load: BatterLoad) -> Pose {
+    match load {
+        BatterLoad::Stance => batter_keys().stance,
+        BatterLoad::Held { held } => batter_load_pose(held),
+        BatterLoad::Released { held, since } => {
+            let back = since as f32 / LOAD_RELEASE_EASE_STEPS as f32;
+            settle_batter(Pose::lerp(
+                &batter_load_pose(held),
+                &batter_keys().stance,
+                smoothstep(back),
+            ))
+        }
+    }
+}
+
+/// Follows the input layer's load tracking (`LoadControl`, which the gauge reads too) and
+/// remembers a let-go load long enough to ease out of it.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BatterLoadTracker {
+    /// Steps the current load has been held, if one is.
+    held: Option<u64>,
+    /// The step a load was let go and how long it had been held.
+    released: Option<(u64, u64)>,
+}
+
+impl BatterLoadTracker {
+    /// The batter's load at rule step `step`, given the step the held load went down.
+    pub fn update(&mut self, started: Option<u64>, step: u64) -> BatterLoad {
+        if let Some(started) = started {
+            let held = step.saturating_sub(started);
+            self.held = Some(held);
+            self.released = None;
+            return BatterLoad::Held { held };
+        }
+        if let Some(held) = self.held.take() {
+            self.released = Some((step, held));
+        }
+        match self.released {
+            Some((at, held)) if step >= at && step - at < LOAD_RELEASE_EASE_STEPS => {
+                BatterLoad::Released {
+                    held,
+                    since: step - at,
+                }
+            }
+            _ => {
+                self.released = None;
+                BatterLoad::Stance
+            }
+        }
+    }
+}
+
+// --- The batter's swing (research R5, R6; data-model.md `BatterState` Swing) ---
+
+/// Share of the contact's depth (along the pitch line) the natural stride follows, within
+/// `NATURAL_STRIDE_MIN..=NATURAL_STRIDE_MAX`. None at the ideal contact, which stays square.
+pub const STRIDE_FOLLOW: f32 = 0.25;
+/// The pelvis drops this much in every swing, before any lunge drop.
+pub const SWING_ROOT_DROP: f32 = 0.10;
+/// Share of the body's turn taken by the pelvis; the spine turns the rest, so the shoulders face
+/// the bat.
+pub const PELVIS_TURN_SHARE: f32 = 0.4;
+/// The spine's forward lean through the swing, in degrees.
+pub const SWING_LEAN_DEG: f32 = 10.0;
+/// The head's downward tilt watching the bat meet the ball, in degrees.
+pub const SWING_HEAD_DOWN_DEG: f32 = 15.0;
+/// The front foot plants this far ahead of the pelvis on a stride or a lunge, and on a lean
+/// back the back foot sets as far behind it.
+pub const STRIDE_FOOT_LEAD: f32 = 0.35;
+/// Most the pelvis gets ahead of or behind a foot before the foot slides with it.
+pub const FOOT_MAX_LAG: f32 = 0.45;
+/// The body turns at most this far in the follow-through; the bat goes on round with the arms.
+pub const MAX_SWING_BODY_TURN: f32 = 90.0 * PI / 180.0;
+/// The knob stays within this angle of the chest's facing in the follow-through.
+pub const MAX_KNOB_LEAD: f32 = 30.0 * PI / 180.0;
+/// The bat's rise above level at the finish: up over the front shoulder.
+pub const FINISH_BAT_TILT: f32 = 40.0 * PI / 180.0;
+/// The hands rise this much from contact to the finish.
+pub const FINISH_GRIP_RISE: f32 = 0.18;
+
+/// The batter at the moment the bat meets the ball (or swings square on a miss).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactPose {
+    pub pose: Pose,
+    /// The bat's heading round the batter from square: positive toward the pull side (early
+    /// contact), negative late. Within `±MAX_BAT_ANGLE`.
+    pub bat_angle: f32,
+    /// The bat's tilt above level at contact; negative is down.
+    pub bat_tilt: f32,
+}
+
+/// The natural stride for a contact `depth` along the pitch line from the batter's anchor.
+fn natural_stride(depth: f32) -> f32 {
+    (STRIDE_FOLLOW * depth).clamp(NATURAL_STRIDE_MIN, NATURAL_STRIDE_MAX)
+}
+
+/// Feet for a pelvis `along` the pitch line from its rest place: each stays in the stance
+/// unless the pelvis gets more than `FOOT_MAX_LAG` from it; the front foot plants ahead on a
+/// stride and the back foot sets behind on a lean back.
+fn swing_feet(along: f32) -> [Vec3; 2] {
+    let [front, back] = BATTER_STANCE_FEET;
+    let front_x = (along + STRIDE_FOOT_LEAD)
+        .max(front.x)
+        .min(along + FOOT_MAX_LAG);
+    let back_x = (along - STRIDE_FOOT_LEAD)
+        .min(back.x)
+        .max(along - FOOT_MAX_LAG);
+    [
+        Vec3::new(front_x, front.y, front.z),
+        Vec3::new(back_x, back.y, back.z),
+    ]
+}
+
+/// A horizontal heading round the batter, figure-local: 0 straight across the plate (+Z),
+/// positive toward the pitcher (+X).
+fn heading(angle: f32) -> Vec3 {
+    Vec3::new(angle.sin(), 0.0, angle.cos())
+}
+
+/// A swing pose: the body turned by `body_turn` about a pelvis at `root`, the knob at `knob`
+/// from the spine joint and the bat along `bat` (both figure-local), hands on the bat.
+fn swing_pose(root: Vec3, body_turn: f32, knob: Vec3, bat: Vec3) -> Pose {
+    let mut pose = Pose::REST;
+    pose.root = root;
+    pose.feet = swing_feet(root.x);
+    pose.set(
+        Joint::Pelvis,
+        Quat::from_rotation_y(body_turn * PELVIS_TURN_SHARE),
+    );
+    pose.set(
+        Joint::Spine,
+        Quat::from_rotation_y(body_turn * (1.0 - PELVIS_TURN_SHARE)) * lean(SWING_LEAN_DEG),
+    );
+    pose.set(Joint::Neck, lean(SWING_HEAD_DOWN_DEG));
+    let spine = forward_kinematics(Transform::IDENTITY, &pose)[Joint::Spine.index()];
+    let to_spine = spine.rotation.inverse();
+    pose.grip = to_spine * knob;
+    pose.set(Joint::Grip, aim_bat(to_spine * bat));
+    settle_batter(pose)
+}
+
+/// The spine joint, figure-local, for a pelvis offset by `root` (the pelvis's turn does not
+/// move it).
+fn spine_joint(root: Vec3) -> Vec3 {
+    Vec3::Y * PELVIS_HEIGHT + root + SPINE_OFFSET
+}
+
+/// The batter's pose with the bat on `point` (world), the ball where it is at the contact
+/// step (research R5). The bat sweeps a near-horizontal arc about the spine, which stands
+/// `BATTER_SPINE_OFF_PITCH_LINE` off the pitch line: at heading θ it crosses the line
+/// `0.80 tan θ` along it, and the contact slides from the sweet spot toward the bat's end. Within
+/// `±MAX_BAT_ANGLE` that is the whole reach, with only a natural stride for the look; past it the
+/// heading caps and the body lunges forward or leans back along the line by the remainder.
+pub fn batter_contact_pose(point: Vec3) -> ContactPose {
+    let anchor = FigureKind::Batter.anchor();
+    let target = anchor.rotation.inverse() * (point - anchor.translation);
+    let off_line = target.z.max(BAT_GRIP_OUT);
+    let stride = natural_stride(target.x);
+    let mut bat_angle = ((target.x - stride) / off_line).atan();
+    let mut along = stride;
+    if bat_angle.abs() > MAX_BAT_ANGLE {
+        bat_angle = MAX_BAT_ANGLE.copysign(bat_angle);
+        along = target.x - off_line * bat_angle.tan();
+    }
+    let lunge = (along - stride).abs();
+    let root = Vec3::new(along, -SWING_ROOT_DROP - LUNGE_DROP_PER_UNIT * lunge, 0.0);
+    let knob = heading(bat_angle) * BAT_GRIP_OUT + Vec3::Y * BAT_GRIP_UP;
+    let bat = target - spine_joint(root) - knob;
+    ContactPose {
+        pose: swing_pose(root, bat_angle, knob, bat),
+        bat_angle,
+        bat_tilt: (bat.y / bat.length()).asin(),
+    }
+}
+
+/// A miss: the square swing at an ideal contact, which crosses the pitch line well in front of
+/// or behind a ball at least 15 steps off the ideal (research R6, FR-011).
+pub fn batter_miss_pose() -> ContactPose {
+    batter_contact_pose(PITCH_CONTACT_POSITION)
+}
+
+/// The follow-through `since` rule steps after the contact pose: the bat carries on round from
+/// the contact heading to `FINISH_BAT_ANGLE` and up over the front shoulder over
+/// `BATTER_FOLLOW_THROUGH_STEPS`, easing out, then holds the finish. The feet stay planted.
+pub fn batter_follow_through(contact: &ContactPose, since: f32) -> Pose {
+    let t = (since / BATTER_FOLLOW_THROUGH_STEPS as f32).clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return contact.pose;
+    }
+    let t = 1.0 - (1.0 - t) * (1.0 - t);
+    let angle = contact.bat_angle + (FINISH_BAT_ANGLE - contact.bat_angle) * t;
+    let tilt = contact.bat_tilt + (FINISH_BAT_TILT - contact.bat_tilt) * t;
+    let body_turn = angle.min(MAX_SWING_BODY_TURN);
+    let knob_heading = body_turn + (angle - body_turn).clamp(-MAX_KNOB_LEAD, MAX_KNOB_LEAD);
+    let knob =
+        heading(knob_heading) * BAT_GRIP_OUT + Vec3::Y * (BAT_GRIP_UP + FINISH_GRIP_RISE * t);
+    let bat = heading(angle) * tilt.cos() + Vec3::Y * tilt.sin();
+    swing_pose(contact.pose.root, body_turn, knob, bat)
+}
+
 // --- Figures (data-model.md `FigureKind`) ---
 
 /// Height of the mound's top, where the pitcher stands (stadium.rs builds the mound).
@@ -961,6 +1292,8 @@ impl Plugin for FiguresPlugin {
         app.add_systems(Startup, spawn_figures);
         app.init_resource::<FigureCues>();
         app.init_resource::<RuleClock>();
+        app.init_resource::<LoadControl>();
+        app.init_resource::<BatterLoadTracker>();
         app.add_systems(
             Update,
             (update_figure_poses, apply_figure_poses)
@@ -1163,6 +1496,8 @@ fn spawn_figure(
 fn update_figure_poses(
     cues: Res<FigureCues>,
     clock: Res<RuleClock>,
+    load: Res<LoadControl>,
+    mut load_tracker: ResMut<BatterLoadTracker>,
     mut poses: ResMut<FigurePoses>,
 ) {
     let mut next = poses.clone();
@@ -1175,7 +1510,7 @@ fn update_figure_poses(
 
     let batter = &mut next.figures[FigureKind::Batter.index()];
     batter.anchor = FigureKind::Batter.anchor();
-    batter.pose = batter_stance();
+    batter.pose = batter_pose(load_tracker.update(load.started_step(), clock.step()));
 
     poses.set_if_neq(next);
 }
@@ -1601,6 +1936,315 @@ mod tests {
         assert_eq!(
             app.world().resource::<FigurePoses>().pitcher_ball,
             poses.pitcher_ball
+        );
+    }
+
+    // --- T017: the batter's contact solve ---
+
+    use crate::app::{PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PITCH_WINDOW_START, new_pitch};
+    use crate::game::hitting::{
+        IDEAL_BAND_STEPS, LOAD_FADE_STEPS, LOAD_FULL_STEPS, LOAD_HOLD_STEPS,
+    };
+
+    /// One ball radius (contracts/figures.md, SC-003).
+    const BALL_RADIUS: f32 = 0.14;
+
+    /// The pitched ball `step` steps after the launch.
+    fn pitched_ball(step: u64) -> Vec3 {
+        new_pitch(0).position_at(step)
+    }
+
+    fn window() -> std::ops::RangeInclusive<u64> {
+        PITCH_WINDOW_START..=PITCH_WINDOW_END
+    }
+
+    fn in_ideal_band(step: u64) -> bool {
+        (step as i64 - PITCH_IDEAL_CONTACT_STEP as i64).abs() <= IDEAL_BAND_STEPS
+    }
+
+    #[test]
+    fn the_bat_meets_the_ball_at_every_contact_step() {
+        let anchor = FigureKind::Batter.anchor();
+        assert_eq!(window().count(), 31);
+        for step in window() {
+            let ball = pitched_ball(step);
+            let contact = batter_contact_pose(ball);
+            assert_limbs_reach(
+                FigureKind::Batter,
+                &contact.pose,
+                &format!("contact {step}"),
+            );
+            let joints = forward_kinematics(anchor, &contact.pose);
+            let on_bat = bat_point_nearest(&joints, ball);
+            assert!(
+                on_bat.distance(ball) <= BALL_RADIUS,
+                "step {step}: bat {on_bat} vs ball {ball} ({})",
+                on_bat.distance(ball)
+            );
+        }
+    }
+
+    #[test]
+    fn there_is_no_lunge_inside_the_ideal_band() {
+        for step in window().filter(|&step| in_ideal_band(step)) {
+            let contact = batter_contact_pose(pitched_ball(step));
+            let stride = contact.pose.root.x;
+            assert!(
+                (NATURAL_STRIDE_MIN..=NATURAL_STRIDE_MAX).contains(&stride),
+                "step {step}: root offset {stride} is a lunge"
+            );
+            assert!(contact.bat_angle.abs() < MAX_BAT_ANGLE, "step {step}");
+        }
+    }
+
+    #[test]
+    fn past_the_arc_the_bat_angle_caps_and_the_body_makes_up_the_rest() {
+        let mut previous_root = f32::INFINITY;
+        for step in window() {
+            let contact = batter_contact_pose(pitched_ball(step));
+            assert!(
+                contact.bat_angle.abs() <= MAX_BAT_ANGLE + EPSILON,
+                "step {step}: {}",
+                contact.bat_angle.to_degrees()
+            );
+            let root = contact.pose.root.x;
+            assert!(
+                root <= previous_root + EPSILON,
+                "step {step}: later contact never moves the body forward"
+            );
+            previous_root = root;
+        }
+        // At the window's edges the arc is spent: the lunge forward and the lean back.
+        let early = batter_contact_pose(pitched_ball(PITCH_WINDOW_START));
+        let late = batter_contact_pose(pitched_ball(PITCH_WINDOW_END));
+        assert!((early.bat_angle - MAX_BAT_ANGLE).abs() < EPSILON);
+        assert!((late.bat_angle + MAX_BAT_ANGLE).abs() < EPSILON);
+        assert!(early.pose.root.x > 1.3, "lunge {}", early.pose.root.x);
+        assert!(late.pose.root.x < -1.3, "lean back {}", late.pose.root.x);
+        assert!(early.pose.root.y < late.pose.root.y + 0.05 && early.pose.root.y < -0.1);
+    }
+
+    #[test]
+    fn early_contact_pulls_and_late_contact_goes_the_other_way() {
+        for step in window() {
+            let angle = batter_contact_pose(pitched_ball(step)).bat_angle;
+            match step.cmp(&PITCH_IDEAL_CONTACT_STEP) {
+                std::cmp::Ordering::Less => assert!(angle > 0.0, "early {step}: {angle}"),
+                std::cmp::Ordering::Greater => assert!(angle < 0.0, "late {step}: {angle}"),
+                std::cmp::Ordering::Equal => assert!(angle.abs() < 1e-3, "ideal: {angle}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_miss_swings_square_and_well_clear_of_the_ball() {
+        let anchor = FigureKind::Batter.anchor();
+        let square = batter_miss_pose();
+        assert!(square.bat_angle.abs() < 1e-3);
+        assert_limbs_reach(FigureKind::Batter, &square.pose, "miss");
+        let joints = forward_kinematics(anchor, &square.pose);
+        let misses = (0..PITCH_WINDOW_START).chain(PITCH_WINDOW_END + 1..=PITCH_WINDOW_END + 60);
+        for step in misses {
+            let ball = pitched_ball(step);
+            let gap = bat_point_nearest(&joints, ball).distance(ball);
+            assert!(
+                gap >= 1.0,
+                "step {step}: the bat passes {gap} from the ball"
+            );
+        }
+    }
+
+    #[test]
+    fn the_follow_through_carries_the_bat_round_to_the_finish_and_holds() {
+        let anchor = FigureKind::Batter.anchor();
+        for step in [
+            PITCH_WINDOW_START,
+            66,
+            PITCH_IDEAL_CONTACT_STEP,
+            79,
+            PITCH_WINDOW_END,
+        ] {
+            let contact = batter_contact_pose(pitched_ball(step));
+            assert_eq!(batter_follow_through(&contact, 0.0), contact.pose);
+            let mut previous = contact.bat_angle;
+            for since in 1..=BATTER_FOLLOW_THROUGH_STEPS + 4 {
+                let pose = batter_follow_through(&contact, since as f32);
+                let context = format!("contact {step}, {since} steps on");
+                assert_limbs_reach(FigureKind::Batter, &pose, &context);
+                assert_eq!(
+                    pose.root, contact.pose.root,
+                    "{context}: the feet stay planted"
+                );
+                let angle = bat_heading(&forward_kinematics(anchor, &pose), anchor);
+                assert!(
+                    angle >= previous - 1e-3,
+                    "{context}: the bat keeps going round"
+                );
+                previous = angle;
+            }
+            let finish = batter_follow_through(&contact, BATTER_FOLLOW_THROUGH_STEPS as f32);
+            let heading = bat_heading(&forward_kinematics(anchor, &finish), anchor);
+            assert!((heading - FINISH_BAT_ANGLE).abs() < 1e-3, "{heading}");
+            assert_eq!(
+                batter_follow_through(&contact, 500.0),
+                finish,
+                "the finish holds"
+            );
+        }
+    }
+
+    /// The bat's heading round the batter, from square, positive toward the pull side.
+    fn bat_heading(joints: &[Transform; Joint::COUNT], anchor: Transform) -> f32 {
+        let along =
+            anchor.rotation.inverse() * (bat_point(joints, BAT_LENGTH) - bat_point(joints, 0.0));
+        along.x.atan2(along.z)
+    }
+
+    // --- T018: the load pose follows the gauge ---
+
+    /// How far `pose`'s grip has gone from `from`'s toward `to`'s, 0 to 1.
+    fn grip_progress(pose: &Pose, from: &Pose, to: &Pose) -> f32 {
+        let span = to.grip - from.grip;
+        (pose.grip - from.grip).dot(span) / span.length_squared()
+    }
+
+    #[test]
+    fn the_load_pose_changes_stage_on_the_same_step_as_the_gauge() {
+        let (stance, coil, sag) = (batter_stance(), batter_coil(), batter_sag());
+        assert_ne!(stance, coil);
+        assert_ne!(coil, sag);
+        let mut previous: Option<(LoadState, f32)> = None;
+        for held in 0..=130 {
+            let pose = batter_load_pose(held);
+            let context = format!("held {held}");
+            assert_limbs_reach(FigureKind::Batter, &pose, &context);
+            let state = LoadState::from_held(held);
+            let progress = match state {
+                LoadState::None => {
+                    assert_eq!(pose, stance, "{context}: stance before the load builds");
+                    0.0
+                }
+                LoadState::Building { .. } => {
+                    assert!(pose != stance && pose != coil, "{context}: building");
+                    grip_progress(&pose, &stance, &coil)
+                }
+                LoadState::Full => {
+                    assert_eq!(pose, coil, "{context}: a full load holds the coil");
+                    1.0
+                }
+                LoadState::Stale { fade } => {
+                    assert_ne!(pose, coil, "{context}: stale leaves the coil at once");
+                    let sagged = grip_progress(&pose, &coil, &sag);
+                    assert!(
+                        sagged >= STALE_SAG_AT_ONSET - 1e-3,
+                        "{context}: fade {fade}, sag {sagged}"
+                    );
+                    1.0 + sagged
+                }
+            };
+            if let Some((previous_state, previous_progress)) = previous {
+                let same_phase =
+                    std::mem::discriminant(&previous_state) == std::mem::discriminant(&state);
+                let settled = matches!(state, LoadState::Stale { fade } if fade >= 1.0)
+                    && matches!(previous_state, LoadState::Stale { fade } if fade >= 1.0);
+                if same_phase && !settled && !matches!(state, LoadState::Full | LoadState::None) {
+                    assert!(
+                        progress > previous_progress,
+                        "{context}: the pose keeps moving"
+                    );
+                }
+                assert!(
+                    progress >= previous_progress,
+                    "{context}: the pose never goes back"
+                );
+            }
+            previous = Some((state, progress));
+        }
+        assert_eq!(
+            batter_load_pose(LOAD_FULL_STEPS),
+            coil,
+            "full on the gauge's step"
+        );
+        assert_ne!(batter_load_pose(LOAD_FULL_STEPS - 1), coil);
+        let stale_at = LOAD_FULL_STEPS + LOAD_HOLD_STEPS;
+        assert_eq!(batter_load_pose(stale_at - 1), coil);
+        assert_ne!(
+            batter_load_pose(stale_at),
+            coil,
+            "stale on the gauge's step"
+        );
+        assert_eq!(batter_load_pose(stale_at + LOAD_FADE_STEPS), sag);
+    }
+
+    #[test]
+    fn letting_go_of_the_load_eases_back_to_the_stance() {
+        let mut tracker = BatterLoadTracker::default();
+        assert_eq!(tracker.update(None, 10), BatterLoad::Stance);
+        assert_eq!(tracker.update(Some(10), 10), BatterLoad::Held { held: 0 });
+        assert_eq!(tracker.update(Some(10), 60), BatterLoad::Held { held: 50 });
+        assert_eq!(
+            tracker.update(None, 61),
+            BatterLoad::Released { held: 50, since: 0 }
+        );
+        assert_eq!(
+            tracker.update(None, 64),
+            BatterLoad::Released { held: 50, since: 3 }
+        );
+        assert_eq!(
+            tracker.update(None, 61 + LOAD_RELEASE_EASE_STEPS),
+            BatterLoad::Stance
+        );
+        assert_eq!(tracker.update(None, 200), BatterLoad::Stance);
+        // A clock that goes back (a restart) drops the ease.
+        tracker.update(Some(300), 340);
+        tracker.update(None, 341);
+        assert_eq!(tracker.update(None, 5), BatterLoad::Stance);
+
+        let held = batter_load_pose(50);
+        assert_eq!(
+            batter_pose(BatterLoad::Released { held: 50, since: 0 }),
+            held
+        );
+        let halfway = batter_pose(BatterLoad::Released { held: 50, since: 3 });
+        assert_limbs_reach(FigureKind::Batter, &halfway, "easing back");
+        let progress = grip_progress(&halfway, &held, &batter_stance());
+        assert!(progress > 0.1 && progress < 0.9, "{progress}");
+        assert_eq!(
+            batter_pose(BatterLoad::Released {
+                held: 50,
+                since: LOAD_RELEASE_EASE_STEPS
+            }),
+            batter_stance()
+        );
+    }
+
+    #[test]
+    fn the_drawn_batter_follows_the_held_load() {
+        use crate::game::state::RoundState;
+        use crate::presentation::input::{LoadButtons, LoadControl};
+        let mut app = app_with_figures();
+        for _ in 0..20 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let step = app.world().resource::<RuleClock>().step();
+        let press = LoadButtons {
+            just_pressed: true,
+            held: true,
+        };
+        app.world_mut()
+            .resource_mut::<LoadControl>()
+            .update(press, RoundState::Ready, step);
+        for _ in 0..30 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        let held = app.world().resource::<RuleClock>().step() - step;
+        assert_eq!(
+            app.world()
+                .resource::<FigurePoses>()
+                .get(FigureKind::Batter)
+                .pose,
+            batter_load_pose(held)
         );
     }
 }
