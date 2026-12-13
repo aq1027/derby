@@ -1400,7 +1400,7 @@ mod tests {
                     let expected = if compact {
                         Val::Auto
                     } else {
-                        Val::Percent(100.0)
+                        Val::Percent(crate::presentation::theme::zones::FULL)
                     };
                     assert_eq!(node.width, expected, "{screen:?} {size}");
                 }
@@ -1789,7 +1789,11 @@ mod tests {
                         assert_eq!(node.flex_direction, FlexDirection::Row, "{size}");
                     }
                     CompactPart::Half => {
-                        assert_eq!(node.width, Val::Percent(100.0), "{size}");
+                        assert_eq!(
+                            node.width,
+                            Val::Percent(crate::presentation::theme::zones::FULL),
+                            "{size}"
+                        );
                     }
                     CompactPart::CompactOnly => {
                         assert_eq!(node.display, Display::None, "{size}");

@@ -538,4 +538,190 @@ mod tests {
             ]
         );
     }
+
+    // --- Spec 006 US2: touch loads (T026) ---------------------------------------------------
+
+    use crate::app::READY_DWELL_STEPS;
+    use crate::game::PauseRequested;
+
+    fn load_start(app: &App) -> Option<u64> {
+        app.world().resource::<LoadControl>().started_step()
+    }
+
+    fn last_load_timing(app: &App) -> LoadTiming {
+        app.world()
+            .resource::<PresentationSnapshot>()
+            .last_result
+            .expect("the pitch resolved")
+            .load_timing
+    }
+
+    /// Loads for `held` steps, pressing `lead` steps before the next pitch flies (0: as it
+    /// flies), then swings. `touch` picks a load-half touch and a swing-half touch; otherwise
+    /// Shift and Space. Returns the load's start step.
+    fn load_and_swing(app: &mut App, touch: bool, held: u64, lead: u64) -> u64 {
+        if lead == 0 {
+            next_pitch_in_flight(app);
+        } else {
+            run_fixed_until(app, RoundState::Ready);
+            run_fixed_steps(app, READY_DWELL_STEPS - lead);
+            assert_eq!(state(app), RoundState::Ready);
+        }
+        let from = step(app);
+        if touch {
+            test_input::start(app, 10, LOAD_HALF);
+        } else {
+            press_key(app, KeyCode::ShiftLeft);
+        }
+        app.update();
+        end_frame(app);
+        assert_eq!(load_start(app), Some(from), "the gauge starts at the press");
+        if state(app) != RoundState::PitchInFlight {
+            run_fixed_until(app, RoundState::PitchInFlight);
+            end_frame(app);
+        }
+        let so_far = step(app) - from;
+        run_fixed_steps(app, held - so_far);
+        if touch {
+            tap(app, 11, SWING_HALF);
+            test_input::end(app, 10, LOAD_HALF);
+        } else {
+            press_key(app, KeyCode::Space);
+            app.update();
+            release_key(app, KeyCode::Space);
+            release_key(app, KeyCode::ShiftLeft);
+        }
+        app.update();
+        end_frame(app);
+        from
+    }
+
+    #[test]
+    fn a_touch_load_times_exactly_like_a_shift_load() {
+        // Late, full, and stale (Early): the stale load starts in Ready so the swing still
+        // lands in the pitch window.
+        for (held, lead) in [(10, 0), (LOAD_FULL_STEPS, 0), (LOAD_FULL_STEPS + 50, 72)] {
+            let mut app = touch_app();
+            let shift_from = load_and_swing(&mut app, false, held, lead);
+            let shift_timing = last_load_timing(&app);
+            let touch_from = load_and_swing(&mut app, true, held, lead);
+            let touch_timing = last_load_timing(&app);
+            assert_ne!(shift_timing, LoadTiming::None, "held {held}");
+            assert_eq!(touch_timing, shift_timing, "held {held}");
+            let swings = swings(&app);
+            assert_eq!(
+                swings
+                    .iter()
+                    .map(|(at, from)| at - from.expect("loaded"))
+                    .collect::<Vec<_>>(),
+                [held, held],
+                "same hold, same steps"
+            );
+            assert_eq!(swings[0].1, Some(shift_from));
+            assert_eq!(swings[1].1, Some(touch_from));
+        }
+    }
+
+    #[test]
+    fn a_load_touch_already_down_at_ready_never_loads_until_touched_again() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        run_fixed_until(&mut app, RoundState::Result);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert_eq!(load_start(&app), None, "no load while a result shows");
+        run_fixed_until(&mut app, RoundState::Ready);
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        assert_eq!(load_start(&app), None, "held across Ready: still no load");
+        tap(&mut app, 2, SWING_HALF);
+        assert_eq!(last_load_timing(&app), LoadTiming::None);
+        assert_eq!(swings(&app)[0].1, None, "Load None");
+
+        // Lifted and touched again on the next pitch: a load.
+        test_input::end(&mut app, 1, LOAD_HALF);
+        app.update();
+        next_pitch_in_flight(&mut app);
+        let from = step(&app);
+        test_input::start(&mut app, 3, LOAD_HALF);
+        app.update();
+        assert_eq!(load_start(&app), Some(from));
+    }
+
+    #[test]
+    fn lifting_or_canceling_a_load_touch_ends_the_load_with_no_swing() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert!(load_start(&app).is_some());
+        run_fixed_steps(&mut app, 5);
+        test_input::end(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert_eq!(load_start(&app), None, "lifted");
+
+        test_input::start(&mut app, 2, LOAD_HALF);
+        app.update();
+        assert!(load_start(&app).is_some());
+        run_fixed_steps(&mut app, 5);
+        test_input::cancel(&mut app, 2, LOAD_HALF);
+        app.update();
+        assert_eq!(load_start(&app), None, "canceled");
+        assert!(swings(&app).is_empty(), "neither is a swing");
+    }
+
+    #[test]
+    fn pausing_ends_a_touch_load_and_holding_on_never_restarts_it() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert!(load_start(&app).is_some());
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        // The pause applies after this frame's input, so the load ends on the next frame.
+        app.update();
+        assert_eq!(load_start(&app), None, "paused");
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+        app.update();
+        assert_eq!(load_start(&app), None, "still held after resuming");
+        tap(&mut app, 2, SWING_HALF);
+        assert_eq!(swings(&app)[0].1, None);
+    }
+
+    #[test]
+    fn load_and_swing_touches_on_the_same_frame_give_an_unloaded_swing() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let at = step(&app);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        test_input::start(&mut app, 2, SWING_HALF);
+        app.update();
+        assert_eq!(swings(&app), [(at, Some(at))]);
+        assert_eq!(last_load_timing(&app), LoadTiming::None, "Load None");
+    }
+
+    #[test]
+    fn a_load_touch_sliding_into_the_swing_half_keeps_loading_and_never_swings() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let from = step(&app);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        app.update();
+        test_input::move_to(&mut app, 1, Vec2::new(400.0, 300.0));
+        app.update();
+        test_input::move_to(&mut app, 1, SWING_HALF);
+        app.update();
+        assert!(swings(&app).is_empty(), "sliding is not a swing");
+        assert_eq!(load_start(&app), Some(from), "still the same load");
+        test_input::end(&mut app, 1, SWING_HALF);
+        app.update();
+        assert!(
+            swings(&app).is_empty(),
+            "lifting in the swing half is not a swing"
+        );
+        assert_eq!(load_start(&app), None);
+    }
 }

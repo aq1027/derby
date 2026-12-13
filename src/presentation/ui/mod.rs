@@ -177,6 +177,7 @@ impl Plugin for GameplayUiPlugin {
         app.init_resource::<GameFonts>();
         app.init_resource::<UiFocus>();
         app.init_resource::<hud::ResultFeedback>();
+        app.init_resource::<hud::ZoneLabelFade>();
         app.init_resource::<LoadControl>();
         app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
@@ -186,6 +187,7 @@ impl Plugin for GameplayUiPlugin {
                 hud::spawn_hud,
                 hud::spawn_result_feedback,
                 hud::spawn_load_gauge,
+                hud::spawn_zone_labels,
                 screens::spawn_screens,
                 settings::spawn_settings,
                 screens::assign_focus_order,
@@ -223,6 +225,8 @@ impl Plugin for GameplayUiPlugin {
                 settings::update_settings_panel,
                 widgets::update_focus_ring,
                 restyle,
+                // After restyle, which paints the muted tone at full opacity.
+                hud::update_zone_labels,
             )
                 .chain()
                 .after(GameRulesSet),

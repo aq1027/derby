@@ -111,13 +111,13 @@ column as Shift; faint zone labels for the first 3 pitches.
 
 ### Tests for User Story 2
 
-- [ ] T026 [P] [US2] Add app tests using the T010 helper: a load-half touch held for the same steps as a Shift hold gives the same `LoadTiming` and gauge start step; a load touch down before `Ready` gives no load and Load None until lifted and touched again; lifting the load touch ends the load; a canceled load touch ends it with no swing; pausing ends it; load and swing touches starting on the same frame give an unloaded swing (Load None); a load touch sliding into the swing half never swings, in `src/presentation/input.rs`
-- [ ] T027 [P] [US2] Add zone label tests (data-model.md `Zone label visibility`; contracts/touch-ui.md `Zone labels`): shown for pitches 1–3 with touch UI, fading from the 4th pitch's `Ready`, hidden at once with reduced motion, hidden outside a round and without touch UI, sides follow `TouchZones`, in `src/presentation/ui/hud.rs`
+- [X] T026 [P] [US2] Add app tests using the T010 helper: a load-half touch held for the same steps as a Shift hold gives the same `LoadTiming` and gauge start step; a load touch down before `Ready` gives no load and Load None until lifted and touched again; lifting the load touch ends the load; a canceled load touch ends it with no swing; pausing ends it; load and swing touches starting on the same frame give an unloaded swing (Load None); a load touch sliding into the swing half never swings, in `src/presentation/input.rs`
+- [X] T027 [P] [US2] Add zone label tests (data-model.md `Zone label visibility`; contracts/touch-ui.md `Zone labels`): shown for pitches 1–3 with touch UI, fading from the 4th pitch's `Ready`, hidden at once with reduced motion, hidden outside a round and without touch UI, sides follow `TouchZones`, in `src/presentation/ui/hud.rs`
 
 ### Implementation for User Story 2
 
-- [ ] T028 [US2] Fix anything T026 finds in the load path from T016 so touch loads follow `LoadControl::update` exactly (no new load rules), in `src/presentation/input.rs`
-- [ ] T029 [US2] Spawn and drive the "Load" and "Swing" zone labels (data-model.md `Zone label visibility`, sides from `PlayerSettings.touch_zones`) per contracts/touch-ui.md `Zone labels`, using theme text roles and tones, in `src/presentation/ui/hud.rs`
+- [X] T028 [US2] Fix anything T026 finds in the load path from T016 so touch loads follow `LoadControl::update` exactly (no new load rules), in `src/presentation/input.rs`
+- [X] T029 [US2] Spawn and drive the "Load" and "Swing" zone labels (data-model.md `Zone label visibility`, sides from `PlayerSettings.touch_zones`) per contracts/touch-ui.md `Zone labels`, using theme text roles and tones, in `src/presentation/ui/hud.rs`
 - [ ] T030 [US2] Run quickstart step 3 on an Android phone and record it in `tests/browser-smoke.md`
 
 **Checkpoint**: Touch players can load and reach the sweet spot.
