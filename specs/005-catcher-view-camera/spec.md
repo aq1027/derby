@@ -190,8 +190,10 @@ the page: the last choice is kept.
   added later fits with no change of view. The catcher, including the mitt, MUST be out of frame.
 - **FR-002a**: In the catcher view, an unhit pitch MUST stay in view until it passes the deepest point
   where a late swing can still make contact, then leave the bottom of the screen on its way to the
-  catcher's mitt. The ball MUST never be drawn larger than 5% of the screen height, and MUST never
-  pass through the camera.
+  catcher's mitt. The ball MUST never be drawn taller than a quarter of the screen height, and MUST
+  never pass through the camera. (Revised in planning from 5%: the game draws the ball about 7.5 times
+  real size for readability, and no low camera can keep it under 5% and still have it leave the bottom
+  of the screen; research R4.)
 - **FR-003**: The catcher view MUST show depth: the ball MUST appear larger as it approaches the
   plate, so its approach can be judged.
 - **FR-004**: In the catcher view, the ball MUST be in view and unobstructed by the batter, the bat, the
@@ -283,8 +285,8 @@ the page: the last choice is kept.
 - The batter stays right-handed, so from behind the plate the batter stands on the left of the plate
   and the pitch path stays clear to the right of the batter's body. Left-handed batters are a later
   feature; this view only keeps room for them (FR-002).
-- The title and menu screens keep the scene behind them as today; the Camera setting chooses the view
-  during play.
+- The title and menu screens show the scene from the chosen view behind them; in the catcher view that
+  is the still shot from behind the plate.
 - Themes do not restyle the 3D scene, as in spec 002; both views work in every theme.
 - Input stays keyboard and mouse only; the only new control is C. Touch remains a later feature.
 - There are no fielders, catches of hit balls, outs, or base running.
