@@ -1,6 +1,6 @@
 # Contract: Touch UI
 
-**Covers**: FR-003c, FR-003d, FR-007–FR-011, FR-013–FR-015, FR-017, FR-018; US1, US3, US4.
+**Covers**: FR-003c, FR-003d, FR-007–FR-011, FR-008a, FR-013–FR-015, FR-017, FR-018; US1, US3, US4.
 Data types in [data-model.md](../data-model.md).
 
 ## Input mode
@@ -63,6 +63,14 @@ off.
 
 Migration: versions 1, 2 and 3 load with `touch_zones = "left_loads"` and every other field kept.
 
+## Unmute through Volume (FR-008a)
+
+| Touch UI | Sound muted (`sound_enabled = false`) and Volume raised in Settings | Result |
+|----------|----------------------------------------------------------------------|--------|
+| shown | step up (arrow, Right key, or tap) | `sound_enabled = true` at the new `volume_percent`; row shows the percentage |
+| shown | step down | stays muted (only raising unmutes) |
+| not shown | either step | exactly as spec 005: `volume_percent` changes, sound stays muted |
+
 ## Rotate overlay
 
 | Situation | Behaviour |
@@ -102,6 +110,7 @@ labels stay clear of the plate, both boxes, the batter, the pitcher and the pitc
 - Minimum size applied only with touch UI, scaled by `UiScale`.
 - Settings version 4: round trip; migration from 1–3; Restore defaults; the row hidden and out of the
   focus order without touch UI; flips both ways with it.
+- Unmute through Volume: each row of its table, including no change with touch UI off.
 - Rotate overlay: shown only for touch-primary portrait; suspend sent once on entering portrait mid-round;
   input ignored while shown.
 - Compact layout: chosen below 540 only; desktop sizes 960x540 and up never compact.

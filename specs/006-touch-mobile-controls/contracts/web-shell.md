@@ -44,4 +44,5 @@ A small inline script, before the game loads:
 - Phones: no zoom, scroll, refresh, selection, callout or tap flash during a round (SC-004); the game is
   clear of the notch and home indicator; it follows the address bar without cut-off or scroll; sound
   starts after the first tap.
-- Installed on Android: opens in landscape, full screen, and plays offline.
+- Installed on Android (from the published site or `localhost` over USB port forwarding): opens in
+  landscape, full screen, and plays offline.

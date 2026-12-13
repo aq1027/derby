@@ -52,7 +52,7 @@ machine handles a few touches per frame.
 timings, round flow and desktop layouts unchanged (FR-017, FR-020); landscape only on touch devices;
 minimum touch target 44 logical pixels
 
-**Scale/Scope**: 5 user stories, 26 functional requirements; one new presentation module (`touch.rs`)
+**Scale/Scope**: 5 user stories, 27 functional requirements; one new presentation module (`touch.rs`)
 and one platform module (`device.rs`); touch inputs into `input.rs` and the button widget; a pause
 control, zone labels and touch wording in the HUD; a rotate overlay; a compact layout for short
 screens; settings version 4 and a Settings row; web shell CSS, audio shim and manifest; perf script

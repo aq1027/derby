@@ -136,6 +136,8 @@ tapping.
 5. **Given** the Settings panel on a touch device, **When** the player changes Touch zones to "Right loads",
    **Then** the right half loads and the left half swings from the next round or resume, the choice is
    kept after a reload, and Restore defaults sets it back to "Left loads".
+6. **Given** sound was muted with the M key on a device that also has touch, **When** the touch player
+   raises Volume in Settings, **Then** sound comes back on at the new volume.
 
 ---
 
@@ -219,6 +221,8 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 - **Mixed input on one device**: on a computer with a touchscreen, touch controls appear after the first
   touch; if the player then uses only keyboard and mouse, PC controls keep working (the touch controls stay
   shown for the rest of the visit).
+- **Muted by M, then played by touch**: on a touchscreen laptop or a tablet with a keyboard, a player can
+  mute with M and then switch to touch; raising Volume by tap turns sound back on (FR-008a).
 - **A phone or tablet with a keyboard or mouse attached** still shows the touch controls from the start,
   and its keyboard and mouse work as on PC.
 - **A slow phone**: if the phone cannot keep up, swings are still judged on when the touch happened, not
@@ -259,6 +263,9 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 - **FR-007**: A touch player MUST be able to pause a round in progress with an on-screen control.
 - **FR-008**: Every menu action and every setting MUST be usable by tap, including the sound, reduced
   motion and camera view toggles that the M, V and C keys perform.
+- **FR-008a**: While the touch UI shows, raising Volume in Settings while sound is muted (for example by
+  an earlier M press) MUST turn sound back on at the new volume. With the touch UI off, Volume behaves
+  exactly as in spec 005.
 - **FR-009**: Every touch-operable control MUST be at least 44 by 44 CSS pixels at the default interface
   size, with enough space between neighbouring controls that a thumb does not hit two at once.
 - **FR-010**: Controls MUST NOT stay in a highlighted hover look after being tapped.
@@ -282,8 +289,8 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 **PC play unchanged**
 
 - **FR-017**: All keyboard and mouse controls MUST keep working exactly as in spec 005.
-- **FR-018**: Touch-only elements (the on-screen pause control, the zone labels and touch wording) MUST be
-  shown from the start on devices whose main input is touch (phones and tablets). On other devices they
+- **FR-018**: The touch UI (the on-screen pause control, the zone labels, the Touch zones row, the touch
+  minimum size and touch wording; elsewhere also called the touch controls) MUST be shown from the start on devices whose main input is touch (phones and tablets). On other devices they
   MUST appear only after the first touch in a visit, so a keyboard-and-mouse player sees the same screens
   as before.
 - **FR-019**: On a device with both touch and keyboard or mouse, all of them MUST work in the same visit,
@@ -293,8 +300,9 @@ play a round full screen; then turn on airplane mode, open it again, and play an
 
 **Install and offline**
 
-- **FR-021**: The game MUST be installable to a phone's home screen from the published site, open full
-  screen from there, and play offline after the first visit.
+- **FR-021**: The game MUST be installable to a phone's home screen from the published site or a secure
+  local address (such as `localhost` forwarded over USB), open full screen from there, and play offline
+  after the first visit.
 
 **Supported devices**
 
@@ -348,7 +356,10 @@ play a round full screen; then turn on airplane mode, open it again, and play an
   tablet layout.
 - The interface size setting (spec 002) still applies on touch devices, and its default is chosen so
   controls meet the minimum touch size.
-- The input mode is not saved, and there is no setting to force the touch controls on or off.
+- The input mode is not saved, and there is no setting to force the touch UI on or off.
+- An iPad with a trackpad attached reports a fine pointer, so it is treated like a touchscreen laptop: the
+  touch UI appears after its first touch, and it does not get the rotate message in portrait. This is an
+  accepted limit.
 - Gamepads, on-screen keyboards, haptic feedback (vibration), and swipe gestures for menus are out of
   scope.
 - The load rules themselves do not change here; spec 007 (the load timing tradeoff) builds on whatever

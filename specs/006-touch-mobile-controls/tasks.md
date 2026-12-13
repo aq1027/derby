@@ -66,9 +66,9 @@ Results parts of step 7.
 
 ### Tests for User Story 1
 
-- [ ] T011 [P] [US1] Add app tests using the T010 helper (contracts/touch-input.md `Tests`): a swing-half touch during `PitchInFlight` writes one `SwingRequested` at that rule step with no load; a swing-half touch during `Ready` or `Result` writes nothing; a load-half touch alone never swings; touches leave `ButtonInput<MouseButton>` and `ButtonInput<KeyCode>` untouched; on a non-touch-primary device the first touch is already classified with touch controls on, in `src/presentation/input.rs`
+- [ ] T011 [P] [US1] Add app tests using the T010 helper (contracts/touch-input.md `Tests`): a swing-half touch during `PitchInFlight` writes one `SwingRequested` at that rule step with no load; a swing-half touch during `Ready` or `Result` writes nothing; a load-half touch alone never swings; two or three fingers starting in the swing half during one pitch give exactly one swing (FR-005); touches leave `ButtonInput<MouseButton>` and `ButtonInput<KeyCode>` untouched; on a non-touch-primary device the first touch is already classified with touch controls on, in `src/presentation/input.rs`
 - [ ] T012 [P] [US1] Add button tests (contracts/touch-input.md `Button presses by touch`): a touch starting inside a button fires its action once, logical position scaled to physical; only the topmost enabled visible button fires; a disabled or hidden button never fires; a touch never sets `hovered`; a button shows pressed while the touch that started on it stays inside, in `src/presentation/ui/widgets.rs`
-- [ ] T013 [P] [US1] Add round tests driven only by `TouchInput` messages: the tap on Start does not swing, a tap on Resume does not swing, and a full 10-pitch touch round reaches Results with the same results as the same swings by `Space`, in `tests/round_flow.rs`
+- [ ] T013 [P] [US1] Add round tests driven only by `TouchInput` messages: the tap on Start does not swing, a tap on Resume does not swing, and a full 10-pitch touch round reaches Results with the same results as the same swings by `Space`, in `tests/round_flow.rs`; the T010 helper is test-only code inside the crate and not visible here, so add Bevy's `Touches` resource and `touch_screen_input_system` and write `TouchInput` messages directly in this file
 - [ ] T014 [P] [US1] Add compact layout tests (data-model.md `Compact layout`): `compact()` is true below 540 logical pixels only, never at 960x540 or larger; Title and Results pick the compact arrangement from contracts/touch-ui.md `Compact layout` only when compact, in `src/presentation/ui/screens.rs`
 - [ ] T015 [P] [US1] Add rotate overlay tests per contracts/touch-ui.md `Rotate overlay` (shown only for touch-primary portrait, from the first frame; never for a desktop window of any shape; one `SuspendRequested` on entering portrait mid-round; touch, mouse and keyboard input ignored while shown; hidden again in landscape), in `src/presentation/ui/screens.rs`
 
@@ -79,7 +79,7 @@ Results parts of step 7.
 - [ ] T018 [P] [US1] Update the web shell per contracts/web-shell.md: `viewport-fit=cover`, the CSS additions (overscroll, `100dvh`, safe-area padding, selection and callout rules, `touch-action: none` on the canvas), and the audio shim, in `web/index.html`
 - [ ] T019 [P] [US1] Set `"orientation": "landscape"` in `web/manifest.webmanifest`
 - [ ] T020 [US1] Implement `compact()` (data-model.md `Compact layout`) in `src/presentation/ui/mod.rs` and the compact Title (buttons beside the controls list) and Results (swings 1–5 and 6–10 side by side, same columns) arrangements from contracts/touch-ui.md `Compact layout`, switching when the window height crosses 540, in `src/presentation/ui/screens.rs`
-- [ ] T021 [US1] Implement the rotate overlay per contracts/touch-ui.md `Rotate overlay` in `src/presentation/ui/screens.rs`, and in `src/presentation/ui/mod.rs` send one `SuspendRequested` on entering portrait and gate the UI action, swing, and touch systems off while the overlay shows (theme roles only, no hard-coded colors or sizes)
+- [ ] T021 [US1] Implement the rotate overlay (data-model.md `Rotate overlay`, shown while `InputMode.portrait()`) per contracts/touch-ui.md `Rotate overlay` in `src/presentation/ui/screens.rs`, and in `src/presentation/ui/mod.rs` send one `SuspendRequested` on entering portrait and gate the UI action, swing, and touch systems off while the overlay shows (theme roles only, no hard-coded colors or sizes)
 - [ ] T022 [US1] Run quickstart steps 2 and 6, and step 7 for Title and Results, on an Android phone (Chrome DevTools device mode first); record browser, device, viewport, input method, and result in `tests/browser-smoke.md`
 
 **Checkpoint**: A full round plays on a phone by touch alone; the desktop game is unchanged.
@@ -117,7 +117,7 @@ column as Shift; faint zone labels for the first 3 pitches.
 ### Implementation for User Story 2
 
 - [ ] T028 [US2] Fix anything T026 finds in the load path from T016 so touch loads follow `LoadControl::update` exactly (no new load rules), in `src/presentation/input.rs`
-- [ ] T029 [US2] Spawn and drive the "Load" and "Swing" zone labels per contracts/touch-ui.md `Zone labels`, using theme text roles and tones, in `src/presentation/ui/hud.rs`
+- [ ] T029 [US2] Spawn and drive the "Load" and "Swing" zone labels (data-model.md `Zone label visibility`, sides from `PlayerSettings.touch_zones`) per contracts/touch-ui.md `Zone labels`, using theme text roles and tones, in `src/presentation/ui/hud.rs`
 - [ ] T030 [US2] Run quickstart step 3 on an Android phone and record it in `tests/browser-smoke.md`
 
 **Checkpoint**: Touch players can load and reach the sweet spot.
@@ -136,7 +136,7 @@ compact Settings and Paused screens.
 - [ ] T031 [P] [US3] Add pause control tests per contracts/touch-ui.md `Pause control` (present only on the in-round screen with touch UI; fires `UiAction::Pause` on a touch or click press; carries `TouchControl`; not a focus stop; a touch on it mid-pitch pauses with no swing and no load), in `src/presentation/ui/hud.rs`
 - [ ] T032 [P] [US3] Add minimum touch size tests per contracts/touch-ui.md `Minimum touch size` (44 logical pixels as `44 / UiScale` node pixels at each interface size, only while touch UI shows), in `src/presentation/ui/widgets.rs`
 - [ ] T033 [P] [US3] Add touch wording tests per contracts/touch-ui.md `Touch wording` (reminder and title and pause lists with touch UI; sides swapped for `RightLoads`), in `src/presentation/ui/hud.rs` and `src/presentation/ui/screens.rs`
-- [ ] T034 [P] [US3] Add Touch zones row tests per contracts/touch-ui.md `Touch zones row and settings version 4` (last row, flips both ways, saved at once, Restore defaults, shown and focusable only with touch UI, compact Settings uses two columns in reading order without the preview), in `src/presentation/ui/settings.rs`
+- [ ] T034 [P] [US3] Add Touch zones row tests per contracts/touch-ui.md `Touch zones row and settings version 4` (last row, flips both ways, saved at once, Restore defaults, shown and focusable only with touch UI, compact Settings uses two columns in reading order without the preview) and unmute-through-Volume tests per contracts/touch-ui.md `Unmute through Volume` (each row of its table, including no change with touch UI off), in `src/presentation/ui/settings.rs`
 
 ### Implementation for User Story 3
 
@@ -144,8 +144,9 @@ compact Settings and Paused screens.
 - [ ] T036 [US3] Apply the 44-logical-pixel minimum and 8-logical-pixel spacing to every `UiButton` while touch UI shows, recomputed when `UiScale` changes, in `src/presentation/ui/widgets.rs`
 - [ ] T037 [US3] Switch the controls reminder (`src/presentation/ui/hud.rs`) and the title and pause controls lists (`controls_for` in `src/presentation/ui/screens.rs`) to the touch wording while touch UI shows, with sides from `PlayerSettings.touch_zones` (data-model.md)
 - [ ] T038 [US3] Add `SettingRow::TouchZones` as the last row (label, value text, either arrow flips, Restore defaults) and hide it with no focus stop unless touch UI shows, in `src/presentation/ui/settings.rs`; skip hidden stops in the focus order in `src/presentation/ui/widgets.rs` if they are not skipped already
-- [ ] T039 [US3] Implement the compact Settings (two columns, no preview, Back and Restore defaults in one row) and compact Paused (buttons beside the controls list) arrangements from contracts/touch-ui.md `Compact layout`, in `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`
-- [ ] T040 [US3] Run quickstart steps 4 and 5, and step 7 for Settings and Paused, and record them in `tests/browser-smoke.md`
+- [ ] T039 [US3] Implement unmute through Volume (data-model.md `PlayerSettings` volume step rule; contracts/touch-ui.md `Unmute through Volume`): while `InputMode::touch_controls()`, stepping Volume up with `PlayerSettings.sound_enabled` false also sets it true; with touch UI off the step is unchanged, in `src/presentation/ui/settings.rs` (pass the touch flag into `apply_step` from `src/presentation/ui/input_map.rs`)
+- [ ] T040 [US3] Implement the compact Settings (two columns, no preview, Back and Restore defaults in one row) and compact Paused (buttons beside the controls list) arrangements from contracts/touch-ui.md `Compact layout`, in `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`
+- [ ] T041 [US3] Run quickstart steps 4 and 5, and step 7 for Settings and Paused, and record them in `tests/browser-smoke.md`
 
 **Checkpoint**: Everything a keyboard player can do, a touch player can do by tapping.
 
@@ -157,8 +158,9 @@ compact Settings and Paused screens.
 
 **Independent Test**: quickstart step 9.
 
-- [ ] T041 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
-- [ ] T042 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
+- [ ] T042 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
+- [ ] T043 [US5] Owner task: create a GitHub repository, add it as the `origin` remote, push `main`, and turn on GitHub Pages for the existing `.github/workflows/deploy-pages.yml`; record the site URL in `specs/006-touch-mobile-controls/quickstart.md`. Needed for iPhone and iPad install (T044) and the Safari checks (T050)
+- [ ] T044 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
 
 **Checkpoint**: Install and offline work on a phone.
 
@@ -166,15 +168,15 @@ compact Settings and Paused screens.
 
 ## Phase 8: Polish and Cross-Cutting Concerns
 
-- [ ] T043 [P] Teach the perf script touch: a touch `pointerdown` in the swing half (from `touch_zones` in `derby.settings`) counts as a swing input labelled "touch", one in the load half does not; read `touch_zones`; bump `SCRIPT_VERSION` to "spec 006"; add bookmarklet build instructions in a comment, in `tests/t062-perf-console.js`
-- [ ] T044 [P] Run the theme audit from spec 002's quickstart and fix anything it prints (record in `specs/006-touch-mobile-controls/quickstart.md`)
-- [ ] T045 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo check --target wasm32-unknown-unknown`; record the counts in `specs/006-touch-mobile-controls/quickstart.md`
-- [ ] T046 Run `trunk build --release` and record the `.wasm` and audio sizes against the 186,912-byte budget (SC-008) in `specs/006-touch-mobile-controls/quickstart.md`
-- [ ] T047 Run quickstart step 1 (desktop regression in Chrome, Firefox, and Edge) and record it in `tests/browser-smoke.md`
-- [ ] T048 Run quickstart steps 7 (full layout matrix: every theme and interface size at 740x360, 844x390, and 1024x768) and 8 (iPhone and iPad in Safari), and record them in `tests/browser-smoke.md`
-- [ ] T049 Run quickstart step 10 (perf on each test device) and record the reports in `tests/browser-smoke.md`
-- [ ] T050 Run quickstart step 11 (first-time player and owner playtest) and record it in `tests/browser-smoke.md`
-- [ ] T051 Set the spec status to Complete with the date and any accepted exceptions, in `specs/006-touch-mobile-controls/spec.md`
+- [ ] T045 [P] Teach the perf script touch: a touch `pointerdown` in the swing half (from `touch_zones` in `derby.settings`) counts as a swing input labelled "touch", one in the load half does not; read `touch_zones`; bump `SCRIPT_VERSION` to "spec 006"; add bookmarklet build instructions in a comment, in `tests/t062-perf-console.js`
+- [ ] T046 [P] Run the theme audit from spec 002's quickstart and fix anything it prints (record in `specs/006-touch-mobile-controls/quickstart.md`)
+- [ ] T047 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo check --target wasm32-unknown-unknown`; record the counts in `specs/006-touch-mobile-controls/quickstart.md`
+- [ ] T048 Run `trunk build --release` and record the `.wasm` and audio sizes against the 186,912-byte budget (SC-008) in `specs/006-touch-mobile-controls/quickstart.md`
+- [ ] T049 Run quickstart step 1 (desktop regression in Chrome, Firefox, and Edge) and record it in `tests/browser-smoke.md`
+- [ ] T050 Run quickstart steps 7 (full layout matrix: every theme and interface size at 740x360, 844x390, and 1024x768) and 8 (iPhone and iPad in Safari), and record them in `tests/browser-smoke.md`
+- [ ] T051 Run quickstart step 10 (perf on each test device) and record the reports in `tests/browser-smoke.md`
+- [ ] T052 Run quickstart step 11 (first-time player and owner playtest) and record it in `tests/browser-smoke.md`
+- [ ] T053 Set the spec status to Complete with the date and any accepted exceptions, in `specs/006-touch-mobile-controls/spec.md`
 
 ---
 
@@ -191,7 +193,8 @@ compact Settings and Paused screens.
 - US3 (Phase 6) depends on Foundation and US1's button touch support (T017) and compact rule (T020).
   It can run alongside US2: its files are the HUD, settings, screens, and widgets, while US2's are
   `input.rs` and the zone labels. T033 and T037 also edit `hud.rs`, so run them after T029.
-- US5 (Phase 7) depends on US1's shell and manifest changes (T018, T019).
+- US5 (Phase 7) depends on US1's shell and manifest changes (T018, T019). The owner's publishing task
+  (T043) can happen any time and also unblocks the iPhone and iPad checks in T050.
 - Polish depends on every story.
 
 ### Within Each Story
@@ -209,7 +212,7 @@ compact Settings and Paused screens.
 - In US4, T023 and T024 together.
 - In US2, T026 and T027 together.
 - In US3, T031 to T034 together.
-- T043 and T044 together in Polish.
+- T045 and T046 together in Polish.
 
 ### Parallel Example: User Story 1 Tests
 

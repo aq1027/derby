@@ -26,6 +26,9 @@ Version 3 plus one field. Saving and change detection are unchanged.
 | `touch_zones` | `TouchZones` | `LeftLoads` | new; versions 1–3 load with the default |
 | (all version 3 fields) | | | unchanged |
 
+Volume step rule: while touch UI shows, stepping Volume up with `sound_enabled = false` also sets
+`sound_enabled = true` (FR-008a); with touch UI off the step is unchanged from spec 005.
+
 Validation: a missing or unreadable `touch_zones` takes the default without discarding the other
 fields, the same rule earlier versions follow for new fields.
 
@@ -40,6 +43,7 @@ Decides whether touch-only UI is shown.
 
 - `touch_controls()` = `touch_primary || touch_seen`.
 - `portrait(window)` = `touch_primary && window.height() > window.width()`.
+- An iPad with a trackpad reports a fine pointer, so `touch_primary` is false there (accepted limit).
 
 ## TouchClass
 
