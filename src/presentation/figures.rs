@@ -172,8 +172,27 @@ pub const IDLE_BOB_AMPLITUDE: f32 = 0.01;
 
 // --- The catcher (research R8; data-model.md `CatcherState`) ---
 
-/// Depth (scene Z) of the catcher's pelvis, on the pitch line behind the glove.
-pub const CATCHER_PELVIS_DEPTH: f32 = -3.0;
+/// Depth (scene Z) of the catcher's pelvis, on the pitch line far enough behind the mitt that
+/// the mitt is held out clear of the chest.
+pub const CATCHER_PELVIS_DEPTH: f32 = -3.30;
+/// The catcher's mitt: wide and tall, thin along the forearm, so its face looks down the arm at
+/// the pitcher (width, thickness along the forearm, height).
+pub const CATCHER_MITT_SIZE: Vec3 = Vec3::new(0.30, 0.10, 0.30);
+/// The mitt's center, in the glove forearm's frame: at the end of the forearm, in place of the
+/// hand.
+pub const CATCHER_MITT_CENTER: Vec3 =
+    Vec3::new(0.0, -(FOREARM_LENGTH + CATCHER_MITT_SIZE.y * 0.5), 0.0);
+/// How far a caught ball's center sits past the mitt's face: half the drawn ball's radius, so
+/// the ball is seated in the pocket.
+pub const CATCHER_MITT_BALL_SEAT: f32 = 0.07;
+/// Where a caught ball's center sits, in the glove forearm's frame.
+pub const CATCHER_MITT_POCKET: Vec3 = Vec3::new(
+    0.0,
+    -(FOREARM_LENGTH + CATCHER_MITT_SIZE.y + CATCHER_MITT_BALL_SEAT),
+    0.0,
+);
+/// Mitt leather: brown, so it reads apart from the dark shoes and the red sleeves.
+pub const MITT_COLOR: Color = Color::srgb(0.48, 0.27, 0.12);
 /// How far the pelvis drops from standing into the crouch.
 pub const CATCHER_CROUCH_DROP: f32 = 0.48;
 /// The crouch's forward lean, in degrees; the head tilts back as much to watch the pitcher.
@@ -183,6 +202,9 @@ pub const CATCHER_CROUCH_FEET: [Vec3; 2] = [
     Vec3::new(0.27, ANKLE_HEIGHT, 0.08),
     Vec3::new(-0.27, ANKLE_HEIGHT, 0.08),
 ];
+/// The mitt arm's elbow bend in the crouch (spine frame): down and out to the glove side, so
+/// the forearm points ahead and the mitt's face looks at the pitcher.
+pub const CATCHER_MITT_ELBOW: Vec3 = Vec3::new(0.3, -1.0, 0.0);
 /// The bare (right) hand in the crouch, figure-local: tucked by the right thigh.
 pub const CATCHER_BARE_HAND_CROUCH: Vec3 = Vec3::new(-0.30, 0.52, 0.12);
 /// How far the pelvis sits below standing once the catcher has risen.
@@ -192,8 +214,8 @@ pub const CATCHER_RISE_FEET: [Vec3; 2] = [
     Vec3::new(0.16, ANKLE_HEIGHT, 0.02),
     Vec3::new(-0.16, ANKLE_HEIGHT, -0.02),
 ];
-/// The glove at the chest once risen, in the spine's frame.
-pub const CATCHER_RISE_GLOVE: Vec3 = Vec3::new(0.10, 0.32, 0.26);
+/// The mitt's pocket once risen, in the spine's frame: held up in front of the chest.
+pub const CATCHER_RISE_MITT: Vec3 = Vec3::new(0.12, 0.30, 0.55);
 /// The bare hand by the side once risen, figure-local.
 pub const CATCHER_BARE_HAND_RISE: Vec3 = Vec3::new(-0.33, 0.62, 0.04);
 /// Where the catcher stands: under the pelvis, facing the pitcher (+Z).
@@ -1442,21 +1464,21 @@ pub fn catch_point() -> Vec3 {
     crate::app::carried_pitch_position(&pitch, 10 * crate::app::PITCH_WINDOW_END)
 }
 
-/// The glove's pocket, where a caught ball sits (world, for joints posed at an anchor).
-pub fn glove_pocket(joints: &[Transform; Joint::COUNT], side: Side) -> Vec3 {
-    joints[side.elbow().index()].transform_point(GLOVE_POCKET)
+/// The catcher's mitt pocket, where a caught ball sits (world, for joints posed at an anchor).
+pub fn mitt_pocket(joints: &[Transform; Joint::COUNT]) -> Vec3 {
+    joints[Side::Left.elbow().index()].transform_point(CATCHER_MITT_POCKET)
 }
 
-/// Solves an arm so its glove's pocket, not its hand, lands on `pocket` (figure-local). The
-/// pocket sits off the hand along the forearm, so the hand's target is corrected a few times.
-fn reach_with_glove(pose: &mut Pose, side: Side, pocket: Vec3, hint: Vec3) {
+/// Solves the catcher's glove arm so the mitt's pocket lands on `pocket` (figure-local). The
+/// pocket is past the hand along the forearm, so the hand's target is corrected a few times.
+fn reach_with_mitt(pose: &mut Pose, pocket: Vec3, hint: Vec3) {
     let mut hand = pocket;
-    for _ in 0..6 {
-        reach_with_arm(pose, side, hand, hint);
-        let reached = glove_pocket(&forward_kinematics(Transform::IDENTITY, pose), side);
+    for _ in 0..8 {
+        reach_with_arm(pose, Side::Left, hand, hint);
+        let reached = mitt_pocket(&forward_kinematics(Transform::IDENTITY, pose));
         hand += pocket - reached;
     }
-    reach_with_arm(pose, side, hand, hint);
+    reach_with_arm(pose, Side::Left, hand, hint);
 }
 
 /// The crouch: low behind the plate, glove up with its pocket on the catch point.
@@ -1471,7 +1493,7 @@ pub fn catcher_crouch() -> Pose {
         plant_feet(&mut pose);
         let anchor = FigureKind::Catcher.anchor();
         let catch = anchor.rotation.inverse() * (catch_point() - anchor.translation);
-        reach_with_glove(&mut pose, Side::Left, catch, GLOVE_ELBOW);
+        reach_with_mitt(&mut pose, catch, CATCHER_MITT_ELBOW);
         reach_with_arm(
             &mut pose,
             Side::Right,
@@ -1488,7 +1510,12 @@ pub fn catcher_risen() -> Pose {
     pose.root = Vec3::new(0.0, -CATCHER_RISE_DROP, 0.0);
     pose.feet = CATCHER_RISE_FEET;
     plant_feet(&mut pose);
-    reach_from_spine(&mut pose, Side::Left, CATCHER_RISE_GLOVE, GLOVE_ELBOW);
+    let spine = forward_kinematics(Transform::IDENTITY, &pose)[Joint::Spine.index()];
+    reach_with_mitt(
+        &mut pose,
+        spine.transform_point(CATCHER_RISE_MITT),
+        CATCHER_MITT_ELBOW,
+    );
     reach_with_arm(
         &mut pose,
         Side::Right,
@@ -1609,6 +1636,9 @@ pub fn figure_points(kind: FigureKind, anchor: Transform, pose: &Pose) -> Vec<Ve
     if kind.holds_bat() {
         points.push(bat_point(&joints, BAT_LENGTH));
     }
+    if kind == FigureKind::Catcher {
+        points.push(mitt_pocket(&joints));
+    }
     points
 }
 
@@ -1676,10 +1706,7 @@ impl Default for FigurePoses {
         Self {
             figures,
             pitcher_ball: pitcher_ball_position(pitcher.anchor, &pitcher.pose, 0.0),
-            catcher_ball: glove_pocket(
-                &forward_kinematics(catcher.anchor, &catcher.pose),
-                Side::Left,
-            ),
+            catcher_ball: mitt_pocket(&forward_kinematics(catcher.anchor, &catcher.pose)),
             swing: None,
         }
     }
@@ -1782,7 +1809,7 @@ pub fn pose_figures(
     if let Some((landing, _)) = reaction {
         anchor = turned_toward(anchor, &pose, landing, MAX_REACTION_TURN, rise);
     }
-    next.catcher_ball = glove_pocket(&forward_kinematics(anchor, &pose), Side::Left);
+    next.catcher_ball = mitt_pocket(&forward_kinematics(anchor, &pose));
     next.figures[FigureKind::Catcher.index()] = FigurePose { anchor, pose };
 
     next
@@ -1849,6 +1876,7 @@ struct PartMeshes {
     forearm: Handle<Mesh>,
     hand: Handle<Mesh>,
     glove: Handle<Mesh>,
+    mitt: Handle<Mesh>,
     thigh: Handle<Mesh>,
     shin: Handle<Mesh>,
     foot: Handle<Mesh>,
@@ -1868,6 +1896,7 @@ impl PartMeshes {
             forearm: meshes.add(Cuboid::new(ARM_THICKNESS, FOREARM_LENGTH, ARM_THICKNESS)),
             hand: meshes.add(Cuboid::from_length(HAND_SIZE)),
             glove: meshes.add(Cuboid::from_size(GLOVE_SIZE)),
+            mitt: meshes.add(Cuboid::from_size(CATCHER_MITT_SIZE)),
             thigh: meshes.add(Cuboid::new(LEG_THICKNESS, THIGH_LENGTH, LEG_THICKNESS)),
             shin: meshes.add(Cuboid::new(LEG_THICKNESS, SHIN_LENGTH, LEG_THICKNESS)),
             foot: meshes.add(Cuboid::from_size(FOOT_SIZE)),
@@ -1891,6 +1920,7 @@ struct PartMaterials {
     skin: Handle<StandardMaterial>,
     dark: Handle<StandardMaterial>,
     wood: Handle<StandardMaterial>,
+    mitt: Handle<StandardMaterial>,
 }
 
 pub fn spawn_figures(
@@ -1905,6 +1935,7 @@ pub fn spawn_figures(
         skin: materials.add(SKIN_COLOR),
         dark: materials.add(DARK_COLOR),
         wood: materials.add(WOOD_COLOR),
+        mitt: materials.add(MITT_COLOR),
     };
     for kind in FigureKind::ALL {
         let team = materials.add(kind.team_color());
@@ -1990,7 +2021,9 @@ fn spawn_figure(
             &shared.skin,
             Vec3::NEG_Y * FOREARM_LENGTH * 0.5,
         );
-        if kind.glove_side() == Some(side) {
+        if kind == FigureKind::Catcher && kind.glove_side() == Some(side) {
+            part(side.elbow(), &parts.mitt, &shared.mitt, CATCHER_MITT_CENTER);
+        } else if kind.glove_side() == Some(side) {
             part(
                 side.elbow(),
                 &parts.glove,
@@ -3065,7 +3098,7 @@ mod tests {
         let crouch = catcher_crouch();
         assert_limbs_reach(FigureKind::Catcher, &crouch, "crouch");
         let joints = forward_kinematics(anchor, &crouch);
-        let pocket = glove_pocket(&joints, Side::Left);
+        let pocket = mitt_pocket(&joints);
         let deepest = pitched_ball(PITCH_WINDOW_END);
         assert!(
             pocket.z < -2.60 && pocket.z < deepest.z,
@@ -3098,6 +3131,85 @@ mod tests {
             risen.translation.y > pelvis.y + 0.4,
             "stands up to watch a hit"
         );
+    }
+
+    /// The catcher's mitt's eight corners (figure-local) for `pose`.
+    fn mitt_corners(pose: &Pose) -> Vec<Vec3> {
+        let elbow = forward_kinematics(Transform::IDENTITY, pose)[Joint::ElbowL.index()];
+        let half = CATCHER_MITT_SIZE * 0.5;
+        let mut corners = Vec::new();
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    corners.push(
+                        elbow.transform_point(CATCHER_MITT_CENTER + half * Vec3::new(x, y, z)),
+                    );
+                }
+            }
+        }
+        corners
+    }
+
+    /// Whether `point` (figure-local) is inside a box of `size` centered at `center` in `joint`'s
+    /// frame, grown by `margin`.
+    fn inside_part(
+        pose: &Pose,
+        joint: Joint,
+        center: Vec3,
+        size: Vec3,
+        point: Vec3,
+        margin: f32,
+    ) -> bool {
+        let frame = forward_kinematics(Transform::IDENTITY, pose)[joint.index()];
+        let local = frame.rotation.inverse() * (point - frame.translation) - center;
+        (local.abs() - size * 0.5).max_element() < margin
+    }
+
+    #[test]
+    fn the_catchers_mitt_is_held_clear_of_its_body_facing_the_pitcher() {
+        const CLEARANCE: f32 = 0.03;
+        for rise in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let pose = catcher_pose(rise);
+            for corner in mitt_corners(&pose) {
+                assert!(
+                    !inside_part(
+                        &pose,
+                        Joint::Spine,
+                        Vec3::Y * TORSO_SIZE.y * 0.5,
+                        TORSO_SIZE,
+                        corner,
+                        CLEARANCE
+                    ),
+                    "rise {rise}: the mitt is in the chest at {corner}"
+                );
+                assert!(
+                    !inside_part(
+                        &pose,
+                        Joint::Neck,
+                        HEAD_CENTER,
+                        Vec3::splat(HEAD_SIZE),
+                        corner,
+                        CLEARANCE
+                    ),
+                    "rise {rise}: the mitt is in the head at {corner}"
+                );
+            }
+        }
+        let crouch = catcher_crouch();
+        let elbow =
+            forward_kinematics(FigureKind::Catcher.anchor(), &crouch)[Joint::ElbowL.index()];
+        let face = elbow.rotation * Vec3::NEG_Y;
+        assert!(face.z > 0.7, "the mitt's face looks at the pitcher: {face}");
+        // The caught ball sits in front of the mitt, clear of the chest.
+        let ball = catch_point() - FigureKind::Catcher.anchor().translation;
+        assert!(!inside_part(
+            &crouch,
+            Joint::Spine,
+            Vec3::Y * TORSO_SIZE.y * 0.5,
+            TORSO_SIZE,
+            ball,
+            0.14
+        ));
     }
 
     #[test]

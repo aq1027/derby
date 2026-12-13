@@ -14,7 +14,7 @@ starting pose.
 |------|-------------------|--------|--------|
 | Pitcher | Solved from the release point (research R4), on the mound | Toward home (-Z) | Red (today's pitcher color) |
 | Batter | Spine 0.80 off the pitch line in the +X box, level with the ideal contact point (R5) | Toward the plate (-X) | Blue (today's batter color) |
-| Catcher | On the pitch line: body (pelvis) at depth -3.0, glove at depth -2.75 (R8) | Toward the pitcher (+Z) | Red (fielding side) |
+| Catcher | On the pitch line: body (pelvis) at depth -3.30, the mitt held out in front with its pocket at depth -2.75 (R8) | Toward the pitcher (+Z) | Red (fielding side) |
 
 ## Joint
 

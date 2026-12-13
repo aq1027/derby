@@ -18,11 +18,12 @@ Blocky figures from shared cuboid meshes; no assets, no third-party art.
 | Thigh / shin | 0.18 × 0.42 / 0.42 × 0.18 | Hip / Knee |
 | Foot | 0.16 × 0.08 × 0.26 | end of shin |
 | Bat (batter) | 1.0 long: handle 0.06 thick, barrel 0.11 thick | Grip |
-| Glove (catcher, pitcher) | 0.18 × 0.18 × 0.08 on the glove hand | end of forearm |
+| Glove (pitcher) | 0.18 × 0.18 × 0.08 on the glove hand | end of forearm |
+| Catcher's mitt | 0.30 wide × 0.30 tall × 0.10 along the forearm, face down the arm; a caught ball sits seated in its face | end of forearm |
 | Cap (all) | 0.30 × 0.08 × 0.34 | Neck |
 
 Standing height about 1.75 units (today's block height). Colors: team color for torso, sleeves, and
-cap; a neutral for pants; a skin tone for head and hands; dark for shoes and glove; light wood for the
+cap; a neutral for pants; a skin tone for head and hands; dark for shoes and the pitcher's glove; brown leather for the catcher's mitt; light wood for the
 bat. Colors are constants in `figures.rs` and do not change with the theme (spec 002 leaves the 3D
 scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 
@@ -39,6 +40,7 @@ scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 | Early contact solves to a positive bat angle (pull side), late to negative | sign | research R5 |
 | A miss's square pose keeps the bat at least 1.0 unit from the ball | 1.0 | FR-011 |
 | The catcher's glove is behind the deepest in-window contact point | depth < -2.60 | FR-017 |
+| The catcher's mitt stays clear of its chest and head, crouched and rising, and faces the pitcher (within 45°) | 0.03 | FR-017 |
 | Every sampled pose over a full pitch cycle is finite with unit joint rotations | exact | data model |
 | The load pose's stage equals `LoadState::from_held` phase for held 0-130 | exact | SC-004a |
 | Sampling the windup at the same pre-pitch pause step gives the same pose on every pitch | exact | FR-005 |

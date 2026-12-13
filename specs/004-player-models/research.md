@@ -203,7 +203,7 @@ swing, streak, and catch still play, since they carry timing information (FR-014
 **Decision**: Today's camera stays. The camera tests add the figures' extreme points: the pitcher's
 raised knee and arm at full cock, the batter at a full forward lunge and a full lean back with the
 bat extended, and the catcher. They must stay within the view at 960x540, 1280x720, 1920x1080, and
-2560x1440. The catcher's body at depth -3.0 (glove at -2.75) is behind the plate, toward the camera's side of the field. The
+2560x1440. The catcher's body at depth -3.30 (mitt pocket at -2.75) is behind the plate, toward the camera's side of the field. The
 test confirms it is not cut off.
 
 ## R13. Performance and size
