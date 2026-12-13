@@ -2,7 +2,7 @@ use bevy::asset::{AssetMetaCheck, RecursiveDependencyLoadState};
 use bevy::math::Vec3Swizzles;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
-use bevy::time::Fixed;
+use bevy::time::{Fixed, TimeUpdateStrategy};
 
 use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
@@ -491,9 +491,15 @@ pub struct AssetsFailed;
 #[derive(Debug, Clone, Copy, Message)]
 pub struct RetryLoading;
 
+/// The headless app the tests drive. Rule steps run only when a test runs `FixedUpdate` itself:
+/// `App::update` never adds steps for the wall-clock time since the last update, so a slow or busy
+/// machine cannot move the rules on between a test's steps (for example before a pause applies).
 pub fn build_app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, CoreGamePlugin));
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::ZERO,
+    ));
     configure_shared_app(&mut app);
     app
 }
