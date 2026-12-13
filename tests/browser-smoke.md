@@ -442,3 +442,21 @@ Quickstart steps 1, 2, and 7 in `specs/004-player-models/quickstart.md`.
       releases on time.
 - [ ] The pitcher stands on the mound with the rubber under the pivot foot, and reads clearly at
       960x540.
+
+## Spec 004 US3: The Catcher and the Players React (T036) - played, items not itemized
+
+Recorded 2026-12-12 by the project owner, served locally with `trunk serve`. On commit `87e2b79`
+the owner found the catcher's glove inside its chest; commit `b286efd` moved the catcher back to
+depth -3.30 and gave it a visible brown catcher's mitt that the ball is caught in. On that build the
+owner reported "think this is good". Browser, viewport, theme, and size were not recorded; the
+suggested setup was Chrome at 1280x720, Ballpark theme, Medium size, keyboard and mouse. The items
+below were the checklist given; they were not confirmed one by one.
+
+Quickstart steps 5 and 6 in `specs/004-player-models/quickstart.md`.
+
+- [x] The catcher crouches behind the plate holding a visible mitt out in front, clear of its body.
+- [ ] Swing far too early and far too late (misses), and let one pitch go: the bat clearly misses,
+      and the ball carries on into the catcher's mitt and stays there until the next windup.
+- [ ] On hits, the pitcher turns to follow the ball, the batter watches it, and the catcher rises.
+- [ ] With reduced motion on: no idle bob or reactions; the windup, load pose, swing, and catch
+      still play.

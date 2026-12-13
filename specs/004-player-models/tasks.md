@@ -129,7 +129,7 @@ the batter watches, and the catcher rises; with reduced motion the idle bob and 
 - [X] T033 [US3] Hold the ball in the catcher's glove from the carry-on's end until the next pre-pitch pause (contracts/contact-display.md `Unhit pitches`), in `src/app.rs` and `src/presentation/animation.rs`
 - [X] T034 [US3] Add the reactions (pitcher turn, batter watch, catcher rise) and the idle bob, both dropped with reduced motion (research R11), in `src/presentation/figures.rs`
 - [X] T035 [P] [US3] Extend the camera test so the catcher stays in view at all four viewports, in `src/presentation/camera.rs`
-- [ ] T036 [US3] Record the US3 browser check (quickstart steps 5 and 6) in `tests/browser-smoke.md`
+- [X] T036 [US3] Record the US3 browser check (quickstart steps 5 and 6) in `tests/browser-smoke.md`
 
 **Checkpoint**: All three stories are complete.
 
