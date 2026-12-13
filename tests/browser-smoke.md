@@ -570,11 +570,11 @@ Three runs in the same session:
 
 | Check | Result | Measurement |
 |-------|--------|-------------|
-| Frame rate, plate view (SC-005) | Pass | 23.0 s; 59.74 FPS, p50 16.7 ms, p95 16.8 ms, 99.9% of frames 17.5 ms or less; 1 frame over 25 ms (116.5 ms) |
-| Frame rate, side view (SC-005) | Pass | 38.7 s; 59.84 FPS, p50 16.7 ms, p95 16.8 ms, 100.0% of frames 17.5 ms or less; 1 frame over 25 ms (116.7 ms) |
-| Swing input to drawn frame, plate view (SC-005) | Accepted, 1 over budget | 1 Space, 5 clicks; next frame p50 9.8 ms, max 13.0 ms; drawn p50 29.3 ms, max **126.3 ms** (a click at 8.8 s) |
-| Swing input to drawn frame, side view (SC-005) | Accepted, 1 over budget | 9 Space, 1 click; next frame p50 9.4 ms, max 16.5 ms; drawn p50 28.8 ms, max **121.2 ms** (Space at 22.6 s) |
-| Camera switch, input to visible (SC-006, 100 ms) | 4 of 5 pass | Settings row by mouse: plate -> side **143.1 ms** (the first switch), side -> plate 45.4 ms; C key: 39.8, 37.5, and 42.1 ms. No hitch in the second after any switch (longest frame 16.8 ms) |
+| Frame rate, plate view (SC-008) | Pass | 23.0 s; 59.74 FPS, p50 16.7 ms, p95 16.8 ms, 99.9% of frames 17.5 ms or less; 1 frame over 25 ms (116.5 ms) |
+| Frame rate, side view (SC-008) | Pass | 38.7 s; 59.84 FPS, p50 16.7 ms, p95 16.8 ms, 100.0% of frames 17.5 ms or less; 1 frame over 25 ms (116.7 ms) |
+| Swing input to drawn frame, plate view (SC-006) | Accepted, 1 over budget | 1 Space, 5 clicks; next frame p50 9.8 ms, max 13.0 ms; drawn p50 29.3 ms, max **126.3 ms** (a click at 8.8 s) |
+| Swing input to drawn frame, side view (SC-006) | Accepted, 1 over budget | 9 Space, 1 click; next frame p50 9.4 ms, max 16.5 ms; drawn p50 28.8 ms, max **121.2 ms** (Space at 22.6 s) |
+| Camera switch, input to visible (SC-005, 100 ms) | 4 of 5 pass | Settings row by mouse: plate -> side **143.1 ms** (the first switch), side -> plate 45.4 ms; C key: 39.8, 37.5, and 42.1 ms. No hitch in the second after any switch (longest frame 16.8 ms) |
 
 Every input that went over budget was read on the next frame (16.5 ms or less) and then waited on a
 single frame of about 117 ms. Each stall happened once after the page load and did not come back in
@@ -588,3 +588,52 @@ the first hit of the session). This was not confirmed by a profile.
 **Owner decision (2026-12-13)**: accept the once-per-load stall and record it; no fix in spec 005.
 Possible follow-up: draw every piece once from both camera types behind the loading screen, so the
 shaders exist before play. Partially restyled frame seen by eye: not recorded.
+
+## Spec 005 US2, US3, Layout, and Playtest (T022, T030, T035, T036) - passed
+
+Recorded 2026-12-13. The project owner played the build at commit `9d498cf` (game code unchanged
+since), served locally with `trunk serve`, and reported "feels good" and that every check below
+passed. The results were reported as a whole, not item by item; viewport, theme, size, and input
+method per item were not recorded. The Firefox and Edge checks in T030 were reported as passed with
+the rest.
+
+### US2: Follow the hit out to where it lands (T022)
+
+Quickstart steps 4 and 5 in `specs/005-plate-view-camera/quickstart.md`.
+
+- [x] Grounders, line drives, fly balls, a foul to each side, a pop-up, and a home run: the contact is
+      seen from behind the plate, then the camera rises and turns to follow the ball, which stays in
+      view to its landing; the landing marker and distance read clearly; the camera is back behind
+      the plate, still, before the next windup.
+- [x] Reduced motion on (V): a hit cuts to one still raised view of the whole flight, then cuts back
+      for the next pitch; camera shake stays off.
+
+### US3: Switch back to the side view (T030)
+
+Quickstart steps 6 and 7.
+
+- [x] C during a pitch flips to the side view, which looks and plays as before spec 005; the pitch,
+      load, and swing are unaffected. C during a follow flips with the ball in view.
+- [x] Settings reads "Camera: Side view" and changes back; the panel fits with its seven rows.
+- [x] After a reload the last camera choice is kept.
+- [x] The C key and the Camera row work in Chrome, Firefox, and Edge.
+
+### The plate view across themes and sizes (T035)
+
+Quickstart step 8 (FR-016, SC-001).
+
+- [x] In every theme at 960x540 and 2560x1440 and at every interface size, the plate, both batter's
+      boxes, the batter, the pitcher, and the pitch stay clear of the scoreboard, the controls
+      reminder, and the load gauge.
+
+### Playtest (T036, SC-009)
+
+Quickstart step 10. One player, the project owner; SC-009 asks for the owner and at least 80% of any
+other players, so these are the owner's answers.
+
+- [x] The pitch is as easy or easier to time from the plate view: yes.
+- [x] Following the hit makes it more exciting to watch: yes.
+- [x] The replay speed needs no retune in this view: none asked for (spec 003's 3x replay is kept).
+
+New feel critique, for a later spec: the load should be a timing tradeoff (a tap safe, the middle
+perfect, an overhold risky), which the current load model does not match. Not part of spec 005.

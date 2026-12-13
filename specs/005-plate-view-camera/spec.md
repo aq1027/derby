@@ -4,7 +4,10 @@
 
 **Created**: 2026-12-12
 
-**Status**: Draft
+**Status**: Complete (2026-12-13; all tasks done, release gates pass, and the owner's browser checks,
+frame-rate and camera-switch run, and playtest are recorded in `tests/browser-smoke.md`; the owner
+accepted a one-time stall of about 117 ms after a page load on the first switch to the side view and
+the first hit)
 
 **Renamed**: 2026-12-13, from "catcher-view camera" to "plate-view camera" at the owner's request:
 the camera sits behind home plate and the catcher is not shown. The input below keeps the original

@@ -103,7 +103,7 @@ before each windup; with reduced motion the view cuts instead of moving.
 - [X] T019 [US2] Implement the shot selection (data-model.md `PlateShot` and its transitions) and the follow: contact hold, eased rise to `FOLLOW_EYE`, lagged aim over `FOLLOW_AIM_LAG_POINTS` blended in from the pitch look-at, zoom by aim distance, and the elevation cap with field-of-view widening (research R5), in `src/presentation/plate_view.rs`
 - [X] T020 [US2] Implement the return over `RETURN_STEPS` from `replay_end_step` (research R6) and the reduced-motion still shot from `REDUCED_MOTION_EYE`, fitted to the shown path and landing marker within `REDUCED_MOTION_FOV_RANGE` (research R7), in `src/presentation/plate_view.rs`
 - [X] T021 [US2] Feed the plate view each frame from `RuleClock`, `FigureCues`, `FlightReplay`, `HitFlightCue`, the effective reduced-motion setting, and the viewport's aspect, in `src/presentation/camera.rs`
-- [ ] T022 [US2] Record the US2 browser check (quickstart steps 4 and 5) in `tests/browser-smoke.md`
+- [X] T022 [US2] Record the US2 browser check (quickstart steps 4 and 5) in `tests/browser-smoke.md`
 
 **Checkpoint**: Both P1 stories are done; every pitch and every hit reads from the plate view.
 
@@ -129,7 +129,7 @@ this feature. Press C during a pitch to flip back. Reload: the choice is kept.
 - [X] T027 [US3] Add the Camera stepper row before "Camera shake", with immediate apply, saving, and Restore defaults (contracts/camera-setting.md `Settings row`), in `src/presentation/ui/settings.rs`
 - [X] T028 [US3] Add `UiAction::ToggleCamera` (data-model.md `UiAction::ToggleCamera`), map C to it on the shortcut screens, add C to `MAPPED_KEYS`, and handle it by setting `PlayerSettings.camera_view` (data-model.md) to its `next()` and saving, in `src/presentation/ui/input_map.rs`
 - [X] T029 [US3] Add `C` - `Camera view` to the title and pause controls lists, in `src/presentation/ui/screens.rs`
-- [ ] T030 [US3] Record the US3 browser check (quickstart steps 6 and 7) in Chrome, and repeat the C key and the Camera row in Firefox and Edge, since the C key is new player input (constitution: input validated on the target browsers), in `tests/browser-smoke.md`
+- [X] T030 [US3] Record the US3 browser check (quickstart steps 6 and 7) in Chrome, and repeat the C key and the Camera row in Firefox and Edge, since the C key is new player input (constitution: input validated on the target browsers), in `tests/browser-smoke.md`
 
 **Checkpoint**: All three stories are complete.
 
@@ -141,9 +141,9 @@ this feature. Press C during a pitch to flip back. Reload: the choice is kept.
 - [X] T032 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/005-plate-view-camera/quickstart.md`
 - [X] T033 Measure `.wasm` and audio growth against the baseline and record it against the 2% budget in `specs/005-plate-view-camera/quickstart.md` (SC-008)
 - [X] T034 Extend `tests/t062-perf-console.js` so a `derby.settings` write whose `camera_view` changed counts as a switch, like a theme or size change; then run it, copied fresh from the repo, during a round in Retro Arcade on the desktop itself, once in each view, switching the camera with C and with the Settings row several times, and record frame rate, swing latency, and camera-switch time in `tests/browser-smoke.md` (SC-005, SC-006, SC-008)
-- [ ] T035 Check the plate view in every theme at 960x540 and 2560x1440 and at every interface size: the plate, both batter's boxes, the batter, the pitcher, and the pitch clear of the scoreboard, the controls reminder, and the load gauge (FR-016, SC-001, quickstart step 8), and record it in `tests/browser-smoke.md`
-- [ ] T036 Run the owner playtest for SC-009 (is the pitch as easy or easier to time from the plate view; does following the hit make it more exciting; does the replay speed need a retune in this view) and record it in `tests/browser-smoke.md`
-- [ ] T037 Set the spec status to Complete after the gates pass in `specs/005-plate-view-camera/spec.md`
+- [X] T035 Check the plate view in every theme at 960x540 and 2560x1440 and at every interface size: the plate, both batter's boxes, the batter, the pitcher, and the pitch clear of the scoreboard, the controls reminder, and the load gauge (FR-016, SC-001, quickstart step 8), and record it in `tests/browser-smoke.md`
+- [X] T036 Run the owner playtest for SC-009 (is the pitch as easy or easier to time from the plate view; does following the hit make it more exciting; does the replay speed need a retune in this view) and record it in `tests/browser-smoke.md`
+- [X] T037 Set the spec status to Complete after the gates pass in `specs/005-plate-view-camera/spec.md`
 
 ---
 
