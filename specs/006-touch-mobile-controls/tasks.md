@@ -133,19 +133,19 @@ compact Settings and Paused screens.
 
 ### Tests for User Story 3
 
-- [ ] T031 [P] [US3] Add pause control tests per contracts/touch-ui.md `Pause control` (present only on the in-round screen with touch UI; fires `UiAction::Pause` on a touch or click press; carries `TouchControl`; not a focus stop; a touch on it mid-pitch pauses with no swing and no load), in `src/presentation/ui/hud.rs`
-- [ ] T032 [P] [US3] Add minimum touch size tests per contracts/touch-ui.md `Minimum touch size` (44 logical pixels as `44 / UiScale` node pixels at each interface size, only while touch UI shows), in `src/presentation/ui/widgets.rs`
-- [ ] T033 [P] [US3] Add touch wording tests per contracts/touch-ui.md `Touch wording` (reminder and title and pause lists with touch UI; sides swapped for `RightLoads`), in `src/presentation/ui/hud.rs` and `src/presentation/ui/screens.rs`
-- [ ] T034 [P] [US3] Add Touch zones row tests per contracts/touch-ui.md `Touch zones row and settings version 4` (last row, flips both ways, saved at once, Restore defaults, shown and focusable only with touch UI, compact Settings uses two columns in reading order without the preview) and unmute-through-Volume tests per contracts/touch-ui.md `Unmute through Volume` (each row of its table, including no change with touch UI off), in `src/presentation/ui/settings.rs`
+- [X] T031 [P] [US3] Add pause control tests per contracts/touch-ui.md `Pause control` (present only on the in-round screen with touch UI; fires `UiAction::Pause` on a touch or click press; carries `TouchControl`; not a focus stop; a touch on it mid-pitch pauses with no swing and no load), in `src/presentation/ui/hud.rs`
+- [X] T032 [P] [US3] Add minimum touch size tests per contracts/touch-ui.md `Minimum touch size` (44 logical pixels as `44 / UiScale` node pixels at each interface size, only while touch UI shows), in `src/presentation/ui/widgets.rs`
+- [X] T033 [P] [US3] Add touch wording tests per contracts/touch-ui.md `Touch wording` (reminder and title and pause lists with touch UI; sides swapped for `RightLoads`), in `src/presentation/ui/hud.rs` and `src/presentation/ui/screens.rs`
+- [X] T034 [P] [US3] Add Touch zones row tests per contracts/touch-ui.md `Touch zones row and settings version 4` (last row, flips both ways, saved at once, Restore defaults, shown and focusable only with touch UI, compact Settings uses two columns in reading order without the preview) and unmute-through-Volume tests per contracts/touch-ui.md `Unmute through Volume` (each row of its table, including no change with touch UI off), in `src/presentation/ui/settings.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T035 [US3] Add the pause control per contracts/touch-ui.md `Pause control` (two bars drawn with nodes, theme roles, `TouchControl`, `UiAction::Pause`), shown on the in-round screen while `InputMode::touch_controls()`, in `src/presentation/ui/hud.rs`
-- [ ] T036 [US3] Apply the 44-logical-pixel minimum and 8-logical-pixel spacing to every `UiButton` while touch UI shows, recomputed when `UiScale` changes, in `src/presentation/ui/widgets.rs`
-- [ ] T037 [US3] Switch the controls reminder (`src/presentation/ui/hud.rs`) and the title and pause controls lists (`controls_for` in `src/presentation/ui/screens.rs`) to the touch wording while touch UI shows, with sides from `PlayerSettings.touch_zones` (data-model.md)
-- [ ] T038 [US3] Add `SettingRow::TouchZones` as the last row (label, value text, either arrow flips, Restore defaults) and hide it with no focus stop unless touch UI shows, in `src/presentation/ui/settings.rs`; skip hidden stops in the focus order in `src/presentation/ui/widgets.rs` if they are not skipped already
-- [ ] T039 [US3] Implement unmute through Volume (data-model.md `PlayerSettings` volume step rule; contracts/touch-ui.md `Unmute through Volume`): while `InputMode::touch_controls()`, stepping Volume up with `PlayerSettings.sound_enabled` false also sets it true; with touch UI off the step is unchanged, in `src/presentation/ui/settings.rs` (pass the touch flag into `apply_step` from `src/presentation/ui/input_map.rs`)
-- [ ] T040 [US3] Implement the compact Settings (two columns, no preview, Back and Restore defaults in one row) and compact Paused (buttons beside the controls list) arrangements from contracts/touch-ui.md `Compact layout`, in `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`
+- [X] T035 [US3] Add the pause control per contracts/touch-ui.md `Pause control` (two bars drawn with nodes, theme roles, `TouchControl`, `UiAction::Pause`), shown on the in-round screen while `InputMode::touch_controls()`, in `src/presentation/ui/hud.rs`
+- [X] T036 [US3] Apply the 44-logical-pixel minimum and 8-logical-pixel spacing to every `UiButton` while touch UI shows, recomputed when `UiScale` changes, in `src/presentation/ui/widgets.rs`
+- [X] T037 [US3] Switch the controls reminder (`src/presentation/ui/hud.rs`) and the title and pause controls lists (`controls_for` in `src/presentation/ui/screens.rs`) to the touch wording while touch UI shows, with sides from `PlayerSettings.touch_zones` (data-model.md)
+- [X] T038 [US3] Add `SettingRow::TouchZones` as the last row (label, value text, either arrow flips, Restore defaults) and hide it with no focus stop unless touch UI shows, in `src/presentation/ui/settings.rs`; skip hidden stops in the focus order in `src/presentation/ui/widgets.rs` if they are not skipped already
+- [X] T039 [US3] Implement unmute through Volume (data-model.md `PlayerSettings` volume step rule; contracts/touch-ui.md `Unmute through Volume`): while `InputMode::touch_controls()`, stepping Volume up with `PlayerSettings.sound_enabled` false also sets it true; with touch UI off the step is unchanged, in `src/presentation/ui/settings.rs` (pass the touch flag into `apply_step` from `src/presentation/ui/input_map.rs`)
+- [X] T040 [US3] Implement the compact Settings (two columns, no preview, Back and Restore defaults in one row) and compact Paused (buttons beside the controls list) arrangements from contracts/touch-ui.md `Compact layout`, in `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`
 - [ ] T041 [US3] Run quickstart steps 4 and 5, and step 7 for Settings and Paused, and record them in `tests/browser-smoke.md`
 
 **Checkpoint**: Everything a keyboard player can do, a touch player can do by tapping.
@@ -159,7 +159,7 @@ compact Settings and Paused screens.
 **Independent Test**: quickstart step 9.
 
 - [ ] T042 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
-- [ ] T043 [US5] Owner task: create a GitHub repository, add it as the `origin` remote, push `main`, and turn on GitHub Pages for the existing `.github/workflows/deploy-pages.yml`; record the site URL in `specs/006-touch-mobile-controls/quickstart.md`. Needed for iPhone and iPad install (T044) and the Safari checks (T050)
+- [X] T043 [US5] Owner task: create a GitHub repository, add it as the `origin` remote, push `main`, and turn on GitHub Pages for the existing `.github/workflows/deploy-pages.yml`; record the site URL in `specs/006-touch-mobile-controls/quickstart.md`. Needed for iPhone and iPad install (T044) and the Safari checks (T050)
 - [ ] T044 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
 
 **Checkpoint**: Install and offline work on a phone.

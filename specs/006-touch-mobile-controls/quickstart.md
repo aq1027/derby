@@ -46,8 +46,9 @@ Unchanged from spec 002: the grep in
    context, so install and offline checks work here too.
 4. `chrome://inspect` lists the phone's tab: **inspect** gives its console for the perf script.
 
-**iPhone and iPad (Safari)**: use the published GitHub Pages site (needs a GitHub repository and
-remote first; tasks.md has an owner task for it). Before that, `trunk serve --address 0.0.0.0` over Wi-Fi covers steps 2–6 but not
+**iPhone and iPad (Safari)**: use the published GitHub Pages site,
+<https://aq1027.github.io/derby/> (deployed from `main` by `.github/workflows/deploy-pages.yml`;
+first published 2026-12-13, T043). Before that, `trunk serve --address 0.0.0.0` over Wi-Fi covers steps 2–6 but not
 install or offline; under WSL2 this needs mirrored networking or a Windows port proxy for port 8080.
 
 **Layout first on the PC**: Chrome DevTools device toolbar (Ctrl+Shift+M) with a phone preset and touch

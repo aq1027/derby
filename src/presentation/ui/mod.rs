@@ -188,6 +188,7 @@ impl Plugin for GameplayUiPlugin {
                 hud::spawn_result_feedback,
                 hud::spawn_load_gauge,
                 hud::spawn_zone_labels,
+                hud::spawn_pause_control,
                 screens::spawn_screens,
                 settings::spawn_settings,
                 screens::assign_focus_order,
@@ -210,23 +211,37 @@ impl Plugin for GameplayUiPlugin {
         app.add_systems(
             Update,
             (
-                close_settings_outside_menus,
-                sync_active_theme,
-                update_ui_scale,
-                hud::apply_hud_layout,
-                hud::update_hud,
-                hud::track_result_entrance,
-                hud::update_result_feedback,
-                hud::update_load_gauge,
-                screens::update_screens,
-                screens::update_results_table,
-                screens::apply_compact_layout,
-                screens::update_rotate_overlay,
-                settings::update_settings_panel,
-                widgets::update_focus_ring,
-                restyle,
-                // After restyle, which paints the muted tone at full opacity.
-                hud::update_zone_labels,
+                // The HUD and menus (a tuple holds at most 20 systems, so two run in order).
+                (
+                    close_settings_outside_menus,
+                    sync_active_theme,
+                    update_ui_scale,
+                    hud::apply_hud_layout,
+                    hud::update_hud,
+                    hud::update_controls_reminder,
+                    hud::update_pause_control,
+                    hud::track_result_entrance,
+                    hud::update_result_feedback,
+                    hud::update_load_gauge,
+                    screens::update_screens,
+                    screens::update_results_table,
+                    screens::update_controls_lists,
+                    screens::apply_compact_layout,
+                    screens::update_rotate_overlay,
+                    settings::update_settings_panel,
+                    settings::apply_compact_settings,
+                )
+                    .chain(),
+                // Styling.
+                (
+                    widgets::update_focus_ring,
+                    restyle,
+                    // After restyle, which writes the theme's gaps.
+                    widgets::apply_touch_target_size,
+                    // After restyle, which paints the muted tone at full opacity.
+                    hud::update_zone_labels,
+                )
+                    .chain(),
             )
                 .chain()
                 .after(GameRulesSet),
@@ -299,13 +314,22 @@ pub(crate) mod test_support {
     /// The headless round with the whole UI in a `width`x`height` desktop window, touch UI off,
     /// on the title screen.
     pub fn desktop_ui_app(width: u32, height: u32) -> App {
+        ui_app(width, height, false)
+    }
+
+    /// The same on a phone or tablet (touch-primary, so touch UI shows from the start).
+    pub fn touch_ui_app(width: u32, height: u32) -> App {
+        ui_app(width, height, true)
+    }
+
+    fn ui_app(width: u32, height: u32, touch_primary: bool) -> App {
         let mut app = build_app();
         app.init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<UiScale>()
             .add_message::<PlaySound>()
             .add_plugins(GameplayUiPlugin)
-            .insert_resource(InputMode::new(false));
+            .insert_resource(InputMode::new(touch_primary));
         app.world_mut().spawn((
             Window {
                 resolution: WindowResolution::new(width, height),

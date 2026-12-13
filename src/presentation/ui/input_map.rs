@@ -11,11 +11,12 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::settings::{SettingRow, Step, apply_step, apply_toggle};
-use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus};
+use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus, stop_displayed};
 use super::{SettingsOverlay, UiScreen, ui_screen};
 use crate::app::{Initialization, RetryLoading};
 use crate::game::{PauseRequested, RestartRound, ReturnToTitle, StartRound};
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::touch::InputMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiAction {
@@ -173,12 +174,14 @@ pub fn navigate_focus(
     mouse: Res<ButtonInput<MouseButton>>,
     mut focus: ResMut<UiFocus>,
     stops: Query<(Entity, &FocusScope, &FocusOrder)>,
+    layout: Query<(&Node, Option<&ChildOf>)>,
 ) {
     let screen = ui_screen(initialization.state(), &overlay);
     let order = focus_order(
         screen,
         stops
             .iter()
+            .filter(|(entity, ..)| stop_displayed(*entity, &layout))
             .map(|(entity, scope, order)| (entity, *scope, *order)),
     );
     if focus.screen != Some(screen) {
@@ -290,6 +293,7 @@ pub struct RoundRequestWriters<'w> {
 pub fn dispatch_ui_actions(
     initialization: Res<Initialization>,
     system_motion: Option<Res<SystemMotionPreference>>,
+    mode: Option<Res<InputMode>>,
     mut settings: ResMut<PlayerSettings>,
     mut overlay: ResMut<SettingsOverlay>,
     mut actions: MessageReader<UiActionRequested>,
@@ -297,6 +301,7 @@ pub fn dispatch_ui_actions(
 ) {
     let state = initialization.state();
     let prefers_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
     // At most one round request per frame, so Escape in Settings can never also toggle pause.
     let mut round_request_sent = false;
     for UiActionRequested(action) in actions.read() {
@@ -345,7 +350,7 @@ pub fn dispatch_ui_actions(
                 // Closing consumes this frame's round request so it cannot fall through to pause.
                 round_request_sent = true;
             }
-            UiAction::StepSetting(row, step) => apply_step(&mut settings, row, step),
+            UiAction::StepSetting(row, step) => apply_step(&mut settings, row, step, touch_ui),
             UiAction::ToggleSetting(row) => apply_toggle(&mut settings, row),
             UiAction::RestoreDefaults => settings.restore_defaults(),
         }

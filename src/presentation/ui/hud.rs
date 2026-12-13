@@ -7,11 +7,14 @@
 //! active theme uses, so a theme switch restyles in place.
 //!
 //! HUD entities carry [`HudElement`] and never [`UiButton`](super::widgets::UiButton), so the
-//! pointer hit test ignores them and every click during a pitch stays a swing (FR-005).
+//! pointer hit test ignores them and every click during a pitch stays a swing (FR-005). The one
+//! exception is the touch UI's pause control (spec 006): a button in the top-right corner,
+//! spawned apart from the HUD and shown only while touch UI shows.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
+use super::input_map::UiAction;
 use super::roles::{
     FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
     TextTone, text_color,
@@ -27,7 +30,7 @@ use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, TouchZones};
 use crate::presentation::input::LoadControl;
 use crate::presentation::theme::{ActiveTheme, HudLayout, TimingKind, TypeSize, zones};
-use crate::presentation::touch::InputMode;
+use crate::presentation::touch::{InputMode, TouchControl};
 
 /// Marks every HUD entity: display only, never a pointer target.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +41,10 @@ pub struct ScoreboardRoot;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlsReminder;
+
+/// The reminder's text, whose wording follows touch UI and `TouchZones`.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlsReminderText;
 
 /// Which scoreboard value a text shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +66,18 @@ pub const SCORE_BUG_TAG: &str = "DERBY";
 
 /// Shown under the scoreboard before each pitch (ASCII only: the built-in font has no `·`).
 pub const CONTROLS_REMINDER: &str = "Space or click: swing  |  Esc: pause";
+/// The reminder while touch UI shows, for each [`TouchZones`] value (contracts/touch-ui.md).
+pub const TOUCH_REMINDER_LEFT_LOADS: &str = "Left: load  |  Right: swing  |  Pause: top right";
+pub const TOUCH_REMINDER_RIGHT_LOADS: &str = "Right: load  |  Left: swing  |  Pause: top right";
+
+/// The controls reminder: key wording without touch UI, zone wording with it.
+pub fn controls_reminder(touch_ui: bool, zones: TouchZones) -> &'static str {
+    match (touch_ui, zones) {
+        (false, _) => CONTROLS_REMINDER,
+        (true, TouchZones::LeftLoads) => TOUCH_REMINDER_LEFT_LOADS,
+        (true, TouchZones::RightLoads) => TOUCH_REMINDER_RIGHT_LOADS,
+    }
+}
 
 /// Widest score the scoreboard reserves room for, so the panel never resizes mid-round.
 const SCORE_WIDTH_SAMPLE: &str = "0000";
@@ -165,6 +184,7 @@ pub fn spawn_hud(mut commands: Commands) {
             .with_children(|reminder| {
                 reminder.spawn((
                     HudElement,
+                    ControlsReminderText,
                     Text::new(CONTROLS_REMINDER),
                     TextRole::new(TypeSize::Caption, TextTone::Primary, FaceRole::Body),
                 ));
@@ -1321,6 +1341,126 @@ pub fn update_load_gauge(
 
 // ---------------------------------------------------------------------------------------------
 // Touch zone labels (spec 006 US2, contracts/touch-ui.md `Zone labels`)
+
+// ---------------------------------------------------------------------------------------------
+// Touch UI: pause control and reminder wording (spec 006 US3)
+
+/// Root of the pause control: fills the screen with the HUD's padding and holds the control in
+/// its top-right corner.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PauseControlRoot;
+
+/// The touch UI's pause button (contracts/touch-ui.md `Pause control`).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PauseControl;
+
+/// One of the pause control's two bars, filled with the surface text color.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PauseBar;
+
+/// Whether the pause control shows: touch UI on, on the in-round screen.
+pub fn shows_pause_control(touch_ui: bool, state: RoundState) -> bool {
+    touch_ui
+        && matches!(
+            state,
+            RoundState::Ready | RoundState::PitchInFlight | RoundState::Result
+        )
+}
+
+/// The pause control: a `Surface` button drawing two vertical bars, firing `UiAction::Pause`
+/// like Esc. It is a [`TouchControl`], so a touch starting on it never loads or swings, and it is
+/// not a focus stop. The 44-pixel minimum comes from `widgets::apply_touch_target_size`.
+pub fn spawn_pause_control(mut commands: Commands) {
+    commands
+        .spawn((
+            PauseControlRoot,
+            Visibility::Hidden,
+            SurfaceRole::Clear,
+            SpacingRole::padded(SpaceSize::Lg, SpaceSize::Sm),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(zones::FULL),
+                height: Val::Percent(zones::FULL),
+                justify_content: JustifyContent::FlexEnd,
+                align_items: AlignItems::FlexStart,
+                ..default()
+            },
+            BackgroundColor::default(),
+            BorderColor::default(),
+        ))
+        .with_children(|root| {
+            widgets::panel(
+                root,
+                SurfaceRole::Surface,
+                SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+                Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            )
+            .insert((
+                PauseControl,
+                TouchControl,
+                widgets::UiButton {
+                    action: UiAction::Pause,
+                },
+                widgets::WidgetState::default(),
+            ))
+            .with_children(|control| {
+                for _ in 0..2 {
+                    control.spawn((PauseBar, Node::default(), BackgroundColor::default()));
+                }
+            });
+        });
+}
+
+/// Shows the pause control on the in-round screen while touch UI shows (not under the rotate
+/// overlay), and paints its bars from the theme.
+pub fn update_pause_control(
+    initialization: Res<Initialization>,
+    mode: Option<Res<InputMode>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    active: Res<ActiveTheme>,
+    mut roots: Query<&mut Visibility, With<PauseControlRoot>>,
+    mut bars: Query<(&mut Node, &mut BackgroundColor), With<PauseBar>>,
+) {
+    let mode = mode.as_deref().copied().unwrap_or_default();
+    let portrait = windows
+        .single()
+        .is_ok_and(|window| mode.portrait(window.size()));
+    let shown = shows_pause_control(mode.touch_controls() && !portrait, initialization.state());
+    for mut visibility in &mut roots {
+        set_visible(&mut visibility, shown);
+    }
+    let theme = active.tokens();
+    let width = Val::Px(theme.space.xs);
+    let height = Val::Px(theme.space.lg);
+    let color = BackgroundColor(text_color(theme, TextTone::Primary));
+    for (mut node, mut background) in &mut bars {
+        if node.width != width || node.height != height {
+            node.width = width;
+            node.height = height;
+        }
+        background.set_if_neq(color);
+    }
+}
+
+/// Switches the controls reminder between key and touch wording.
+pub fn update_controls_reminder(
+    mode: Option<Res<InputMode>>,
+    settings: Res<PlayerSettings>,
+    mut texts: Query<&mut Text, With<ControlsReminderText>>,
+) {
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    let wording = controls_reminder(touch_ui, settings.touch_zones);
+    for mut text in &mut texts {
+        if text.0 != wording {
+            text.0 = wording.to_owned();
+        }
+    }
+}
 
 /// Zone labels show at this share of the muted text tone's opacity.
 pub const ZONE_LABEL_OPACITY: f32 = 0.6;
@@ -2656,5 +2796,245 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    // --- Spec 006 US3: pause control (T031) -------------------------------------------------
+
+    use super::{PauseControl, PauseControlRoot, shows_pause_control};
+    use crate::presentation::input::GameplayInputPlugin;
+    use crate::presentation::touch::{TouchPlugin, test_input};
+    use crate::presentation::ui::input_map::UiAction;
+    use crate::presentation::ui::test_support::touch_ui_app;
+    use crate::presentation::ui::widgets::Focusable;
+
+    /// The pause control's button entity.
+    fn pause_control(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        let found: Vec<Entity> = world
+            .query_filtered::<Entity, With<PauseControl>>()
+            .iter(world)
+            .collect();
+        assert_eq!(found.len(), 1, "one pause control");
+        found[0]
+    }
+
+    fn pause_control_shown(app: &mut App) -> bool {
+        let control = pause_control(app);
+        shown(app.world(), control)
+    }
+
+    #[test]
+    fn the_pause_control_shows_only_on_the_in_round_screen_with_touch_ui() {
+        for state in IN_ROUND {
+            assert!(shows_pause_control(true, state), "{state:?}");
+            assert!(
+                !shows_pause_control(false, state),
+                "{state:?} without touch UI"
+            );
+        }
+        for state in [
+            RoundState::Loading,
+            RoundState::LoadFailure,
+            RoundState::Title,
+            RoundState::Paused,
+            RoundState::Complete,
+        ] {
+            assert!(!shows_pause_control(true, state), "{state:?}");
+        }
+
+        let mut app = touch_ui_app(844, 390);
+        assert_eq!(state(&app), RoundState::Title);
+        assert!(!pause_control_shown(&mut app), "title");
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Ready);
+        assert!(pause_control_shown(&mut app), "ready");
+        while state(&app) == RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+        assert!(pause_control_shown(&mut app), "pitch in flight");
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        assert!(!pause_control_shown(&mut app), "paused");
+
+        let mut desktop = desktop_ui_app(1280, 720);
+        desktop.world_mut().write_message(StartRound);
+        desktop.update();
+        desktop.update();
+        assert_eq!(state(&desktop), RoundState::Ready);
+        assert!(!pause_control_shown(&mut desktop), "no touch UI");
+    }
+
+    #[test]
+    fn the_pause_control_is_a_touch_control_that_pauses_and_is_not_a_focus_stop() {
+        let mut app = touch_ui_app(844, 390);
+        let control = pause_control(&mut app);
+        let world = app.world();
+        assert_eq!(
+            world.get::<UiButton>(control).map(|button| button.action),
+            Some(UiAction::Pause)
+        );
+        assert!(world.get::<TouchControl>(control).is_some());
+        assert!(
+            world.get::<Focusable>(control).is_none(),
+            "Esc already pauses"
+        );
+        let world = app.world_mut();
+        assert_eq!(
+            world
+                .query_filtered::<(), With<PauseControlRoot>>()
+                .iter(world)
+                .count(),
+            1
+        );
+    }
+
+    /// Swing requests written so far.
+    #[derive(Resource, Default)]
+    struct SwingRequests(usize);
+
+    fn count_swing_requests(
+        mut requests: MessageReader<SwingRequested>,
+        mut count: ResMut<SwingRequests>,
+    ) {
+        count.0 += requests.read().count();
+    }
+
+    /// The whole UI and the real gameplay input on a phone held sideways, in a round, with the
+    /// pause control laid out at a known place (the headless app runs no UI layout).
+    fn phone_input_app() -> (App, Vec2) {
+        let mut app = phone_app(844, 390, PlayerSettings::default());
+        app.add_plugins((GameplayInputPlugin, TouchPlugin));
+        test_input::add_touch_input(&mut app);
+        app.init_resource::<SwingRequests>()
+            .add_systems(Update, count_swing_requests.after(GameRulesSet));
+        let control = pause_control(&mut app);
+        // 60x60 logical pixels in the top-right corner; the window's scale factor is 1.
+        let centre = Vec2::new(800.0, 44.0);
+        app.world_mut().entity_mut(control).insert((
+            ComputedNode {
+                size: Vec2::splat(60.0),
+                ..default()
+            },
+            UiGlobalTransform::from_translation(centre),
+            InheritedVisibility::VISIBLE,
+        ));
+        (app, centre)
+    }
+
+    #[test]
+    fn a_touch_on_the_pause_control_mid_pitch_pauses_with_no_swing_and_no_load() {
+        let (mut app, centre) = phone_input_app();
+        while state(&app) == RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+        // The control sits in the swing half (LeftLoads), so only its marker keeps this a pause.
+        test_input::start(&mut app, 1, centre);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+        assert_eq!(app.world().resource::<LoadControl>().started_step(), None);
+        test_input::end(&mut app, 1, centre);
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused, "lifting does nothing more");
+        assert_eq!(app.world().resource::<SwingRequests>().0, 0, "no swing");
+    }
+
+    #[test]
+    fn a_touch_on_the_pause_control_in_the_load_half_never_loads() {
+        let settings = PlayerSettings {
+            touch_zones: TouchZones::RightLoads,
+            ..PlayerSettings::default()
+        };
+        let (mut app, centre) = phone_input_app();
+        app.insert_resource(settings);
+        assert_eq!(state(&app), RoundState::Ready);
+        test_input::start(&mut app, 1, centre);
+        app.update();
+        assert_eq!(
+            app.world().resource::<LoadControl>().started_step(),
+            None,
+            "a touch on the control never loads"
+        );
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+    }
+
+    #[test]
+    fn a_click_on_the_pause_control_pauses() {
+        let (mut app, centre) = phone_input_app();
+        assert_eq!(state(&app), RoundState::Ready);
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .set_physical_cursor_position(Some(centre.as_dvec2()));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        app.update();
+        assert_eq!(state(&app), RoundState::Paused);
+    }
+
+    // --- Spec 006 US3: touch wording, reminder (T033) ---------------------------------------
+
+    use super::{TOUCH_REMINDER_LEFT_LOADS, TOUCH_REMINDER_RIGHT_LOADS, controls_reminder};
+
+    #[test]
+    fn the_reminder_names_the_zones_and_the_pause_control_with_touch_ui() {
+        assert_eq!(
+            TOUCH_REMINDER_LEFT_LOADS,
+            "Left: load  |  Right: swing  |  Pause: top right"
+        );
+        assert_eq!(
+            TOUCH_REMINDER_RIGHT_LOADS,
+            "Right: load  |  Left: swing  |  Pause: top right"
+        );
+        for zones in [TouchZones::LeftLoads, TouchZones::RightLoads] {
+            assert_eq!(
+                controls_reminder(false, zones),
+                SPEC_005_REMINDER,
+                "{zones:?}"
+            );
+        }
+        assert_eq!(
+            controls_reminder(true, TouchZones::LeftLoads),
+            TOUCH_REMINDER_LEFT_LOADS
+        );
+        assert_eq!(
+            controls_reminder(true, TouchZones::RightLoads),
+            TOUCH_REMINDER_RIGHT_LOADS
+        );
+
+        let mut app = phone_app(844, 390, PlayerSettings::default());
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(shown_reminder_texts(&mut app), [TOUCH_REMINDER_LEFT_LOADS]);
+        app.world_mut().resource_mut::<PlayerSettings>().touch_zones = TouchZones::RightLoads;
+        app.update();
+        assert_eq!(shown_reminder_texts(&mut app), [TOUCH_REMINDER_RIGHT_LOADS]);
+    }
+
+    #[test]
+    fn a_touchscreen_laptop_switches_to_touch_wording_after_its_first_touch() {
+        let mut app = desktop_ui_app(1280, 720);
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.update();
+        assert_eq!(shown_reminder_texts(&mut app), [SPEC_005_REMINDER]);
+        app.world_mut().resource_mut::<InputMode>().touch_seen = true;
+        app.update();
+        assert_eq!(shown_reminder_texts(&mut app), [TOUCH_REMINDER_LEFT_LOADS]);
     }
 }
