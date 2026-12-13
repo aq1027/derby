@@ -13,7 +13,7 @@ check, provided every check below still passes.
 | `PITCH_LOOK_AT` | (0, 0.5, 5.0) | R3 |
 | `PITCH_FOV_DEG` | 38.0 (vertical, at 16:9) | R3 |
 | `REFERENCE_ASPECT` | 16 / 9: below it the vertical field of view widens to keep the 16:9 horizontal view | R3 |
-| `PLATE_VIEW_BALL_EXIT_DEPTH` | -4.6 | R4 |
+| `PLATE_VIEW_BALL_EXIT_DEPTH` | -5.0 (was -4.6; at 4:3 the ball was still partly on screen there, found in T008) | R4 |
 | `MAX_BALL_SCREEN_FRACTION` | 0.25 of the screen height | R4, FR-002a |
 | `FOLLOW_HOLD_STEPS` | 6 | R5 |
 | `FOLLOW_RISE_STEPS` | 48 | R5 |
@@ -48,9 +48,9 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
 
 ## Unhit pitch (FR-002a)
 
-- From the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, the ball's drawn height (its diameter projected at
-  its depth) is at most `MAX_BALL_SCREEN_FRACTION` of the screen height, and the eye is never inside the
-  ball.
+- From the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, while any of the ball is on screen, its drawn
+  height (its diameter projected at its depth) is at most `MAX_BALL_SCREEN_FRACTION` of the screen
+  height, and the eye is never inside the ball.
 - At `PLATE_VIEW_BALL_EXIT_DEPTH`, the ball is fully below the bottom of the screen at every viewport
   above.
 - After that depth the ball is hidden until the next pre-pitch pause begins. In the side view, spec

@@ -22,7 +22,7 @@ use crate::app::{
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::LoadState;
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
 use crate::presentation::input::LoadControl;
 
@@ -1863,6 +1863,7 @@ impl Plugin for FiguresPlugin {
                 .in_set(FigurePoseSet)
                 .after(crate::app::GameRulesSet),
         );
+        app.add_systems(Update, show_catcher_for_view);
     }
 }
 
@@ -2125,6 +2126,29 @@ fn apply_figure_poses(
         let posed = Transform::from_translation(local_translation(joint.joint, pose))
             .with_rotation(pose.rotation(joint.joint));
         transform.set_if_neq(posed);
+    }
+}
+
+/// Whether the catcher figure, body and mitt, is drawn: in the side view only. In the plate view
+/// it crouches between the eye and the plate, so it is hidden (spec 005 research R4).
+pub fn catcher_drawn(view: CameraView) -> bool {
+    view == CameraView::Side
+}
+
+/// Hides or shows the catcher for the chosen view, at once when the view changes.
+fn show_catcher_for_view(
+    settings: Res<PlayerSettings>,
+    mut figures: Query<(&Figure, &mut Visibility)>,
+) {
+    let visibility = if catcher_drawn(settings.camera_view) {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for (figure, mut figure_visibility) in &mut figures {
+        if figure.0 == FigureKind::Catcher {
+            figure_visibility.set_if_neq(visibility);
+        }
     }
 }
 
@@ -3450,5 +3474,44 @@ mod tests {
             moving.get(FigureKind::Batter).pose,
             still.get(FigureKind::Batter).pose
         );
+    }
+
+    // --- Spec 005 T009: the catcher is hidden in the plate view ---
+
+    #[test]
+    fn the_catcher_is_hidden_in_the_plate_view_and_drawn_in_the_side_view() {
+        assert!(!catcher_drawn(CameraView::Plate));
+        assert!(catcher_drawn(CameraView::Side));
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<FigurePoses>()
+            .insert_resource(PlayerSettings::default())
+            .add_systems(Startup, spawn_figures)
+            .add_systems(Update, show_catcher_for_view);
+        let shown = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mut query = world.query::<(&Figure, &Visibility)>();
+            let mut shown: Vec<_> = query
+                .iter(world)
+                .map(|(figure, visibility)| (figure.0, *visibility != Visibility::Hidden))
+                .collect();
+            shown.sort_by_key(|(kind, _)| kind.index());
+            shown
+        };
+
+        let all = |catcher: bool| {
+            FigureKind::ALL
+                .into_iter()
+                .map(|kind| (kind, kind != FigureKind::Catcher || catcher))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&mut app), all(false), "the plate view is the default");
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
+        assert_eq!(shown(&mut app), all(true), "drawn at once in the side view");
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Plate;
+        assert_eq!(shown(&mut app), all(false), "hidden at once again");
     }
 }

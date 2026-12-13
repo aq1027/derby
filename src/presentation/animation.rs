@@ -4,16 +4,19 @@ use bevy::prelude::*;
 use crate::app::{
     BallPresentation, CATCHER_GLOVE_DEPTH, FigureCues, FlightReplay, GameAssets, GameRulesSet,
     Initialization, Outcome, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot,
-    SCENE_UNITS_PER_FOOT, SwingLogEntry,
+    RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry, new_pitch,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
+use crate::presentation::plate_view::PLATE_VIEW_BALL_EXIT_DEPTH;
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 const SHADOW_HEIGHT: f32 = 0.12;
+/// The ball's radius in scene units, about 7.5 times a real ball's so it reads at a distance.
+pub const BALL_RADIUS: f32 = 0.14;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
 /// A sweet spot's flash is this much larger and lasts this much longer (contracts/hit-readout.md).
 pub const SWEET_SPOT_FLASH_SCALE: f32 = 1.6;
@@ -249,13 +252,14 @@ pub fn spawn_ball_visual(
 ) {
     commands.spawn((
         BallVisual,
-        Mesh3d(meshes.add(Sphere::new(0.14))),
+        Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 1.0, 0.9),
             emissive: LinearRgba::rgb(3.0, 3.0, 2.2),
             ..default()
         })),
         Transform::from_translation(PITCH_RELEASE_POSITION),
+        Visibility::default(),
     ));
 
     commands.spawn((
@@ -273,6 +277,7 @@ pub fn spawn_ball_visual(
             PITCH_RELEASE_POSITION.z,
         )
         .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+        Visibility::default(),
     ));
 }
 
@@ -502,32 +507,79 @@ pub fn shows_contact_flash(outcome: Outcome) -> bool {
     outcome != Outcome::Miss
 }
 
+/// A drawn part's position and whether it is shown.
+type DrawnPart = (&'static mut Transform, &'static mut Visibility);
+
 fn animate_ball_visual(
     ball: Res<BallPresentation>,
+    settings: Option<Res<PlayerSettings>>,
+    clock: Option<Res<RuleClock>>,
+    cues: Option<Res<FigureCues>>,
     figures: Option<Res<FigurePoses>>,
-    mut ball_query: Query<&mut Transform, (With<BallVisual>, Without<BallShadow>)>,
-    mut shadow_query: Query<&mut Transform, (With<BallShadow>, Without<BallVisual>)>,
+    mut ball_query: Query<DrawnPart, (With<BallVisual>, Without<BallShadow>)>,
+    mut shadow_query: Query<DrawnPart, (With<BallShadow>, Without<BallVisual>)>,
 ) {
-    let mut ball_transform = match ball_query.single_mut() {
-        Ok(transform) => transform,
-        Err(_) => return,
+    let Ok((mut ball_transform, mut ball_visibility)) = ball_query.single_mut() else {
+        return;
     };
-    // Before the release the ball is in the pitcher's glove, then the throwing hand
-    // (contracts/figure-timeline.md); at the release the rules take it from the hand. An unhit
-    // pitch held at the glove depth is drawn in the catcher's glove, which it moves with
-    // (contracts/contact-display.md `Unhit pitches`).
-    let ball_position = match (*ball, figures) {
-        (BallPresentation::Waiting, Some(figures)) => figures.pitcher_ball,
-        (BallPresentation::Pitch { position }, Some(figures)) if is_caught(position) => {
-            figures.catcher_ball
+    let view = settings.map_or(CameraView::default(), |settings| settings.camera_view);
+    let since_release = clock
+        .zip(cues.and_then(|cues| cues.release_step))
+        .and_then(|(clock, release)| clock.step().checked_sub(release));
+    let held = figures.map(|figures| (figures.pitcher_ball, figures.catcher_ball));
+    let drawn = drawn_ball_position(*ball, view, held, since_release);
+    let visibility = if drawn.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    ball_visibility.set_if_neq(visibility);
+    let Some(ball_position) = drawn else {
+        if let Ok((_, mut shadow_visibility)) = shadow_query.single_mut() {
+            shadow_visibility.set_if_neq(Visibility::Hidden);
         }
-        (ball, _) => ball_scene_position(ball),
+        return;
     };
     ball_transform.translation = ball_position;
 
-    if let Ok(mut shadow_transform) = shadow_query.single_mut() {
+    if let Ok((mut shadow_transform, mut shadow_visibility)) = shadow_query.single_mut() {
+        shadow_visibility.set_if_neq(Visibility::Inherited);
         shadow_transform.translation = Vec3::new(ball_position.x, SHADOW_HEIGHT, ball_position.z);
     }
+}
+
+/// Where the ball is drawn this frame, or `None` while it is hidden. `held` is the pitcher's and
+/// the catcher's ball positions from the figures, and `since_release` the rule steps since this
+/// pitch's release.
+///
+/// Before the release the ball is in the pitcher's glove, then the throwing hand
+/// (contracts/figure-timeline.md); at the release the rules take it from the hand. An unhit
+/// pitch held at the glove depth is drawn in the catcher's glove in the side view, which it moves
+/// with (contracts/contact-display.md `Unhit pitches`); in the plate view, where the catcher is
+/// not drawn, it carries on along its line out of the bottom of the screen and is then hidden
+/// until the next pre-pitch pause (spec 005 research R4).
+pub fn drawn_ball_position(
+    ball: BallPresentation,
+    view: CameraView,
+    held: Option<(Vec3, Vec3)>,
+    since_release: Option<u64>,
+) -> Option<Vec3> {
+    match (ball, held) {
+        (BallPresentation::Waiting, Some((pitcher_ball, _))) => Some(pitcher_ball),
+        (BallPresentation::Pitch { position }, held) if is_caught(position) => match view {
+            CameraView::Side => Some(held.map_or(position, |(_, catcher_ball)| catcher_ball)),
+            CameraView::Plate => since_release.and_then(plate_view_unhit_ball),
+        },
+        (ball, _) => Some(ball_scene_position(ball)),
+    }
+}
+
+/// Where an unhit pitch is drawn in the plate view `since_release` rule steps after its release:
+/// on along the pitch's line, or `None` once it reaches `PLATE_VIEW_BALL_EXIT_DEPTH`, below the
+/// screen (spec 005 research R4). Every pitch follows the same line, so this needs no rule state.
+pub fn plate_view_unhit_ball(since_release: u64) -> Option<Vec3> {
+    let position = new_pitch(0).position_at(since_release);
+    (position.z > PLATE_VIEW_BALL_EXIT_DEPTH).then_some(position)
 }
 
 /// Whether a pitched ball has reached the catcher's glove, where the app holds it.
@@ -659,7 +711,7 @@ mod tests {
     use crate::game::hitting::LoadTiming;
     use crate::game::swing::TimingClass;
     use crate::game::{StartRound, SwingRequested};
-    use crate::platform::persistence::PlayerSettings;
+    use crate::platform::persistence::{CameraView, PlayerSettings};
 
     #[derive(Default, Resource)]
     struct CapturedSounds(Vec<SoundCue>);
@@ -1132,6 +1184,10 @@ mod tests {
         use super::{BallVisual, is_caught};
         use crate::presentation::figures::{FigurePoses, FiguresPlugin, catch_point};
         let mut app = build_app();
+        app.insert_resource(PlayerSettings {
+            camera_view: CameraView::Side,
+            ..PlayerSettings::default()
+        });
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
             .add_plugins(FiguresPlugin)
@@ -1172,6 +1228,156 @@ mod tests {
         assert!(caught_frames > 10, "held in the glove through the result");
         let pitcher_ball = app.world().resource::<FigurePoses>().pitcher_ball;
         assert_eq!(drawn(&mut app), pitcher_ball, "back in the pitcher's glove");
+    }
+
+    // --- Spec 005 T008: in the plate view an unhit pitch leaves the bottom of the screen ---
+
+    #[test]
+    fn an_unhit_pitch_stays_small_enough_and_leaves_the_bottom_of_the_screen() {
+        use super::{BALL_RADIUS, plate_view_unhit_ball};
+        use crate::presentation::plate_view::test_view::{PITCH_SHOT_VIEWPORTS, ScreenView};
+        use crate::presentation::plate_view::{
+            MAX_BALL_SCREEN_FRACTION, PITCH_EYE, PLATE_VIEW_BALL_EXIT_DEPTH, PlateViewPose,
+        };
+
+        let pitch = crate::app::new_pitch(0);
+        let exit_step = (0..400)
+            .find(|&step| plate_view_unhit_ball(step).is_none())
+            .expect("the ball reaches the exit depth");
+        assert!(
+            pitch.position_at(exit_step).z <= PLATE_VIEW_BALL_EXIT_DEPTH
+                && pitch.position_at(exit_step - 1).z > PLATE_VIEW_BALL_EXIT_DEPTH
+        );
+        for viewport in PITCH_SHOT_VIEWPORTS {
+            let view = ScreenView::new(
+                &PlateViewPose::pitch_shot(viewport.x / viewport.y),
+                viewport,
+            );
+            let mut on_screen_steps = 0;
+            for step in 0..exit_step {
+                let ball = plate_view_unhit_ball(step).unwrap();
+                assert_eq!(ball, pitch.position_at(step), "on along the pitch's line");
+                assert!(
+                    ball.distance(PITCH_EYE) > BALL_RADIUS * 4.0,
+                    "never at the eye"
+                );
+                let height = view.drawn_height(ball, BALL_RADIUS);
+                let top = view.screen(ball).unwrap().y - height * 0.5;
+                if top < 1.0 {
+                    on_screen_steps += 1;
+                    assert!(
+                        height <= MAX_BALL_SCREEN_FRACTION,
+                        "{viewport}: drawn {height} of the screen tall at step {step}"
+                    );
+                }
+            }
+            assert!(on_screen_steps > 80, "{viewport}: seen most of the way");
+            // At the exit depth the ball's top is already below the screen's bottom.
+            let exit = pitch.position_at(exit_step);
+            let height = view.drawn_height(exit, BALL_RADIUS);
+            let top = view.screen(exit).unwrap().y - height * 0.5;
+            assert!(top > 1.0, "{viewport}: still on screen at the exit ({top})");
+        }
+    }
+
+    #[test]
+    fn a_caught_pitch_is_hidden_in_the_plate_view_and_held_in_the_side_view() {
+        use super::{drawn_ball_position, plate_view_unhit_ball};
+        use crate::app::CATCHER_GLOVE_DEPTH;
+
+        let held_position = Vec3::new(0.0, 0.9, CATCHER_GLOVE_DEPTH);
+        let caught = BallPresentation::Pitch {
+            position: held_position,
+        };
+        let pitcher_ball = Vec3::new(0.0, 1.5, 11.0);
+        let catcher_ball = Vec3::new(0.05, 0.85, -2.8);
+        let held = Some((pitcher_ball, catcher_ball));
+        let past_exit = (0..400)
+            .find(|&s| plate_view_unhit_ball(s).is_none())
+            .unwrap();
+
+        assert_eq!(
+            drawn_ball_position(caught, CameraView::Side, held, Some(past_exit + 50)),
+            Some(catcher_ball),
+            "spec 004's hold in the mitt"
+        );
+        assert_eq!(
+            drawn_ball_position(caught, CameraView::Plate, held, Some(past_exit - 2)),
+            plate_view_unhit_ball(past_exit - 2),
+        );
+        for since in [past_exit, past_exit + 1, past_exit + 200] {
+            assert_eq!(
+                drawn_ball_position(caught, CameraView::Plate, held, Some(since)),
+                None,
+                "hidden until the next pause"
+            );
+        }
+        for view in [CameraView::Plate, CameraView::Side] {
+            assert_eq!(
+                drawn_ball_position(BallPresentation::Waiting, view, held, None),
+                Some(pitcher_ball),
+                "back in the pitcher's glove at the next pause"
+            );
+            let coming = BallPresentation::Pitch {
+                position: PITCH_RELEASE_POSITION,
+            };
+            assert_eq!(
+                drawn_ball_position(coming, view, held, Some(0)),
+                Some(PITCH_RELEASE_POSITION)
+            );
+        }
+    }
+
+    #[test]
+    fn in_the_plate_view_a_missed_pitch_flies_on_then_hides_until_the_next_pause() {
+        use super::BallVisual;
+        use crate::presentation::figures::FiguresPlugin;
+        let mut app = build_app();
+        app.insert_resource(PlayerSettings::default());
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin)
+            .add_systems(Startup, super::spawn_ball_visual)
+            .add_systems(
+                Update,
+                super::animate_ball_visual.after(crate::presentation::figures::FigurePoseSet),
+            );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let drawn = |app: &mut App| {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<(&Transform, &Visibility), With<BallVisual>>();
+            let (transform, visibility) = query.single(app.world()).unwrap();
+            (transform.translation, *visibility)
+        };
+        let state = |app: &App| app.world().resource::<crate::app::Initialization>().state();
+        while state(&app) != RoundState::Result {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        let mut deepest = f32::INFINITY;
+        let mut hidden_frames = 0;
+        while state(&app) == RoundState::Result {
+            let (position, visibility) = drawn(&mut app);
+            if visibility == Visibility::Hidden {
+                hidden_frames += 1;
+            } else {
+                assert_eq!(hidden_frames, 0, "never shown again once hidden");
+                deepest = deepest.min(position.z);
+            }
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert!(
+            deepest < crate::app::CATCHER_GLOVE_DEPTH - 1.0,
+            "carried on past the glove ({deepest})"
+        );
+        assert!(hidden_frames > 10, "hidden through the rest of the result");
+        let (_, visibility) = drawn(&mut app);
+        assert_ne!(visibility, Visibility::Hidden, "back for the next pitch");
     }
 
     // --- Spec 004 T027: the contact flash plays at the contact point ---

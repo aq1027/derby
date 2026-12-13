@@ -65,7 +65,8 @@ asked for; a closer eye (-4) makes the batter fill half the screen and late cont
 
 **Decision**: In the plate view the catcher figure (body and mitt) is hidden. An unhit pitch is
 drawn along its line past the glove depth until it reaches `PLATE_VIEW_BALL_EXIT_DEPTH` (start
--4.6), where it is below the bottom of the frame at every supported window size, and is then hidden
+-5.0; first -4.6, moved in T008 because at 4:3 the ball was still partly on screen there), where it is
+below the bottom of the frame at every supported window size, and is then hidden
 until the next pre-pitch pause. The side view keeps spec 004's catch: drawn catcher, ball held in the
 mitt. The ball's drawn height is capped at a quarter of the screen height (FR-002a, revised; see
 below).
@@ -75,8 +76,8 @@ it and the plate, so with the eye behind the catcher it can only be "out of fram
 an eye in front of it (between -3.3 and -2.6) would sit less than 0.7 units from late contact, where the
 ball fills the screen. The owner chose a ball that flies past and out of view (Clarifications), so the
 ball keeps going along its line until it leaves the bottom of the frame. With R3's values it leaves the
-frame at about depth -4.35, when it is drawn about 18% of the screen tall; late contact shows it at
-about 10%.
+frame fully at about depth -4.8 at 16:9 (about 21% of the screen tall in its last frame on screen) and
+-5.0 at 4:3 (about 17%); late contact shows it at about 10%.
 
 **Spec revision**: FR-002a first said the ball is never drawn taller than 5% of the screen. With the
 enlarged ball that needs the eye at least 8 units from late contact, which halves the pitcher's size

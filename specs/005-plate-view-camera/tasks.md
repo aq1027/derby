@@ -65,15 +65,15 @@ before, and misses leave the bottom of the screen.
 
 ### Tests for User Story 1
 
-- [ ] T007 [P] [US1] Add pitch-shot tests per contracts/plate-view.md `Pitch shot` at 960x540, 1280x720, 1920x1080, 2560x1440, and 1024x768: plate centered and its corners and both batter's boxes in view; the pitcher in its set, windup, and release poses and the batter in its stance, every load pose, and every contact and follow-through pose in view; the pitch's ball in view and outside the meter zone from the release to the deepest contact depth, never covered by a nearer batter or bat part in the stance or a load pose; the ball drawn at least 50% larger at the deepest contact than at the release, in `src/presentation/plate_view.rs`
-- [ ] T008 [P] [US1] Add unhit-pitch tests per contracts/plate-view.md `Unhit pitch`: the ball's drawn height at most `MAX_BALL_SCREEN_FRACTION` from the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, the eye never inside it, fully below the screen at the exit depth, hidden after it until the next pre-pitch pause, and spec 004's hold in the mitt unchanged in the side view, in `src/presentation/animation.rs`
-- [ ] T009 [P] [US1] Add tests that the catcher figure is hidden in the plate view and drawn in the side view, and switches at once when the view changes (data-model.md `Catcher visibility and the unhit ball`), in `src/presentation/figures.rs`
+- [X] T007 [P] [US1] Add pitch-shot tests per contracts/plate-view.md `Pitch shot` at 960x540, 1280x720, 1920x1080, 2560x1440, and 1024x768: plate centered and its corners and both batter's boxes in view; the pitcher in its set, windup, and release poses and the batter in its stance, every load pose, and every contact and follow-through pose in view; the pitch's ball in view and outside the meter zone from the release to the deepest contact depth, never covered by a nearer batter or bat part in the stance or a load pose; the ball drawn at least 50% larger at the deepest contact than at the release, in `src/presentation/plate_view.rs`
+- [X] T008 [P] [US1] Add unhit-pitch tests per contracts/plate-view.md `Unhit pitch`: the ball's drawn height at most `MAX_BALL_SCREEN_FRACTION` from the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, the eye never inside it, fully below the screen at the exit depth, hidden after it until the next pre-pitch pause, and spec 004's hold in the mitt unchanged in the side view, in `src/presentation/animation.rs`
+- [X] T009 [P] [US1] Add tests that the catcher figure is hidden in the plate view and drawn in the side view, and switches at once when the view changes (data-model.md `Catcher visibility and the unhit ball`), in `src/presentation/figures.rs`
 
 ### Implementation for User Story 1
 
-- [ ] T010 [US1] Implement `pitch_shot()` from `PITCH_EYE`, `PITCH_LOOK_AT`, and `PITCH_FOV_DEG`, tuning the constants only within what T007 allows, and use it in place of the Phase 2 stand-in, in `src/presentation/plate_view.rs`
-- [ ] T011 [US1] Hide the catcher figure (body and mitt) while the plate view is chosen and show it in the side view (research R4), in `src/presentation/figures.rs`
-- [ ] T012 [US1] In the plate view, draw an unhit pitch on along its line past the glove depth to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hide it until the next pre-pitch pause; keep the side view's hold in the mitt (research R4), in `src/presentation/animation.rs`
+- [X] T010 [US1] Implement `pitch_shot()` from `PITCH_EYE`, `PITCH_LOOK_AT`, and `PITCH_FOV_DEG`, tuning the constants only within what T007 allows, and use it in place of the Phase 2 stand-in, in `src/presentation/plate_view.rs`
+- [X] T011 [US1] Hide the catcher figure (body and mitt) while the plate view is chosen and show it in the side view (research R4), in `src/presentation/figures.rs`
+- [X] T012 [US1] In the plate view, draw an unhit pitch on along its line past the glove depth to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hide it until the next pre-pitch pause; keep the side view's hold in the mitt (research R4), in `src/presentation/animation.rs`
 - [ ] T013 [US1] Record the US1 browser check (quickstart steps 1 to 3) in `tests/browser-smoke.md`
 
 **Checkpoint**: The plate view is playable for every pitch; hits fly off from the still shot. The MVP.

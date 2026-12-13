@@ -31,6 +31,16 @@ const MOUND_SEGMENTS: u32 = 64;
 /// to the +X side; and its size (width across, length along the pitch line).
 pub const BATTERS_BOX_CENTER: Vec3 = Vec3::new(0.85, 0.0, PITCH_CONTACT_POSITION.z);
 pub const BATTERS_BOX_SIZE: Vec2 = Vec2::new(0.8, 1.3);
+/// Home plate's five corners on the field, its point toward the catcher.
+pub const HOME_PLATE_POINTS: [Vec3; 5] = [
+    Vec3::new(-0.3, 0.0, HOME.z + 0.3),
+    Vec3::new(0.3, 0.0, HOME.z + 0.3),
+    Vec3::new(0.3, 0.0, HOME.z),
+    Vec3::new(0.0, 0.0, HOME.z - 0.3),
+    Vec3::new(-0.3, 0.0, HOME.z),
+];
+/// Height home plate is drawn at, just above the dirt.
+pub const HOME_PLATE_HEIGHT: f32 = 0.1;
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
     Vec3::new(0.0, 0.0, HOME.z + 2.0 * BASE_CORNER),
@@ -173,18 +183,11 @@ pub fn spawn_stadium(
         Transform::from_translation(Vec3::new(0.0, MOUND_TOP_HEIGHT + 0.02, pitcher_rubber_z())),
     ));
 
-    let home_plate = [
-        HOME + Vec3::new(-0.3, 0.0, 0.3),
-        HOME + Vec3::new(0.3, 0.0, 0.3),
-        HOME + Vec3::new(0.3, 0.0, 0.0),
-        HOME + Vec3::new(0.0, 0.0, -0.3),
-        HOME + Vec3::new(-0.3, 0.0, 0.0),
-    ];
     commands.spawn((
         StadiumPart::Plate,
-        Mesh3d(meshes.add(fan_mesh(HOME, &home_plate))),
+        Mesh3d(meshes.add(fan_mesh(HOME, &HOME_PLATE_POINTS))),
         MeshMaterial3d(white.clone()),
-        Transform::from_xyz(0.0, 0.1, 0.0),
+        Transform::from_xyz(0.0, HOME_PLATE_HEIGHT, 0.0),
     ));
     let base_mesh = meshes.add(Cuboid::new(BASE_SIZE, 0.12, BASE_SIZE));
     for position in BASES {
