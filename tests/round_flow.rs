@@ -508,3 +508,105 @@ fn one_seed_replays_the_same_round_hits_and_flights() {
         "a different seed gives different hits"
     );
 }
+
+// --- Spec 004 SC-005: golden round recorded from spec 003's code before any spec 004 change ---
+
+const GOLDEN_SEED: u64 = 0xC0FFEE;
+
+/// FNV-1a over raw bytes, so the checksum is the same on every platform.
+fn fnv1a(hash: &mut u64, bytes: &[u8]) {
+    for byte in bytes {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(0x0100_0000_01B3);
+    }
+}
+
+/// Checksum of the rules' flight path for every scripted pitch, flown from the same contact
+/// steps the scripted round swings at. These are the rules' paths, not the shown ball, which
+/// spec 004 blends from the contact point (FR-010a).
+fn golden_flight_checksum() -> (u64, usize) {
+    use derby::game::ball_flight::simulate_flight;
+    let mut hash = 0xCBF2_9CE4_8422_2325;
+    let mut points = 0;
+    for (index, offset) in SC008_SWINGS.iter().enumerate() {
+        let contact_step = match offset {
+            Some(offset) => (PITCH_IDEAL_CONTACT_STEP as i64 + offset).max(0) as u64,
+            None => PITCH_WINDOW_END + 1,
+        };
+        let result = SwingResult::resolve(
+            index as u64 + 1,
+            contact_step,
+            PITCH_IDEAL_CONTACT_STEP,
+            57..=87,
+            GOLDEN_SEED,
+        );
+        let path = simulate_flight(&result.launch())
+            .map(|flight| flight.path)
+            .unwrap_or_default();
+        points += path.len();
+        for point in path {
+            for value in point.to_array() {
+                fnv1a(&mut hash, &value.to_bits().to_le_bytes());
+            }
+        }
+    }
+    (hash, points)
+}
+
+#[test]
+fn spec_003_golden_round_is_unchanged() {
+    let (snapshot, _) = play_traced_round(GOLDEN_SEED);
+    let log: Vec<_> = snapshot
+        .swing_log
+        .iter()
+        .map(|entry| {
+            (
+                entry.timing,
+                entry.outcome,
+                entry.distance_feet,
+                entry.points,
+                entry.contact_offset,
+                entry.swung,
+            )
+        })
+        .collect();
+    let mut log_hash = 0xCBF2_9CE4_8422_2325;
+    fnv1a(
+        &mut log_hash,
+        format!("{:?}", snapshot.swing_log).as_bytes(),
+    );
+    let (path_hash, path_points) = golden_flight_checksum();
+    use Outcome::{Foul, HomeRun, InPlay, Miss as Missed};
+    use TimingClass::{Early, Foul as FoulTiming, Ideal, Late, Miss};
+    assert_eq!(
+        log,
+        [
+            (Ideal, HomeRun, 388, 196, 0, true),
+            (Miss, Missed, 0, 0, -20, true),
+            (FoulTiming, Foul, 141, 0, -15, true),
+            (Early, InPlay, 247, 61, -9, true),
+            (Ideal, HomeRun, 354, 188, -3, true),
+            (Ideal, InPlay, 262, 65, 4, true),
+            (Late, InPlay, 204, 50, 11, true),
+            (Late, InPlay, 135, 33, 15, true),
+            (Miss, Missed, 0, 0, 16, false),
+            // The +40 swing comes after the window has expired, so it is a no-swing too.
+            (Miss, Missed, 0, 0, 16, false),
+        ]
+    );
+    assert_eq!(
+        (
+            snapshot.score,
+            snapshot.home_runs,
+            snapshot.longest_hit_feet
+        ),
+        (593, 2, 388)
+    );
+    // Every logged field, landing points included.
+    assert_eq!(log_hash, 0x5643_0bf2_03e7_9f9e, "swing log changed");
+    assert_eq!(
+        (path_hash, path_points),
+        (0xe6e3_c8b4_cc74_f087, 4272),
+        "a rule flight path changed"
+    );
+}

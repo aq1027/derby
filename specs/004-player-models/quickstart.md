@@ -21,6 +21,19 @@ Also record the spec 003 golden round (SC-005) before any code change: play seed
 round on `main`'s code and save its swing log, score, and flight-path checksum as the expected values of
 the golden test in `tests/round_flow.rs`. Commit the golden test on its own, passing, before T002.
 
+**Recorded (T001, 2026-12-13, code identical to `main` at `220bb35`)**:
+
+| Measure | Baseline |
+|---------|----------|
+| Release `.wasm` (`trunk build --release`) | 9,301,538 bytes |
+| Audio (`dist/assets/audio/*.wav`) | 109,188 bytes |
+| `cargo test` | 230 passed, 1 ignored (216 lib + 14 `round_flow`) |
+| 2% budget (SC-006) | 186,031 bytes of growth |
+
+Golden round (seed `0xC0FFEE`, `spec_003_golden_round_is_unchanged`): score 593, 2 home runs,
+longest 388 ft; swing-log hash `0x56430bf203e79f9e`; rules flight-path checksum
+`0xe6e3c8b4cc74f087` over 4,272 points.
+
 ## Rule and Pose Tests
 
 ```sh

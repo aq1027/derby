@@ -29,7 +29,7 @@ played on its own.
 
 **Purpose**: Baseline measurements and the new figures module.
 
-- [ ] T001 Run the release build and `cargo test` on `main`'s tip and record the baseline `.wasm` size, audio bytes, and test count in `specs/004-player-models/quickstart.md` (SC-006); then, before any code change, add the golden test `spec_003_golden_round_is_unchanged` to `tests/round_flow.rs` with seed `0xC0FFEE`'s swing log, score, and flight-path checksum recorded from that code as literal expected values, and commit it passing (SC-005)
+- [X] T001 Run the release build and `cargo test` on `main`'s tip and record the baseline `.wasm` size, audio bytes, and test count in `specs/004-player-models/quickstart.md` (SC-006); then, before any code change, add the golden test `spec_003_golden_round_is_unchanged` to `tests/round_flow.rs` with seed `0xC0FFEE`'s swing log, score, and flight-path checksum recorded from that code as literal expected values, and commit it passing (SC-005)
 - [ ] T002 Create `src/presentation/figures.rs` with a module doc comment and the named constants from contracts/figures.md (part sizes, joint offsets, colors) and contracts/figure-timeline.md (timeline steps), one-line comment each, and register it in `src/presentation/mod.rs`
 
 ---
