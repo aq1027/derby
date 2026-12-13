@@ -35,5 +35,8 @@
   gesture (US2), supported orientations (FR-014), and the devices to support and validate on (FR-022).
 - Iteration 2 (2026-12-13): the owner chose two thumbs and two zones, landscape only, and Android (Chrome)
   plus iPhone and iPad (Safari). The answers are recorded under Clarifications and every item passes.
+- Clarify session (2026-12-13): five more answers recorded (resting thumb follows the Shift rule, touch
+  controls from the start on phones and tablets, half-and-half zones, a Touch zones Settings row, zone
+  labels fade after 3 pitches). Re-validated: 16/16 items still pass.
 - "44 by 44 CSS pixels" (FR-009, SC-005) is a measurable size, not an implementation choice.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`.
