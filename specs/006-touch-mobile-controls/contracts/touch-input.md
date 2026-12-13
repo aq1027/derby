@@ -23,8 +23,8 @@ round is `PitchInFlight`, carrying `LoadControl::take_for_swing()`.
 | touch controls not shown, or rotate overlay up | `Control` |
 | left of the middle, `TouchZones = LeftLoads` | `Load` |
 | right of (or on) the middle, `LeftLoads` | `Swing` |
-| left of the middle, `RightLoads` | `Swing` |
-| right of (or on) the middle, `RightLoads` | `Load` |
+| left of (or on) the middle, `RightLoads` | `Swing` |
+| right of the middle, `RightLoads` | `Load` |
 
 A touch keeps its class until it ends or is canceled, wherever it moves.
 

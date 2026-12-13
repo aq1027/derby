@@ -21,6 +21,7 @@ use crate::presentation::{
     input::GameplayInputPlugin,
     stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
+    touch::TouchPlugin,
     ui::GameplayUiPlugin,
 };
 
@@ -532,6 +533,7 @@ pub fn build_render_app() -> App {
         FiguresPlugin,
         GameplayAnimationPlugin,
         GameplayInputPlugin,
+        TouchPlugin,
         GameplayUiPlugin,
     ));
     app
