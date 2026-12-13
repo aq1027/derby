@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 2;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -100,6 +100,42 @@ impl UiSize {
     }
 }
 
+/// The gameplay camera (spec 005); serialized as lowercase strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraView {
+    /// Perspective view from low behind home plate, with the hit follow.
+    #[default]
+    Plate,
+    /// The orthographic side view from specs 001-004, unchanged.
+    Side,
+}
+
+impl CameraView {
+    /// The other view: the Settings stepper (either direction) and the C key both flip it.
+    pub fn next(self) -> Self {
+        match self {
+            CameraView::Plate => CameraView::Side,
+            CameraView::Side => CameraView::Plate,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            CameraView::Plate => "Plate view",
+            CameraView::Side => "Side view",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "plate" => Some(CameraView::Plate),
+            "side" => Some(CameraView::Side),
+            _ => None,
+        }
+    }
+}
+
 fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) -> T {
     let len = values.len() as i32;
     let index = values
@@ -109,7 +145,8 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 2 (see `contracts/settings-storage.md`).
+/// Player settings, schema version 3 (spec 002's `contracts/settings-storage.md`, extended by
+/// spec 005's `contracts/camera-setting.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -125,6 +162,8 @@ pub struct PlayerSettings {
     pub camera_shake: bool,
     /// Hides the post-swing timing meter only; the callout label stays.
     pub timing_meter: bool,
+    /// The gameplay camera; versions 1 and 2 load as the plate view.
+    pub camera_view: CameraView,
 }
 
 impl Default for PlayerSettings {
@@ -138,13 +177,14 @@ impl Default for PlayerSettings {
             ui_size: UiSize::Medium,
             camera_shake: true,
             timing_meter: true,
+            camera_view: CameraView::Plate,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads version 1 or 2; unknown versions and malformed JSON give defaults, and a single
-    /// invalid version 2 field falls back to its own default.
+    /// Reads versions 1 to 3; unknown versions and malformed JSON give defaults, and a single
+    /// invalid version 2 or 3 field falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
         let Some(value) = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
@@ -157,7 +197,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1 | 2)) {
+        if !matches!(version, Some(1..=3)) {
             return defaults;
         }
 
@@ -174,8 +214,8 @@ impl PlayerSettings {
                 .and_then(serde_json::Value::as_bool),
             ..defaults
         };
-        if version == Some(2) {
-            let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
+        let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
+        if matches!(version, Some(2 | 3)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -188,6 +228,11 @@ impl PlayerSettings {
                 .map_or(defaults.volume_percent, normalize_volume);
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
+        }
+        if version == Some(3) {
+            settings.camera_view = text_field("camera_view")
+                .and_then(CameraView::from_storage_name)
+                .unwrap_or(defaults.camera_view);
         }
         settings
     }
@@ -446,8 +491,8 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::{
-        LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION,
-        ThemeId, UiSize,
+        CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
+        SETTINGS_SCHEMA_VERSION, ThemeId, UiSize,
     };
 
     fn record(score: u32, home_runs: u32, longest_hit: f32) -> LocalRecord {
@@ -528,11 +573,20 @@ mod tests {
             ui_size: UiSize::Large,
             camera_shake: false,
             timing_meter: false,
+            camera_view: CameraView::Side,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
 
         assert_eq!(restored, settings);
+        let plate = PlayerSettings {
+            camera_view: CameraView::Plate,
+            ..settings
+        };
+        assert_eq!(
+            PlayerSettings::from_storage_value(Some(&plate.to_storage_value())),
+            plate
+        );
     }
 
     #[test]
@@ -551,23 +605,86 @@ mod tests {
         PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":2,{fields}}}"#)))
     }
 
+    fn stored_v3(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":3,{fields}}}"#)))
+    }
+
     #[test]
-    fn version_two_is_written_with_every_field() {
+    fn version_three_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 2,
+                "schema_version": 3,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
                 "volume_percent": 50,
                 "ui_size": "medium",
                 "camera_shake": true,
-                "timing_meter": true
+                "timing_meter": true,
+                "camera_view": "plate"
             })
         );
+    }
+
+    #[test]
+    fn spec_002_settings_keep_every_field_and_load_the_plate_view() {
+        let migrated = PlayerSettings::from_storage_value(Some(
+            r#"{"schema_version":2,"sound_enabled":false,"reduced_motion":false,
+                "theme":"arcade","volume_percent":30,"ui_size":"large",
+                "camera_shake":false,"timing_meter":false,"camera_view":"side"}"#,
+        ));
+        assert_eq!(
+            migrated,
+            PlayerSettings {
+                sound_enabled: false,
+                reduced_motion: Some(false),
+                theme: ThemeId::Arcade,
+                volume_percent: 30,
+                ui_size: UiSize::Large,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Plate,
+                ..PlayerSettings::default()
+            },
+            "version 2 never had a camera choice, so a stray one is ignored"
+        );
+        assert_eq!(migrated.schema_version, 3, "always held and written as 3");
+    }
+
+    #[test]
+    fn version_three_reads_the_camera_view_and_falls_back_on_its_own() {
+        assert_eq!(
+            stored_v3(r#""camera_view":"side""#).camera_view,
+            CameraView::Side
+        );
+        assert_eq!(
+            stored_v3(r#""camera_view":"plate""#).camera_view,
+            CameraView::Plate
+        );
+        for invalid in [r#""catcher""#, r#""SIDE""#, "1", "null"] {
+            let settings = stored_v3(&format!(r#""theme":"minimal","camera_view":{invalid}"#));
+            assert_eq!(settings.camera_view, CameraView::Plate, "{invalid}");
+            assert_eq!(settings.theme, ThemeId::Minimal, "{invalid}");
+        }
+        assert_eq!(
+            stored_v3(r#""theme":"neon","camera_view":"side""#),
+            PlayerSettings {
+                camera_view: CameraView::Side,
+                ..PlayerSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn camera_view_flips_and_names_itself() {
+        assert_eq!(CameraView::default(), CameraView::Plate);
+        assert_eq!(CameraView::Plate.next(), CameraView::Side);
+        assert_eq!(CameraView::Side.next(), CameraView::Plate);
+        assert_eq!(CameraView::Plate.display_name(), "Plate view");
+        assert_eq!(CameraView::Side.display_name(), "Side view");
     }
 
     #[test]
@@ -583,7 +700,8 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 2, "always held and written as 2");
+        assert_eq!(migrated.schema_version, 3, "always held and written as 3");
+        assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
             r#"{"schema_version":1,"sound_enabled":true,"reduced_motion":null,"theme":"arcade"}"#,
@@ -645,7 +763,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":3,"sound_enabled":false,"theme":"arcade"}"#),
+            Some(r#"{"schema_version":4,"sound_enabled":false,"camera_view":"side"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -729,6 +847,7 @@ mod tests {
             ui_size: UiSize::Small,
             camera_shake: false,
             timing_meter: false,
+            camera_view: CameraView::Side,
             ..PlayerSettings::default()
         };
         settings.restore_defaults();

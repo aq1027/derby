@@ -147,8 +147,10 @@ far and small).
 
 ## R8. Camera shake in the plate view
 
-**Decision**: Reuse `camera_shake_offset` and the shake settings unchanged, applying the offset along
-the camera's own right and up axes. In the plate view the offset is scaled by
+**Decision**: Reuse `camera_shake_offset` and the shake settings unchanged. In the plate view the
+offset is applied along the camera's own right and up axes; the side view keeps adding it in world axes
+exactly as in spec 004, so that view does not change (FR-011; found in T006, since along the side
+camera's axes its shake would read stronger than today's). In the plate view the offset is scaled by
 `PLATE_VIEW_SHAKE_SCALE` (start 0.5), because the batter is about 6 units from the eye, where the side
 view's offset would be a 3° jolt.
 

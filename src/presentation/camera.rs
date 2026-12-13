@@ -2,8 +2,9 @@ use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 
 use crate::app::{BallPresentation, GameRulesSet, Outcome, PresentationSnapshot};
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::ball_scene_position;
+use crate::presentation::plate_view::{PLATE_VIEW_SHAKE_SCALE, PlateViewPose, REFERENCE_ASPECT};
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
@@ -70,19 +71,83 @@ fn update_gameplay_camera(
     shake.remaining = (shake.remaining - time.delta_secs()).max(0.0);
     let shake_disabled = !settings.effective_camera_shake(system_preference.prefers_reduced_motion);
 
-    if let Ok((mut transform, mut projection, camera)) = camera_query.single_mut() {
-        transform.translation = CAMERA_POSITION
-            + camera_tracking_offset(*ball)
-            + camera_shake_offset(shake.remaining, shake.intensity, shake_disabled);
-        if let Projection::Orthographic(orthographic) = &*projection
-            && let Some(viewport) = camera.logical_viewport_size()
-            && viewport.min_element() > 0.0
-        {
-            let origin = camera_viewport_origin(viewport);
-            if orthographic.viewport_origin != origin
-                && let Projection::Orthographic(orthographic) = &mut *projection
+    let Ok((mut transform, mut projection, camera)) = camera_query.single_mut() else {
+        return;
+    };
+    let viewport = camera
+        .logical_viewport_size()
+        .filter(|viewport| viewport.min_element() > 0.0);
+    let aspect = viewport.map_or(REFERENCE_ASPECT, |viewport| viewport.x / viewport.y);
+    let shake_offset = camera_shake_offset(shake.remaining, shake.intensity, shake_disabled);
+    let view = gameplay_view(settings.camera_view, *ball, aspect, shake_offset);
+    if *transform != view.transform {
+        *transform = view.transform;
+    }
+
+    match view.plate_pose {
+        None => {
+            if !matches!(*projection, Projection::Orthographic(_)) {
+                *projection = Projection::Orthographic(gameplay_camera_projection());
+            }
+            if let Projection::Orthographic(orthographic) = &*projection
+                && let Some(viewport) = viewport
             {
-                orthographic.viewport_origin = origin;
+                let origin = camera_viewport_origin(viewport);
+                if orthographic.viewport_origin != origin
+                    && let Projection::Orthographic(orthographic) = &mut *projection
+                {
+                    orthographic.viewport_origin = origin;
+                }
+            }
+        }
+        Some(pose) => {
+            let wanted = pose.projection(aspect);
+            let current_fov = match &*projection {
+                Projection::Perspective(perspective) => Some(perspective.fov),
+                _ => None,
+            };
+            if current_fov != Some(wanted.fov) {
+                *projection = Projection::Perspective(wanted);
+            }
+        }
+    }
+}
+
+/// One frame of the gameplay camera: its transform (shake included), and the plate view's pose
+/// for its perspective projection, or `None` for the side view's orthographic one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct GameplayView {
+    transform: Transform,
+    plate_pose: Option<PlateViewPose>,
+}
+
+/// Picks the chosen view's pose (spec 005 research R1). The side view is exactly as in spec 004:
+/// its fixed pose, its tracking pan, and the shake offset in world axes. The plate view applies
+/// the shake along its own right and up axes, scaled by `PLATE_VIEW_SHAKE_SCALE` (R8).
+fn gameplay_view(
+    view: CameraView,
+    ball: BallPresentation,
+    aspect: f32,
+    shake_offset: Vec3,
+) -> GameplayView {
+    match view {
+        CameraView::Side => {
+            let mut transform = gameplay_camera_transform();
+            transform.translation += camera_tracking_offset(ball) + shake_offset;
+            GameplayView {
+                transform,
+                plate_pose: None,
+            }
+        }
+        CameraView::Plate => {
+            let pose = PlateViewPose::pitch_shot(aspect);
+            let mut transform = pose.transform();
+            transform.translation += (transform.right() * shake_offset.x
+                + transform.up() * shake_offset.y)
+                * PLATE_VIEW_SHAKE_SCALE;
+            GameplayView {
+                transform,
+                plate_pose: Some(pose),
             }
         }
     }
@@ -160,14 +225,19 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        camera_shake_offset, camera_tracking_offset, camera_viewport_origin,
-        gameplay_camera_projection, gameplay_camera_transform,
+        CAMERA_POSITION, CameraShake, GameplayCamera, camera_shake_offset, camera_tracking_offset,
+        camera_viewport_origin, gameplay_camera_projection, gameplay_camera_transform,
+        gameplay_view, spawn_gameplay_camera, update_gameplay_camera,
     };
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::swing::SwingResult;
+    use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
     use crate::presentation::animation::{flight_scene_position, landing_marker_position};
     use crate::presentation::figures::{FigureKind, figure_points};
+    use crate::presentation::plate_view::{
+        PITCH_EYE, PLATE_VIEW_SHAKE_SCALE, PlateViewPose, REFERENCE_ASPECT,
+    };
     use crate::presentation::stadium::{StadiumPart, spawn_stadium};
 
     #[test]
@@ -402,6 +472,114 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_side_view_keeps_its_spec_004_pose_tracking_and_shake() {
+        let shake = Vec3::new(0.2, -0.1, 0.0);
+        let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
+        let path = simulate_flight(&hit.launch()).unwrap().path;
+        let balls = [
+            BallPresentation::Waiting,
+            BallPresentation::Pitch {
+                position: PITCH_RELEASE_POSITION,
+            },
+            BallPresentation::Flight {
+                offset_feet: path[path.len() / 2] - CONTACT_ORIGIN_FEET,
+            },
+        ];
+        for ball in balls {
+            for aspect in [REFERENCE_ASPECT, 4.0 / 3.0] {
+                let view = gameplay_view(CameraView::Side, ball, aspect, shake);
+                assert_eq!(view.plate_pose, None, "orthographic");
+                let expected = gameplay_camera_transform().rotation;
+                assert_eq!(view.transform.rotation, expected);
+                assert_eq!(
+                    view.transform.translation,
+                    CAMERA_POSITION + camera_tracking_offset(ball) + shake,
+                    "{ball:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_plate_view_starts_from_the_still_pitch_shot_with_scaled_shake() {
+        for aspect in [REFERENCE_ASPECT, 4.0 / 3.0] {
+            let pose = PlateViewPose::pitch_shot(aspect);
+            let still = gameplay_view(
+                CameraView::Plate,
+                BallPresentation::Pitch {
+                    position: PITCH_CONTACT_POSITION,
+                },
+                aspect,
+                Vec3::ZERO,
+            );
+            assert_eq!(still.plate_pose, Some(pose));
+            assert_eq!(still.transform, pose.transform());
+
+            let shake = Vec3::new(0.3, -0.2, 0.0);
+            let shaken = gameplay_view(CameraView::Plate, BallPresentation::Waiting, aspect, shake);
+            let offset = shaken.transform.translation - PITCH_EYE;
+            let base = pose.transform();
+            assert!((offset.dot(*base.right()) - shake.x * PLATE_VIEW_SHAKE_SCALE).abs() < 1e-5);
+            assert!((offset.dot(*base.up()) - shake.y * PLATE_VIEW_SHAKE_SCALE).abs() < 1e-5);
+            assert!(
+                offset.dot(*base.forward()).abs() < 1e-5,
+                "never along the view"
+            );
+            assert_eq!(shaken.transform.rotation, base.rotation);
+        }
+    }
+
+    #[test]
+    fn the_camera_takes_the_chosen_views_projection_each_frame() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<CameraShake>()
+            .init_resource::<SystemMotionPreference>()
+            .insert_resource(BallPresentation::Waiting)
+            .insert_resource(PlayerSettings::default())
+            .add_systems(Startup, spawn_gameplay_camera)
+            .add_systems(Update, update_gameplay_camera);
+
+        let camera = |app: &mut App| {
+            app.update();
+            let world = app.world_mut();
+            let mut query =
+                world.query_filtered::<(&Transform, &Projection), With<GameplayCamera>>();
+            let (transform, projection) = query.single(world).unwrap();
+            (*transform, projection.clone())
+        };
+
+        let (transform, projection) = camera(&mut app);
+        assert_eq!(
+            transform,
+            PlateViewPose::pitch_shot(REFERENCE_ASPECT).transform()
+        );
+        assert!(
+            matches!(projection, Projection::Perspective(_)),
+            "the plate view is the default"
+        );
+
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
+        let (transform, projection) = camera(&mut app);
+        assert_eq!(transform, gameplay_camera_transform());
+        assert!(matches!(projection, Projection::Orthographic(_)));
+
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Plate;
+        let (_, projection) = camera(&mut app);
+        let Projection::Perspective(perspective) = projection else {
+            panic!("switching back gives the perspective projection again");
+        };
+        assert!(
+            (perspective.fov
+                - PlateViewPose::pitch_shot(REFERENCE_ASPECT)
+                    .vertical_fov_deg
+                    .to_radians())
+            .abs()
+                < 1e-6
+        );
     }
 
     fn viewport_projection(viewport: Vec2) -> Mat4 {

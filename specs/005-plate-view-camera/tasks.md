@@ -30,7 +30,7 @@ played on its own.
 **Purpose**: The new plate-view module. The size and test baseline is already recorded in
 quickstart.md (research R13).
 
-- [ ] T001 Create `src/presentation/plate_view.rs` with a module doc comment and every named constant from contracts/plate-view.md `Constants`, one-line comment each, and register it in `src/presentation/mod.rs`
+- [X] T001 Create `src/presentation/plate_view.rs` with a module doc comment and every named constant from contracts/plate-view.md `Constants`, one-line comment each, and register it in `src/presentation/mod.rs`
 
 ---
 
@@ -42,11 +42,11 @@ this phase the game starts in a still plate view built from the pitch-shot const
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T002 [P] Add settings tests per contracts/camera-setting.md `Tests` (version 3 round trip of both values, version 2 and version 1 migration to `plate`, invalid `camera_view`, version 4 gives defaults) and for `CameraView::next` and its row text, in `src/platform/persistence.rs`
-- [ ] T003 Implement `CameraView` (data-model.md `CameraView` values and stored strings) and settings version 3 (data-model.md `PlayerSettings.schema_version`, `PlayerSettings.camera_view`) with the reading rules in contracts/camera-setting.md, in `src/platform/persistence.rs`
-- [ ] T004 [P] Add tests that a `PlateViewPose` gives the camera transform looking from `eye` to `look_at` with +Y up and a perspective projection with its field of view, and that below `REFERENCE_ASPECT` the vertical field of view widens so the horizontal view is never narrower than at 16:9 (research R3), in `src/presentation/plate_view.rs`
-- [ ] T005 Implement `PlateViewPose` (data-model.md `PlateViewPose.eye`, `PlateViewPose.look_at`, `PlateViewPose.vertical_fov_deg`) with its transform and aspect-aware perspective projection, in `src/presentation/plate_view.rs`
-- [ ] T006 Pick the view each frame from `PlayerSettings.camera_view` (data-model.md): the side view's orthographic projection, pose, and tracking unchanged, or the plate view pose (for now the still pitch-shot constants) with a perspective projection on the same camera entity; apply shake along the camera's right and up axes, scaled by `PLATE_VIEW_SHAKE_SCALE` in the plate view (research R1, R8); keep every existing side-view test passing unchanged, in `src/presentation/camera.rs`
+- [X] T002 [P] Add settings tests per contracts/camera-setting.md `Tests` (version 3 round trip of both values, version 2 and version 1 migration to `plate`, invalid `camera_view`, version 4 gives defaults) and for `CameraView::next` and its row text, in `src/platform/persistence.rs`
+- [X] T003 Implement `CameraView` (data-model.md `CameraView` values and stored strings) and settings version 3 (data-model.md `PlayerSettings.schema_version`, `PlayerSettings.camera_view`) with the reading rules in contracts/camera-setting.md, in `src/platform/persistence.rs`
+- [X] T004 [P] Add tests that a `PlateViewPose` gives the camera transform looking from `eye` to `look_at` with +Y up and a perspective projection with its field of view, and that below `REFERENCE_ASPECT` the vertical field of view widens so the horizontal view is never narrower than at 16:9 (research R3), in `src/presentation/plate_view.rs`
+- [X] T005 Implement `PlateViewPose` (data-model.md `PlateViewPose.eye`, `PlateViewPose.look_at`, `PlateViewPose.vertical_fov_deg`) with its transform and aspect-aware perspective projection, in `src/presentation/plate_view.rs`
+- [X] T006 Pick the view each frame from `PlayerSettings.camera_view` (data-model.md): the side view's orthographic projection, pose, and tracking unchanged, or the plate view pose (for now the still pitch-shot constants) with a perspective projection on the same camera entity; in the plate view apply shake along the camera's right and up axes, scaled by `PLATE_VIEW_SHAKE_SCALE`, and keep the side view's world-axis shake (research R1, R8); keep every existing side-view test passing unchanged, in `src/presentation/camera.rs`
 
 **Checkpoint**: All tests pass; the game starts in a still plate view, and a stored side view plays
 exactly as before.

@@ -95,9 +95,10 @@ the screen, so the window's shape matters; FR-014's resize case):
 
 ## Shake (FR-015)
 
-- The shake offset is `camera_shake_offset` (spec 002) applied along the camera's right and up axes,
-  times `PLATE_VIEW_SHAKE_SCALE` in the plate view and unscaled in the side view; it is zero with shake
-  off or reduced motion on.
+- In the plate view the shake offset is `camera_shake_offset` (spec 002) applied along the camera's
+  right and up axes, times `PLATE_VIEW_SHAKE_SCALE`, and never along the view direction. The side view
+  adds the offset in world axes exactly as in spec 004 (FR-011). Either way it is zero with shake off or
+  reduced motion on.
 
 ## Pause, restart, switch (FR-012, FR-014)
 

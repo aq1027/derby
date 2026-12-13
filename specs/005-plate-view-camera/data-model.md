@@ -90,7 +90,7 @@ Validation rules:
 
 | View | Catcher figure | Unhit pitch after the glove depth |
 |------|----------------|------------------------------------|
-| Catcher | Hidden | Drawn on along its line to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hidden until the next pre-pitch pause (R4) |
+| Plate | Hidden | Drawn on along its line to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hidden until the next pre-pitch pause (R4) |
 | Side | Drawn (spec 004) | Held in the mitt until the next pre-pitch pause (spec 004) |
 
 Switching views mid-pitch applies the other row at once; the ball's state is not changed, only how it
