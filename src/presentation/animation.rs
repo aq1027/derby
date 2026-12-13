@@ -11,11 +11,13 @@ use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
-use crate::presentation::plate_view::PLATE_VIEW_BALL_EXIT_DEPTH;
+use crate::presentation::plate_view::{PLATE_VIEW_BALL_EXIT_DEPTH, PLATE_VIEW_BALL_RADIUS};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
-const SHADOW_HEIGHT: f32 = 0.12;
-/// The ball's radius in scene units, about 7.5 times a real ball's so it reads at a distance.
+/// Height of the ball's shadow: just above home plate, the highest flat marking on the ground.
+const SHADOW_HEIGHT: f32 = 0.035;
+/// The ball's radius in scene units in the side view, about 7.5 times a real ball's so it reads
+/// from that distant camera; the plate view draws it at `PLATE_VIEW_BALL_RADIUS`.
 pub const BALL_RADIUS: f32 = 0.14;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
 /// A sweet spot's flash is this much larger and lasts this much longer (contracts/hit-readout.md).
@@ -523,6 +525,8 @@ fn animate_ball_visual(
         return;
     };
     let view = settings.map_or(CameraView::default(), |settings| settings.camera_view);
+    let scale = Vec3::splat(ball_scale(view));
+    ball_transform.scale = scale;
     let since_release = clock
         .zip(cues.and_then(|cues| cues.release_step))
         .and_then(|(clock, release)| clock.step().checked_sub(release));
@@ -545,6 +549,7 @@ fn animate_ball_visual(
     if let Ok((mut shadow_transform, mut shadow_visibility)) = shadow_query.single_mut() {
         shadow_visibility.set_if_neq(Visibility::Inherited);
         shadow_transform.translation = Vec3::new(ball_position.x, SHADOW_HEIGHT, ball_position.z);
+        shadow_transform.scale = scale;
     }
 }
 
@@ -571,6 +576,14 @@ pub fn drawn_ball_position(
             CameraView::Plate => since_release.and_then(plate_view_unhit_ball),
         },
         (ball, _) => Some(ball_scene_position(ball)),
+    }
+}
+
+/// The ball's (and its shadow's) scale for the chosen view: the plate view's ball is smaller.
+pub fn ball_scale(view: CameraView) -> f32 {
+    match view {
+        CameraView::Side => 1.0,
+        CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
     }
 }
 
@@ -1234,7 +1247,8 @@ mod tests {
 
     #[test]
     fn an_unhit_pitch_stays_small_enough_and_leaves_the_bottom_of_the_screen() {
-        use super::{BALL_RADIUS, plate_view_unhit_ball};
+        use super::plate_view_unhit_ball;
+        use crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS as BALL_RADIUS;
         use crate::presentation::plate_view::test_view::{PITCH_SHOT_VIEWPORTS, ScreenView};
         use crate::presentation::plate_view::{
             MAX_BALL_SCREEN_FRACTION, PITCH_EYE, PLATE_VIEW_BALL_EXIT_DEPTH, PlateViewPose,
@@ -1278,6 +1292,17 @@ mod tests {
             let top = view.screen(exit).unwrap().y - height * 0.5;
             assert!(top > 1.0, "{viewport}: still on screen at the exit ({top})");
         }
+    }
+
+    #[test]
+    fn the_plate_view_draws_a_smaller_ball_than_the_side_view() {
+        use super::{BALL_RADIUS, ball_scale};
+        use crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS;
+        assert_eq!(ball_scale(CameraView::Side), 1.0);
+        assert!(
+            (ball_scale(CameraView::Plate) * BALL_RADIUS - PLATE_VIEW_BALL_RADIUS).abs() < 1e-6
+        );
+        const { assert!(PLATE_VIEW_BALL_RADIUS < BALL_RADIUS * 0.6) };
     }
 
     #[test]

@@ -44,7 +44,7 @@ dependency on the animation feature for a few eased values).
 
 | Value | Start | Why |
 |-------|-------|-----|
-| Eye | (0, 1.8, -6.5) | On the pitch line so the plate is centered; about a hitter's eye height (the figures' heads are at about 2.0); far enough back that late contact (-2.60) is 3.9 units away |
+| Eye | (0, 1.8, -6.5), moved to -5.5 in R14 | On the pitch line so the plate is centered; about a hitter's eye height (the figures' heads are at about 2.0); far enough back that late contact (-2.60) is 3.9 units away |
 | Look-at | (0, 0.5, 5.0) | Tilts down about 6° so the plate sits above the bottom HUD band |
 | Vertical field of view | 38° at 16:9 | The pitcher is about 16% of the screen tall (86 px at 960x540), readable for the windup (FR-005) |
 | Narrow windows | Field of view widened so the horizontal view never drops below the 16:9 one | Both batter's boxes stay in view at 4:3 (FR-002); portrait is best effort, as in spec 004 |
@@ -207,3 +207,23 @@ existing camera, figure, and golden tests unchanged.
 **Decision**: Reuse the measurements taken at spec 004's polish gates on commit `528870e`, whose code
 is identical to `main` at `01e7145`, where this branch starts: release `.wasm` 9,332,906 bytes, audio
 109,188 bytes, 281 tests passing with 1 ignored. The 2% budget (SC-008) is 186,658 bytes of growth.
+
+## R14. Owner feedback from the US1 browser check
+
+**Decision**: Four changes after the owner played US1 (2026-12-13):
+
+| Change | Value | Why |
+|--------|-------|-----|
+| Smaller ball in the plate view | `PLATE_VIEW_BALL_RADIUS` 0.08 (about 4.3 times a real ball), from 0.14; the side view keeps 0.14 | Up close the 0.14 ball read as a softball. 0.08 is still about 7 pixels across at the release at 960x540 |
+| Camera closer | `PITCH_EYE` depth -5.5, from -6.5 | Asked for with the smaller ball. -5.0 put the batter's lean-back foot below the screen at 960x540, so -5.5 is the closest that passes every pitch-shot check |
+| Ground markings flat | Every flat ground layer sits within 0.024 units of the grass (grass 0, mowed 0.004, infield dirt 0.008, warning track 0.012, infield grass 0.016, the dirt circle around home 0.02, now a flat disk); the foul lines and the batter's boxes are flat chalk strips at 0.024, the boxes as outlines with no raised dirt slab | Seen from the low camera, the old chalk slabs (up to 0.135 high) floated above the dirt |
+| Home plate just above the dirt | 0.03: above the chalk, 0.01 above the dirt circle | The boxes used to stand higher than the plate, so the plate looked sunk |
+
+The bases now sit on the infield dirt instead of floating 0.06 above it, and the ball's shadow is drawn
+at 0.035, just above the plate, instead of 0.12. These ground changes show in both views, since the
+stadium is shared; the side view's camera, pose, and ball size are unchanged.
+
+**Rationale**: The owner's call; every pitch-shot and unhit-pitch check still passes with the new
+values (the exit depth stays -5.0, still fully below the screen at every window size), and a new
+stadium test keeps the chalk flat and the plate just above the dirt.
+

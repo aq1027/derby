@@ -39,8 +39,25 @@ pub const HOME_PLATE_POINTS: [Vec3; 5] = [
     Vec3::new(0.0, 0.0, HOME.z - 0.3),
     Vec3::new(-0.3, 0.0, HOME.z),
 ];
-/// Height home plate is drawn at, just above the dirt.
-pub const HOME_PLATE_HEIGHT: f32 = 0.1;
+/// Heights of the flat ground layers. Each sits just above the one it overlaps so it never
+/// flickers through, and the gaps are small enough that every layer and marking reads as part
+/// of the ground from the plate view's low camera (owner's spec 005 US1 browser check).
+const MOWED_GRASS_HEIGHT: f32 = 0.004;
+const INFIELD_DIRT_HEIGHT: f32 = 0.008;
+const WARNING_TRACK_HEIGHT: f32 = 0.012;
+const INFIELD_GRASS_HEIGHT: f32 = 0.016;
+/// The dirt circle around home plate.
+const HOME_DIRT_HEIGHT: f32 = 0.02;
+/// Chalk: the foul lines and the batter's boxes, painted flat on the dirt and grass.
+pub const CHALK_HEIGHT: f32 = 0.024;
+/// Height home plate is drawn at: just above the dirt and the chalk around it.
+pub const HOME_PLATE_HEIGHT: f32 = 0.03;
+/// Radius of the dirt circle around home plate.
+const HOME_DIRT_RADIUS: f32 = 1.7;
+/// Width of the foul lines' chalk.
+const FOUL_LINE_WIDTH: f32 = 0.09;
+/// Width of the batter's boxes' chalk outline.
+const BOX_LINE_WIDTH: f32 = 0.07;
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
     Vec3::new(0.0, 0.0, HOME.z + 2.0 * BASE_CORNER),
@@ -48,6 +65,8 @@ const BASES: [Vec3; 3] = [
 ];
 
 const BASE_SIZE: f32 = 0.6;
+/// The bases' height; they sit on the infield dirt.
+const BASE_HEIGHT: f32 = 0.12;
 
 /// First and third base sit in fair territory with their outside edge on the foul line and
 /// back corner on the base point; second base is centered on its point.
@@ -119,7 +138,7 @@ pub fn spawn_stadium(
             StadiumPart::Field,
             Mesh3d(meshes.add(ring_mesh(inner, inner + 5.0, -FRAC_PI_4, FRAC_PI_4))),
             MeshMaterial3d(mowed_grass.clone()),
-            Transform::from_xyz(0.0, 0.01, 0.0),
+            Transform::from_xyz(0.0, MOWED_GRASS_HEIGHT, 0.0),
         ));
     }
 
@@ -135,7 +154,7 @@ pub fn spawn_stadium(
         StadiumPart::Field,
         Mesh3d(meshes.add(fan_mesh(HOME, &infield_arc))),
         MeshMaterial3d(dirt.clone()),
-        Transform::from_xyz(0.0, 0.02, 0.0),
+        Transform::from_xyz(0.0, INFIELD_DIRT_HEIGHT, 0.0),
     ));
     let infield_center = HOME + Vec3::Z * BASE_CORNER;
     let inset = BASE_CORNER - 1.1;
@@ -149,7 +168,7 @@ pub fn spawn_stadium(
         StadiumPart::Field,
         Mesh3d(meshes.add(fan_mesh(infield_center, &diamond))),
         MeshMaterial3d(mowed_grass),
-        Transform::from_xyz(0.0, 0.04, 0.0),
+        Transform::from_xyz(0.0, INFIELD_GRASS_HEIGHT, 0.0),
     ));
 
     commands.spawn((
@@ -161,13 +180,16 @@ pub fn spawn_stadium(
             FRAC_PI_4,
         ))),
         MeshMaterial3d(dirt.clone()),
-        Transform::from_xyz(0.0, 0.03, 0.0),
+        Transform::from_xyz(0.0, WARNING_TRACK_HEIGHT, 0.0),
     ));
     commands.spawn((
         StadiumPart::Field,
-        Mesh3d(meshes.add(Cylinder::new(1.7, 0.06))),
+        Mesh3d(meshes.add(fan_mesh(
+            HOME,
+            &arc_points(HOME, HOME_DIRT_RADIUS, 0.0, std::f32::consts::TAU),
+        ))),
         MeshMaterial3d(dirt.clone()),
-        Transform::from_translation(HOME + Vec3::Y * 0.05),
+        Transform::from_xyz(0.0, HOME_DIRT_HEIGHT, 0.0),
     ));
     commands.spawn((
         StadiumPart::Mound,
@@ -189,26 +211,30 @@ pub fn spawn_stadium(
         MeshMaterial3d(white.clone()),
         Transform::from_xyz(0.0, HOME_PLATE_HEIGHT, 0.0),
     ));
-    let base_mesh = meshes.add(Cuboid::new(BASE_SIZE, 0.12, BASE_SIZE));
+    let base_mesh = meshes.add(Cuboid::new(BASE_SIZE, BASE_HEIGHT, BASE_SIZE));
     for position in BASES {
         commands.spawn((
             StadiumPart::Base,
             Mesh3d(base_mesh.clone()),
             MeshMaterial3d(white.clone()),
-            Transform::from_translation(base_center(position) + Vec3::Y * 0.12)
-                .with_rotation(Quat::from_rotation_y(FRAC_PI_4)),
+            Transform::from_translation(
+                base_center(position) + Vec3::Y * (INFIELD_DIRT_HEIGHT + BASE_HEIGHT * 0.5),
+            )
+            .with_rotation(Quat::from_rotation_y(FRAC_PI_4)),
         ));
     }
 
-    let chalk_mesh = meshes.add(Cuboid::new(0.09, 0.025, FENCE_RADIUS));
+    let chalk_mesh = meshes.add(strip_mesh(Vec2::new(FOUL_LINE_WIDTH, FENCE_RADIUS) * 0.5));
     for angle in [-FRAC_PI_4, FRAC_PI_4] {
         let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
         commands.spawn((
             StadiumPart::Chalk,
             Mesh3d(chalk_mesh.clone()),
             MeshMaterial3d(white.clone()),
-            Transform::from_translation(HOME + direction * FENCE_RADIUS * 0.5 + Vec3::Y * 0.1)
-                .with_rotation(Quat::from_rotation_y(angle)),
+            Transform::from_translation(
+                HOME + direction * FENCE_RADIUS * 0.5 + Vec3::Y * CHALK_HEIGHT,
+            )
+            .with_rotation(Quat::from_rotation_y(angle)),
         ));
         commands.spawn((
             StadiumPart::Fence,
@@ -217,26 +243,26 @@ pub fn spawn_stadium(
             Transform::from_translation(HOME + direction * FENCE_RADIUS + Vec3::Y * 3.0),
         ));
     }
-    let box_mesh = meshes.add(Cuboid::new(BATTERS_BOX_SIZE.x, 0.025, BATTERS_BOX_SIZE.y));
-    let box_interior = meshes.add(Cuboid::new(
-        BATTERS_BOX_SIZE.x - 0.14,
-        0.03,
-        BATTERS_BOX_SIZE.y - 0.14,
-    ));
+    // Each batter's box is a chalk outline of four flat strips on the dirt around home.
+    let half = BATTERS_BOX_SIZE * 0.5;
+    let inset = BOX_LINE_WIDTH * 0.5;
+    let side_line = meshes.add(strip_mesh(Vec2::new(inset, half.y)));
+    let end_line = meshes.add(strip_mesh(Vec2::new(half.x, inset)));
     for side in [-1.0, 1.0] {
-        let center = BATTERS_BOX_CENTER * Vec3::new(side, 1.0, 1.0);
-        commands.spawn((
-            StadiumPart::Chalk,
-            Mesh3d(box_mesh.clone()),
-            MeshMaterial3d(white.clone()),
-            Transform::from_translation(center + Vec3::Y * 0.1),
-        ));
-        commands.spawn((
-            StadiumPart::Field,
-            Mesh3d(box_interior.clone()),
-            MeshMaterial3d(dirt.clone()),
-            Transform::from_translation(center + Vec3::Y * 0.12),
-        ));
+        let center = BATTERS_BOX_CENTER * Vec3::new(side, 1.0, 1.0) + Vec3::Y * CHALK_HEIGHT;
+        for (mesh, offset) in [
+            (&side_line, Vec3::X * (half.x - inset)),
+            (&side_line, Vec3::NEG_X * (half.x - inset)),
+            (&end_line, Vec3::Z * (half.y - inset)),
+            (&end_line, Vec3::NEG_Z * (half.y - inset)),
+        ] {
+            commands.spawn((
+                StadiumPart::Chalk,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(white.clone()),
+                Transform::from_translation(center + offset),
+            ));
+        }
     }
 
     commands.spawn((
@@ -337,6 +363,20 @@ fn surface_mesh(vertices: Vec<Vec3>) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vertices)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+}
+
+/// A flat, upward-facing rectangle centered on the origin, `half_size` across X and along Z.
+fn strip_mesh(half_size: Vec2) -> Mesh {
+    let (x, z) = (half_size.x, half_size.y);
+    fan_mesh(
+        Vec3::ZERO,
+        &[
+            Vec3::new(-x, 0.0, z),
+            Vec3::new(x, 0.0, z),
+            Vec3::new(x, 0.0, -z),
+            Vec3::new(-x, 0.0, -z),
+        ],
+    )
 }
 
 fn fan_mesh(center: Vec3, perimeter: &[Vec3]) -> Mesh {
@@ -482,6 +522,60 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn markings_lie_flat_on_the_ground_with_home_plate_just_above() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, spawn_stadium);
+        app.update();
+
+        let world = app.world_mut();
+        let mut parts = world.query::<(&StadiumPart, &Mesh3d, &Transform)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let mut chalk = 0;
+        for (part, mesh, pose) in parts.iter(world) {
+            let heights: Vec<f32> = meshes
+                .get(&mesh.0)
+                .unwrap()
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|&vertex| pose.transform_point(vertex.into()).y)
+                .collect();
+            let (low, high) = heights
+                .iter()
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &y| {
+                    (lo.min(y), hi.max(y))
+                });
+            match part {
+                StadiumPart::Chalk => {
+                    chalk += 1;
+                    assert!(
+                        high - low < 1e-5,
+                        "chalk is painted flat, not a raised slab"
+                    );
+                    assert!((low - CHALK_HEIGHT).abs() < 1e-5, "chalk at {low}");
+                }
+                StadiumPart::Field => {
+                    assert!(
+                        high - low < 1e-5 && high < CHALK_HEIGHT,
+                        "ground layer at {high}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(chalk, 2 + 2 * 4, "two foul lines and two four-sided boxes");
+        const {
+            assert!(
+                HOME_PLATE_HEIGHT > CHALK_HEIGHT && HOME_PLATE_HEIGHT - HOME_DIRT_HEIGHT <= 0.015
+            )
+        };
     }
 
     #[test]

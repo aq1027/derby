@@ -9,7 +9,7 @@ check, provided every check below still passes.
 
 | Constant | Start | Research |
 |----------|-------|----------|
-| `PITCH_EYE` | (0, 1.8, -6.5) | R3 |
+| `PITCH_EYE` | (0, 1.8, -5.5) (was -6.5; moved closer after the US1 browser check) | R3, R14 |
 | `PITCH_LOOK_AT` | (0, 0.5, 5.0) | R3 |
 | `PITCH_FOV_DEG` | 38.0 (vertical, at 16:9) | R3 |
 | `REFERENCE_ASPECT` | 16 / 9: below it the vertical field of view widens to keep the 16:9 horizontal view | R3 |
@@ -29,6 +29,7 @@ check, provided every check below still passes.
 | `REDUCED_MOTION_EYE` | (0, 8.0, -9.0) | R7 |
 | `REDUCED_MOTION_FOV_RANGE` | 24° to 60° | R7 |
 | `PLATE_VIEW_SHAKE_SCALE` | 0.5 | R8 |
+| `PLATE_VIEW_BALL_RADIUS` | 0.08 (the side view keeps 0.14); the ball and its shadow are scaled to it | R14 |
 
 ## Pitch shot (FR-002 to FR-005, SC-001)
 

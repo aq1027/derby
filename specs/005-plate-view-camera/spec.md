@@ -61,6 +61,13 @@ Everything here is what the player sees: the rules from spec 003 do not change.
   raised view from behind home that shows the whole flight and the landing, then cuts back for the
   next pitch. No camera motion.
 
+### Owner feedback 2026-12-13 (US1 browser check)
+
+- "Really good for a first attempt." The ball looked more like a softball than a baseball: the plate
+  view draws it smaller. With the smaller ball the camera moves a bit closer to the plate.
+- The foul lines and batter's boxes should look part of the ground, and home plate should sit slightly
+  above the ground, or level with it. These ground changes show in both views (research R14).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See the Pitch Come In from Behind the Plate (Priority: P1)

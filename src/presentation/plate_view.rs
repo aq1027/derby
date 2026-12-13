@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 use bevy::prelude::*;
 
 /// The pitch shot's eye: on the pitch line, about the batter's eye height, behind the plate (R3).
-pub const PITCH_EYE: Vec3 = Vec3::new(0.0, 1.8, -6.5);
+pub const PITCH_EYE: Vec3 = Vec3::new(0.0, 1.8, -5.5);
 /// Where the pitch shot faces; tilts down about 6° so the plate clears the bottom HUD band (R3).
 pub const PITCH_LOOK_AT: Vec3 = Vec3::new(0.0, 0.5, 5.0);
 /// The pitch shot's vertical field of view, in degrees, at the 16:9 reference aspect (R3).
@@ -58,6 +58,10 @@ pub const REDUCED_MOTION_EYE: Vec3 = Vec3::new(0.0, 8.0, -9.0);
 pub const REDUCED_MOTION_FOV_RANGE: RangeInclusive<f32> = 24.0..=60.0;
 /// Camera shake in the plate view, as a share of the side view's offset (R8).
 pub const PLATE_VIEW_SHAKE_SCALE: f32 = 0.5;
+/// The ball's drawn radius in the plate view, in scene units: about 4.3 times a real ball's,
+/// still readable at the release, where the side view's larger ball read as a softball up close
+/// (owner's US1 browser check).
+pub const PLATE_VIEW_BALL_RADIUS: f32 = 0.08;
 
 /// What the plate view draws for one frame (data-model.md `PlateViewPose`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -123,7 +127,7 @@ pub(crate) mod test_view {
     ];
     /// A point counts as in view when it sits this far inside the screen's edges.
     pub const EDGE_MARGIN: f32 = 0.0075;
-    pub use crate::presentation::animation::BALL_RADIUS;
+    pub use super::PLATE_VIEW_BALL_RADIUS as BALL_RADIUS;
 
     /// A pose seen in a window: projects scene points to screen fractions from the top-left.
     pub struct ScreenView {
