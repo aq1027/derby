@@ -1,4 +1,4 @@
-# Data Model: Catcher-View Camera
+# Data Model: Plate-View Camera
 
 Entities for [spec.md](spec.md), with the decisions in [research.md](research.md). Everything here is
 presentation or settings: no rule data changes (FR-017).
@@ -9,11 +9,11 @@ The player's chosen gameplay view.
 
 | Value | Stored as | Meaning |
 |-------|-----------|---------|
-| `Catcher` | `"catcher"` | Default. Perspective view from low behind the plate, with the follow (R3-R7) |
+| `Plate` | `"plate"` | Default. Perspective view from low behind the plate, with the follow (R3-R7) |
 | `Side` | `"side"` | Today's orthographic side view, unchanged (FR-011) |
 
 - `next()` flips between the two values, for the Settings stepper (either direction) and the C key.
-- Row text: "Camera: Catcher view" or "Camera: Side view".
+- Row text: "Camera: Plate view" or "Camera: Side view".
 
 ## PlayerSettings (version 3)
 
@@ -23,7 +23,7 @@ Spec 002's settings with one new field. Full reading and writing rules are in
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `schema_version` | u32 | 3 | Was 2 |
-| `camera_view` | `CameraView` | `Catcher` | New; versions 1 and 2 load as `Catcher` (FR-013) |
+| `camera_view` | `CameraView` | `Plate` | New; versions 1 and 2 load as `Plate` (FR-013) |
 | (all spec 002 fields) | | | Unchanged |
 
 ## HitFlightCue (app resource)
@@ -42,9 +42,9 @@ the player sees without recomputing any rule (R5).
   and on returning to the title. Absent for misses and no-swings.
 - Pausing the game freezes the rule clock, so the cue and the camera both stay put.
 
-## CatcherPose
+## PlateViewPose
 
-What the catcher view draws for one frame.
+What the plate view draws for one frame.
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -52,7 +52,7 @@ What the catcher view draws for one frame.
 | `look_at` | Vec3 | Point the camera faces; up is +Y |
 | `vertical_fov_deg` | f32 | Vertical field of view, after the narrow-window widening (R3) |
 
-## CatcherShot (derived, not stored)
+## PlateShot (derived, not stored)
 
 Which shot applies, worked out each frame from the rule step and the cues. Times are rule steps;
 `meet` is `FigureCues.contact.meet_step`.
@@ -90,7 +90,7 @@ Validation rules:
 
 | View | Catcher figure | Unhit pitch after the glove depth |
 |------|----------------|------------------------------------|
-| Catcher | Hidden | Drawn on along its line to `CATCHER_VIEW_BALL_EXIT_DEPTH`, then hidden until the next pre-pitch pause (R4) |
+| Catcher | Hidden | Drawn on along its line to `PLATE_VIEW_BALL_EXIT_DEPTH`, then hidden until the next pre-pitch pause (R4) |
 | Side | Drawn (spec 004) | Held in the mitt until the next pre-pitch pause (spec 004) |
 
 Switching views mid-pitch applies the other row at once; the ball's state is not changed, only how it

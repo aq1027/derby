@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Catcher-View Camera
+# Specification Quality Checklist: Plate-View Camera
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-12

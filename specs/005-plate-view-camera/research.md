@@ -1,4 +1,4 @@
-# Research: Catcher-View Camera
+# Research: Plate-View Camera
 
 Decisions for [plan.md](plan.md). Scene facts used throughout (from specs 003 and 004): 1 foot is
 0.154 scene units (325 ft = 50 units); home plate is at depth (Z) -0.2 with +Z toward center field;
@@ -11,21 +11,21 @@ tall. The rule clock runs at 120 steps per second.
 ## R1. One camera, two views
 
 **Decision**: Keep the single gameplay camera entity. Each frame it takes the pose and projection of
-the chosen view: the side view's orthographic projection and pose exactly as today, or the catcher
-view's perspective projection and pose from the new `catcher_view` module. Switching views swaps the
+the chosen view: the side view's orthographic projection and pose exactly as today, or the plate
+view's perspective projection and pose from the new `plate_view` module. Switching views swaps the
 projection on the same entity.
 
 **Rationale**: The side view must stay as it is (FR-011), so its code path stays untouched and its
 tests keep passing. One camera means one set of HUD, shake, and viewport rules, and a switch is a
-component change, not a respawn. The catcher view needs a perspective projection for depth (FR-003):
+component change, not a respawn. The plate view needs a perspective projection for depth (FR-003):
 an orthographic view from behind the plate would show the ball the same size at every distance.
 
 **Alternatives considered**: Two camera entities with one active (doubles setup and risks both
 rendering); a perspective side view (would change the side view, against FR-011).
 
-## R2. The catcher view is a pure function of rule state
+## R2. The plate view is a pure function of rule state
 
-**Decision**: The catcher view's pose (eye, look-at point, vertical field of view) at any moment is a
+**Decision**: The plate view's pose (eye, look-at point, vertical field of view) at any moment is a
 pure function of: the rule step, `FigureCues` (pre-pitch pause start, release, contact), the hit's
 shown flight (R5's `HitFlightCue`), `FlightReplay`, the reduced-motion setting, and the viewport's
 aspect ratio. No springs, velocities, or stored camera state.
@@ -61,10 +61,10 @@ above 22%; everything else sits between the top HUD band and the bottom one (84-
 **Alternatives considered**: A higher eye (2.5+) shows more field but loses the hitter's view the owner
 asked for; a closer eye (-4) makes the batter fill half the screen and late contact huge.
 
-## R4. The catcher is not drawn in the catcher view; the unhit ball leaves the bottom
+## R4. The catcher is not drawn in the plate view; the unhit ball leaves the bottom
 
-**Decision**: In the catcher view the catcher figure (body and mitt) is hidden. An unhit pitch is
-drawn along its line past the glove depth until it reaches `CATCHER_VIEW_BALL_EXIT_DEPTH` (start
+**Decision**: In the plate view the catcher figure (body and mitt) is hidden. An unhit pitch is
+drawn along its line past the glove depth until it reaches `PLATE_VIEW_BALL_EXIT_DEPTH` (start
 -4.6), where it is below the bottom of the frame at every supported window size, and is then hidden
 until the next pre-pitch pause. The side view keeps spec 004's catch: drawn catcher, ball held in the
 mitt. The ball's drawn height is capped at a quarter of the screen height (FR-002a, revised; see
@@ -145,11 +145,11 @@ cutting back at the pause keeps the result on screen through the linger.
 **Alternatives considered**: A slow follow (still motion); staying in the pitch shot (the landing is
 far and small).
 
-## R8. Camera shake in the catcher view
+## R8. Camera shake in the plate view
 
 **Decision**: Reuse `camera_shake_offset` and the shake settings unchanged, applying the offset along
-the camera's own right and up axes. In the catcher view the offset is scaled by
-`CATCHER_SHAKE_SCALE` (start 0.5), because the batter is about 6 units from the eye, where the side
+the camera's own right and up axes. In the plate view the offset is scaled by
+`PLATE_VIEW_SHAKE_SCALE` (start 0.5), because the batter is about 6 units from the eye, where the side
 view's offset would be a 3° jolt.
 
 **Rationale**: FR-015 keeps shake in both views with the same settings; the scale keeps it about as
@@ -157,9 +157,9 @@ strong on screen as the side view's.
 
 ## R9. The Camera setting and the C key
 
-**Decision**: Settings storage goes to version 3 with one new field, `camera_view` (`"catcher"` or
-`"side"`, default `"catcher"`); versions 1 and 2 load with `"catcher"` (FR-013). A new Settings row
-"Camera" is a two-value stepper (reads "Camera: Catcher view" / "Camera: Side view"), placed before
+**Decision**: Settings storage goes to version 3 with one new field, `camera_view` (`"plate"` or
+`"side"`, default `"plate"`); versions 1 and 2 load with `"plate"` (FR-013). A new Settings row
+"Camera" is a two-value stepper (reads "Camera: Plate view" / "Camera: Side view"), placed before
 "Camera shake". A new UI action, `ToggleCamera`, is mapped to C on the same screens as M and V (title,
 settings, in round, paused, results), flips the view, and writes settings. The title and pause
 controls lists gain "C - Camera view".
@@ -191,7 +191,7 @@ since there is one camera. The spec's assumption is updated to say so.
 
 ## R12. Tests
 
-**Decision**: Pure tests in `src/presentation/catcher_view.rs` (pitch-shot framing at the four
+**Decision**: Pure tests in `src/presentation/plate_view.rs` (pitch-shot framing at the four
 viewports and 4:3, the pitch never hidden by the batter or bat in stance and load poses, the ball's
 size cap and exit depth, follow band and marker for every contact step at 200+ seeds, per-step
 smoothness, return before the windup for the longest flight, reduced-motion shot containing the path,

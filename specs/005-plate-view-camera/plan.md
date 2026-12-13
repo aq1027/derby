@@ -1,14 +1,14 @@
-# Implementation Plan: Catcher-View Camera
+# Implementation Plan: Plate-View Camera
 
-**Branch**: `005-catcher-view-camera` | **Date**: 2026-12-12 | **Spec**: [spec.md](spec.md)
+**Branch**: `005-plate-view-camera` | **Date**: 2026-12-12 | **Spec**: [spec.md](spec.md)
 
-**Input**: Feature specification from `/specs/005-catcher-view-camera/spec.md`
+**Input**: Feature specification from `/specs/005-plate-view-camera/spec.md`
 
 ## Summary
 
-Add a second gameplay view, the catcher view, as the default, and keep today's side view behind a
+Add a second gameplay view, the plate view, as the default, and keep today's side view behind a
 Camera setting and the C key. The one gameplay camera takes either the side view's orthographic pose,
-unchanged, or the catcher view's perspective pose (research R1). The catcher view's pose is a pure
+unchanged, or the plate view's perspective pose (research R1). The plate view's pose is a pure
 function of the rule step and the cues the app already publishes, plus one new cue holding the hit's
 shown flight (R2, R5), so it pauses with the game and every framing rule is a unit test. While a pitch
 comes in, a still shot from low behind the plate centers the plate, with the batter in the left box and
@@ -29,7 +29,7 @@ already used), serde / serde_json, Trunk 0.22.2. No new crates.
 **Storage**: Browser local storage `derby.settings`, schema version 2 → 3 with one new field,
 `camera_view` ([contracts/camera-setting.md](contracts/camera-setting.md)); `derby.record` unchanged
 
-**Testing**: `cargo test`: pure tests of the catcher view's poses (framing at five viewports, pitch not
+**Testing**: `cargo test`: pure tests of the plate view's poses (framing at five viewports, pitch not
 hidden, ball size and exit, follow band and landing marker for 31 contact steps × 200+ seeds,
 smoothness, return before the windup, reduced-motion shot, no forward travel); app tests for the
 `HitFlightCue`; settings version 3 and migration tests; C key and settings row tests; spec 004's camera
@@ -42,7 +42,7 @@ native desktop for development (unchanged)
 **Project Type**: Single-package Rust/Bevy game with a static PWA shell (unchanged)
 
 **Performance Goals**: 60 fps for 95% of play at 1280x720 in both views and swing feedback within
-100 ms (SC-006, SC-008). The catcher pose is a few vector operations per frame; the lagged aim averages
+100 ms (SC-006, SC-008). The plate view pose is a few vector operations per frame; the lagged aim averages
 24 points.
 
 **Constraints**: Compressed download growth ≤ 2% of the baseline (186,658 bytes, R13); no new assets;
@@ -50,8 +50,8 @@ rules, pre-pitch pause, result linger, and replay speed unchanged (FR-017, FR-01
 mouse only, with C as the one new key
 
 **Scale/Scope**: 3 user stories, 20 functional requirements; one new presentation module
-(`catcher_view.rs`), a view switch in `camera.rs`, one new app cue, catcher hiding and the unhit ball's
-exit in the catcher view, settings version 3, a settings row, and a key
+(`plate_view.rs`), a view switch in `camera.rs`, one new app cue, catcher hiding and the unhit ball's
+exit in the plate view, settings version 3, a settings row, and a key
 
 ## Constitution Check
 
@@ -79,7 +79,7 @@ enlarged ball cannot meet 5% from any low camera (R4).
 ### Documentation (this feature)
 
 ```text
-specs/005-catcher-view-camera/
+specs/005-plate-view-camera/
 ├── plan.md
 ├── research.md
 ├── data-model.md
@@ -87,7 +87,7 @@ specs/005-catcher-view-camera/
 ├── checklists/
 │   └── requirements.md
 ├── contracts/
-│   ├── catcher-view.md     # shots, constants, framing, follow, return, reduced motion, shake checks
+│   ├── plate-view.md     # shots, constants, framing, follow, return, reduced motion, shake checks
 │   └── camera-setting.md   # settings version 3, the Camera row, the C key, controls text
 └── tasks.md                # created by /speckit-tasks
 ```
@@ -101,12 +101,12 @@ src/
 │                               # restart, and title
 ├── platform/persistence.rs     # CameraView, settings version 3, migration from 1 and 2
 └── presentation/
-    ├── catcher_view.rs         # NEW: constants, CatcherPose, pitch shot, follow, return, reduced-
+    ├── plate_view.rs         # NEW: constants, PlateViewPose, pitch shot, follow, return, reduced-
     │                           # motion shot, narrow-window field of view, and their tests
     ├── camera.rs               # picks the view each frame; perspective or orthographic projection;
     │                           # shake along camera axes; side view code and tests unchanged
-    ├── figures.rs              # catcher hidden in the catcher view
-    ├── animation.rs            # unhit ball drawn on to the exit depth, then hidden, in the catcher view
+    ├── figures.rs              # catcher hidden in the plate view
+    ├── animation.rs            # unhit ball drawn on to the exit depth, then hidden, in the plate view
     └── ui/
         ├── settings.rs         # Camera row (stepper) before Camera shake
         ├── input_map.rs        # C → ToggleCamera on the shortcut screens
@@ -116,7 +116,7 @@ tests/round_flow.rs             # unchanged expectations; the golden round must 
 tests/browser-smoke.md          # spec 005 walkthrough records
 ```
 
-**Structure Decision**: Same single-package layout. The catcher view gets one new presentation module
+**Structure Decision**: Same single-package layout. The plate view gets one new presentation module
 holding its constants, pose math, and tests, so the camera's behavior is inspectable in one place
 (principle V); `camera.rs` only chooses between it and the unchanged side view.
 

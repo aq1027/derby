@@ -15,7 +15,7 @@ and its settings panel and shortcut map. Decisions in [research.md](../research.
   "ui_size": "medium",
   "camera_shake": true,
   "timing_meter": true,
-  "camera_view": "catcher"
+  "camera_view": "plate"
 }
 ```
 
@@ -24,11 +24,11 @@ and its settings panel and shortcut map. Decisions in [research.md](../research.
 | Stored value | Result |
 |--------------|--------|
 | Missing key, storage unavailable, or unparseable JSON | All defaults (unchanged) |
-| `schema_version` 1 | As spec 002; `camera_view` is `catcher` |
-| `schema_version` 2 | Every spec 002 field as stored; `camera_view` is `catcher` (FR-013) |
+| `schema_version` 1 | As spec 002; `camera_view` is `plate` |
+| `schema_version` 2 | Every spec 002 field as stored; `camera_view` is `plate` (FR-013) |
 | `schema_version` 3 | Use each field; any single invalid field falls back to its own default |
 | `schema_version` > 3 or 0 | All defaults (never guess at a future format) |
-| `camera_view` not `catcher` or `side` | `catcher` |
+| `camera_view` not `plate` or `side` | `plate` |
 
 Writing always produces version 3 with every field present, on any change, as before. The web shell
 still reads only `theme` and is unchanged.
@@ -37,12 +37,12 @@ still reads only `theme` and is unchanged.
 
 | Row | Kind | Values | Text |
 |-----|------|--------|------|
-| Camera | stepper (wraps) | Catcher view, Side view | "Camera: Catcher view" / "Camera: Side view" |
+| Camera | stepper (wraps) | Plate view, Side view | "Camera: Plate view" / "Camera: Side view" |
 
 - Placed directly before "Camera shake", so the order is Theme, Volume, Interface size, Reduced motion,
   Camera, Camera shake, Timing meter.
 - Left and Right both flip the value (two values); the change applies at once and is saved (FR-012).
-- Restore defaults sets it to Catcher view.
+- Restore defaults sets it to Plate view.
 - Opening Settings from the pause menu and changing it leaves the round's state, pitch number, score,
   and rule clock unchanged (US3 scenario 5).
 
@@ -63,7 +63,7 @@ still reads only `theme` and is unchanged.
 ## Tests
 
 - Round trip of `camera_view` in both values; version 2 value from spec 002 loads with every field kept
-  and `camera_view` `catcher`; version 1 as before; invalid `camera_view`; version 4 gives defaults.
+  and `camera_view` `plate`; version 1 as before; invalid `camera_view`; version 4 gives defaults.
 - Row text for both values; the stepper flips both ways; Restore defaults.
 - The C key maps to `ToggleCamera` on exactly the screens above and nowhere else; it is not a swing in
   round (a C press during a pitch records no swing).

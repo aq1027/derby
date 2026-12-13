@@ -1,7 +1,7 @@
-# Contract: Catcher View
+# Contract: Plate View
 
-The catcher view's shots, starting values, and the checks that bind them. Values are named constants
-in `src/presentation/catcher_view.rs` with a one-line comment each; tests read the same constants. The
+The plate view's shots, starting values, and the checks that bind them. Values are named constants
+in `src/presentation/plate_view.rs` with a one-line comment each; tests read the same constants. The
 starting values come from [research.md](../research.md) R3-R8 and may be tuned in the owner's browser
 check, provided every check below still passes.
 
@@ -13,7 +13,7 @@ check, provided every check below still passes.
 | `PITCH_LOOK_AT` | (0, 0.5, 5.0) | R3 |
 | `PITCH_FOV_DEG` | 38.0 (vertical, at 16:9) | R3 |
 | `REFERENCE_ASPECT` | 16 / 9: below it the vertical field of view widens to keep the 16:9 horizontal view | R3 |
-| `CATCHER_VIEW_BALL_EXIT_DEPTH` | -4.6 | R4 |
+| `PLATE_VIEW_BALL_EXIT_DEPTH` | -4.6 | R4 |
 | `MAX_BALL_SCREEN_FRACTION` | 0.25 of the screen height | R4, FR-002a |
 | `FOLLOW_HOLD_STEPS` | 6 | R5 |
 | `FOLLOW_RISE_STEPS` | 48 | R5 |
@@ -28,7 +28,7 @@ check, provided every check below still passes.
 | `MAX_FOV_STEP_DEG` | 0.5° per rule step | R5, SC-004 |
 | `REDUCED_MOTION_EYE` | (0, 8.0, -9.0) | R7 |
 | `REDUCED_MOTION_FOV_RANGE` | 24° to 60° | R7 |
-| `CATCHER_SHAKE_SCALE` | 0.5 | R8 |
+| `PLATE_VIEW_SHAKE_SCALE` | 0.5 | R8 |
 
 ## Pitch shot (FR-002 to FR-005, SC-001)
 
@@ -48,10 +48,10 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
 
 ## Unhit pitch (FR-002a)
 
-- From the release to `CATCHER_VIEW_BALL_EXIT_DEPTH`, the ball's drawn height (its diameter projected at
+- From the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, the ball's drawn height (its diameter projected at
   its depth) is at most `MAX_BALL_SCREEN_FRACTION` of the screen height, and the eye is never inside the
   ball.
-- At `CATCHER_VIEW_BALL_EXIT_DEPTH`, the ball is fully below the bottom of the screen at every viewport
+- At `PLATE_VIEW_BALL_EXIT_DEPTH`, the ball is fully below the bottom of the screen at every viewport
   above.
 - After that depth the ball is hidden until the next pre-pitch pause begins. In the side view, spec
   004's hold in the mitt is unchanged.
@@ -96,7 +96,7 @@ the screen, so the window's shape matters; FR-014's resize case):
 ## Shake (FR-015)
 
 - The shake offset is `camera_shake_offset` (spec 002) applied along the camera's right and up axes,
-  times `CATCHER_SHAKE_SCALE` in the catcher view and unscaled in the side view; it is zero with shake
+  times `PLATE_VIEW_SHAKE_SCALE` in the plate view and unscaled in the side view; it is zero with shake
   off or reduced motion on.
 
 ## Pause, restart, switch (FR-012, FR-014)
@@ -104,5 +104,5 @@ the screen, so the window's shape matters; FR-014's resize case):
 - The pose is a pure function of its inputs (R2): the same step and cues give the same pose, so a
   paused game's camera does not move, and a resumed one carries on.
 - After a restart or a return to the title the pose is the pitch shot.
-- Switching to the catcher view during a follow gives the follow pose for the current step at once;
+- Switching to the plate view during a follow gives the follow pose for the current step at once;
   switching to the side view gives the side view's pose for the current ball.

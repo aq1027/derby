@@ -1,4 +1,4 @@
-# Quickstart: Catcher-View Camera
+# Quickstart: Plate-View Camera
 
 Prerequisites, setup, release build, and subpath testing are unchanged from
 [spec 001's quickstart](../001-browser-home-run-game/quickstart.md).
@@ -26,7 +26,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-Expected: the checks in [contracts/catcher-view.md](contracts/catcher-view.md) and
+Expected: the checks in [contracts/plate-view.md](contracts/plate-view.md) and
 [contracts/camera-setting.md](contracts/camera-setting.md) pass; spec 004's camera, figure, and golden
 tests pass unchanged.
 
@@ -51,7 +51,7 @@ Expected: growth in `.wasm` plus audio bytes at most 186,658 bytes. No new asset
 Ballpark theme, Medium size, 1280x720, Chrome; record browser, viewport, input method, theme, size,
 and result. Clear `derby.settings` first, or use a fresh profile, to see the default view.
 
-1. Start a round: the catcher view is used. The plate is centered near the bottom, the batter stands in
+1. Start a round: the plate view is used. The plate is centered near the bottom, the batter stands in
    the left box, the pitcher winds up in the distance, and no catcher is drawn. The windup and release
    are easy to follow.
 2. Watch a pitch come in: the ball grows as it nears and is never hidden. Start the load at the release
@@ -69,13 +69,13 @@ and result. Clear `derby.settings` first, or use a fresh profile, to see the def
    ball in view. Open Settings: the row reads "Camera: Side view"; change it back.
 7. Reload the page: the last camera choice is kept. Repeat step 6's C key and Camera row in Firefox
    and Edge: the C key is new player input, so it is checked on every target browser (constitution).
-8. Check the catcher view in every theme at 960x540 and 2560x1440 and at every interface size: the
+8. Check the plate view in every theme at 960x540 and 2560x1440 and at every interface size: the
    plate, both batter's boxes, the batter, the pitcher, and the pitch stay clear of the scoreboard, the
    controls reminder, and the load gauge.
 9. Run `tests/t062-perf-console.js` (copied fresh from the repo) during a round in Retro Arcade on the
    desktop itself, once in each view, and switch the camera with C and with the Settings row several
    times: frame rate, swing latency, and camera-switch time (within 100 ms) pass (SC-005, SC-006,
    SC-008).
-10. Playtest (SC-009): is the pitch as easy or easier to time from the catcher view than from the side,
+10. Playtest (SC-009): is the pitch as easy or easier to time from the plate view than from the side,
     and does following the hit make it more exciting to watch? Does the ball's replay speed need a
     retune in this view (owner's call, a follow-up if so)?
