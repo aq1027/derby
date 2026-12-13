@@ -400,3 +400,23 @@ jitter by about 0.1 ms, so a steady 60 Hz display reports 16.6 and 16.8 ms about
 16.8 ms means no dropped frames (a dropped frame at 60 Hz is about 33 ms). The script now allows
 0.8 ms of jitter (`SMOOTH_MS = 17.5`); under that rule this run passes, since 95% of frames took
 16.8 ms or less.
+
+## Spec 003 Playtest: Variety and Direction (T056, SC-009) - passed, with a feel follow-up
+
+Recorded 2026-12-13. One player, the project owner, playing the same build as T044 and T050 (commit
+`9c9050e`, Chrome 1280x720, keyboard and mouse, mostly Ballpark Scoreboard at Medium). SC-009 asks
+for 80% of players; with one player this is the owner's answers.
+
+- [x] Hits feel more varied than before spec 003: yes.
+- [x] Says which way swings go after a round: early goes to left field, late goes to right field.
+
+Owner critique, for a follow-up: some balls still show a pattern, and some are "super fast, almost
+like a pinball". The owner wants a balance that feels real-ish and satisfying, with some arcade feel
+kept, and suggested more real physics: ball weight, bat speed, and where the ball meets the bat
+setting trajectory and speed.
+
+Likely cause of the pinball look: the result replays the flight at three simulated steps per rule
+step (`FLIGHT_PLAYBACK_RATE = 3` in `src/app.rs`), so every ball moves on screen at 3x real speed,
+grounder bounces included. The exit speeds are realistic (unloaded up to 140 ft/s, about 95 mph; a
+full load about 113 mph). A bat-ball collision model (ball mass, bat speed, contact point on the bat)
+is new scope beyond spec 003 and fits the planned player-model spec.
