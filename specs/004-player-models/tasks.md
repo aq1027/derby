@@ -142,9 +142,9 @@ the batter watches, and the catcher rises; with reduced motion the idle bob and 
 - [X] T039 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`, and record the counts in `specs/004-player-models/quickstart.md`
 - [X] T040 Measure `.wasm` and audio growth against the T001 baseline and record it against the 2% budget in `specs/004-player-models/quickstart.md` (SC-006)
 - [X] T041 Run `tests/t062-perf-console.js` during a round in Retro Arcade on the desktop itself and record frame rate and swing latency in `tests/browser-smoke.md` (SC-004, SC-006)
-- [ ] T042 Check all three figures, a full lean back, and the catcher in view in every theme at 960x540 and 2560x1440, with the limbs and the bat distinguishable at 960x540 (FR-001, quickstart step 8), and record it in `tests/browser-smoke.md`
-- [ ] T043 Run the owner playtest for SC-008 (does the windup make the load easier to time; does seeing the bat meet the ball make hits more satisfying) and record it in `tests/browser-smoke.md`
-- [ ] T044 Set the spec status to Complete after the gates pass in `specs/004-player-models/spec.md`
+- [X] T042 Check all three figures, a full lean back, and the catcher in view in every theme at 960x540 and 2560x1440, with the limbs and the bat distinguishable at 960x540 (FR-001, quickstart step 8), and record it in `tests/browser-smoke.md`
+- [X] T043 Run the owner playtest for SC-008 (does the windup make the load easier to time; does seeing the bat meet the ball make hits more satisfying) and record it in `tests/browser-smoke.md`
+- [X] T044 Set the spec status to Complete after the gates pass in `specs/004-player-models/spec.md`
 
 ---
 

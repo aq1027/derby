@@ -504,3 +504,26 @@ header still read "Frames <= 16.7 ms"). As recorded there, a steady 60 Hz displa
 33 ms). Under the script's current rule (`SMOOTH_MS = 17.5`) this run passes. Against spec 003's run
 on the same setup (60.00 FPS, p95 16.8 ms, drawn p50 27.2 ms), the figures cost no frame rate or
 latency.
+
+## Spec 004 Figures in View Across Themes and Sizes (T042) - passed
+
+Recorded 2026-12-12: the project owner reported checking this on the desktop itself. Browser and
+input method were not recorded, and the results were reported as a whole, not per theme and
+viewport.
+
+Quickstart step 8 in `specs/004-player-models/quickstart.md` (FR-001).
+
+- [x] The pitcher, batter, and catcher stay in view in all four themes at 960x540 and at 2560x1440.
+- [x] A full lean back with the bat out stays in view, and so does the catcher.
+- [x] At 960x540 the limbs and the bat can be told apart.
+
+## Spec 004 Playtest: Windup and Contact (T043, SC-008) - passed
+
+Recorded 2026-12-12. One player, the project owner, after playing the finished feature. SC-008 asks
+for the owner and at least 80% of any other players; with one player these are the owner's answers.
+
+- [x] The windup makes the load easier to time: yes.
+- [x] Seeing the bat meet the ball makes hits more satisfying: yes.
+
+No new feel critique was given. Spec 003's hit-feel follow-up (balls that look "pinball" fast)
+stays open on its own track.

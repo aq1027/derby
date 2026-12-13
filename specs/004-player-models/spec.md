@@ -4,7 +4,8 @@
 
 **Created**: 2026-12-13
 
-**Status**: Draft
+**Status**: Complete (2026-12-12; all tasks done, release gates pass, and the owner's browser checks,
+frame-rate run, and playtest are recorded in `tests/browser-smoke.md`)
 
 **Input**: User description: "Player models with arms, throwing and hitting animations (proposed as
 004 in spec 003, ahead of the catcher-view camera in 005). The pitcher needs a visible windup so the
