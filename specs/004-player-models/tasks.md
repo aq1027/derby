@@ -41,10 +41,10 @@ exactly as before, with still blocky figures in place of the blocks.
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T003 [P] Add tests for `Pose::lerp` (clamped `t`, slerped joints, lerped root offset), pose validation (finite, unit rotations), and keyframe sampling (holds before the first and after the last key, smoothstep between, rejects non-increasing steps), per data-model.md `Pose` and `Keyframe table`, in `src/presentation/figures.rs`
-- [ ] T004 Implement `Joint`, `Pose`, and the keyframe table with sampling (data-model.md `Pose`, `Keyframe table`) in `src/presentation/figures.rs`
-- [ ] T005 [P] Add tests for forward kinematics (joint and bat-point world positions for a known pose) and the two-bone arm solve (hands reach in-range targets; arms straighten toward out-of-range ones), per contracts/figures.md `Arm solve`, in `src/presentation/figures.rs`
-- [ ] T006 Implement forward kinematics and the two-bone arm solve (research R2) in `src/presentation/figures.rs`
+- [X] T003 [P] Add tests for `Pose::lerp` (clamped `t`, slerped joints, lerped root offset), pose validation (finite, unit rotations), and keyframe sampling (holds before the first and after the last key, smoothstep between, rejects non-increasing steps), per data-model.md `Pose` and `Keyframe table`, in `src/presentation/figures.rs`
+- [X] T004 Implement `Joint`, `Pose`, and the keyframe table with sampling (data-model.md `Pose`, `Keyframe table`) in `src/presentation/figures.rs`
+- [X] T005 [P] Add tests for forward kinematics (joint and bat-point world positions for a known pose) and the two-bone arm solve (hands reach in-range targets; arms straighten toward out-of-range ones), per contracts/figures.md `Arm solve`, in `src/presentation/figures.rs`
+- [X] T006 Implement forward kinematics and the two-bone arm solve (research R2) in `src/presentation/figures.rs`
 - [ ] T007 Build the pitcher and batter figures from shared meshes and materials in their starting poses (data-model.md `FigureKind` anchors and colors), replace the two block entities in `src/presentation/stadium.rs`, and remove the block swing (`animate_batter_swing`) from `src/presentation/animation.rs`, in `src/presentation/figures.rs`
 - [ ] T008 Add the `FigureCues` resource (data-model.md `FigureCues.pause_started_step`, `FigureCues.release_step`, `FigureCues.contact`), published after the rules each step and cleared at each pre-pitch pause, restart, and return to title, with tests that the cues are empty after a restart, a new round, and a return to title (FR-012), in `src/app.rs`
 - [ ] T009 [P] Extend the camera framing test so both figures in their starting poses stay in view at all four viewports (research R12), in `src/presentation/camera.rs`
