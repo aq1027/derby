@@ -226,6 +226,7 @@ impl Plugin for GameplayUiPlugin {
                     screens::update_screens,
                     screens::update_results_table,
                     screens::update_controls_lists,
+                    screens::scroll_menus,
                     screens::apply_compact_layout,
                     screens::update_rotate_overlay,
                     settings::update_settings_panel,

@@ -5,6 +5,9 @@
 //! or size switch restyles it in place. Text that depends on the round lives in pure functions
 //! below so it can be tested without a window.
 
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+use bevy::input::touch::Touches;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use super::roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
@@ -115,6 +118,14 @@ impl CompactPart {
         }
     }
 }
+
+/// A menu area that scrolls when the screen is too short for it (the Results tables on a phone),
+/// so the panel's heading and buttons always stay on screen. Drag it, or use the mouse wheel.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuScroll;
+
+/// Logical pixels one wheel line scrolls.
+const SCROLL_LINE_PX: f32 = 24.0;
 
 /// The root backdrop of one menu screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -387,6 +398,8 @@ pub(super) fn menu_frame(
                     align_items: AlignItems::Center,
                     width: Val::Percent(zones::MENU_PANEL_WIDTH),
                     max_width: Val::Px(max_width_px),
+                    // Never taller than the screen; a `MenuScroll` area gives way instead.
+                    max_height: Val::Percent(zones::FULL),
                     ..default()
                 },
             )
@@ -737,9 +750,14 @@ fn spawn_results(commands: &mut Commands) {
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::FlexStart,
                     width: Val::Percent(zones::FULL),
+                    // On a short screen this area shrinks and scrolls; the buttons below stay.
+                    min_height: Val::ZERO,
+                    flex_shrink: 1.0,
+                    overflow: Overflow::scroll_y(),
                     ..default()
                 },
             )
+            .insert((MenuScroll, ScrollPosition::default()))
             .with_children(|content| {
                 results_summary(content);
                 results_table(content);
@@ -933,6 +951,75 @@ pub fn update_controls_lists(
         if text.0 != *value {
             text.0 = (*value).to_owned();
         }
+    }
+}
+
+/// Scrolls a [`MenuScroll`] area by a finger dragged from inside it or by the mouse wheel over
+/// it, starting from the position the layout last drew (which it clamps to the content), and
+/// back to the top whenever it is not laid out. Each finger's last height is kept here: Bevy's
+/// `Touch::delta` repeats while a finger rests, since it only updates on frames with touch events.
+pub fn scroll_menus(
+    touches: Option<Res<Touches>>,
+    wheel: Option<Res<AccumulatedMouseScroll>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut last_heights: Local<HashMap<u64, f32>>,
+    mut areas: Query<
+        (
+            &ComputedNode,
+            &UiGlobalTransform,
+            &InheritedVisibility,
+            &mut ScrollPosition,
+        ),
+        With<MenuScroll>,
+    >,
+) {
+    let window = windows.iter().next();
+    let cursor = window.and_then(Window::physical_cursor_position);
+    // Touches are logical pixels; the hit test is physical, as for the cursor.
+    let scale = window.map_or(1.0, Window::scale_factor);
+    let wheel_moved = wheel.as_deref().map_or(0.0, |wheel| match wheel.unit {
+        MouseScrollUnit::Line => wheel.delta.y * SCROLL_LINE_PX,
+        MouseScrollUnit::Pixel => wheel.delta.y,
+    });
+    // How far each finger moved up or down since last frame.
+    let mut fingers: Vec<(Vec2, f32)> = Vec::new();
+    if let Some(touches) = touches.as_deref() {
+        last_heights.retain(|id, _| touches.get_pressed(*id).is_some());
+        for touch in touches.iter() {
+            let height = touch.position().y;
+            let last = last_heights
+                .insert(touch.id(), height)
+                .unwrap_or(touch.start_position().y);
+            fingers.push((touch.start_position() * scale, height - last));
+        }
+    } else {
+        last_heights.clear();
+    }
+    for (computed, transform, visibility, mut scroll) in &mut areas {
+        if computed.size().y <= 0.0 {
+            if scroll.0 != Vec2::ZERO {
+                scroll.0 = Vec2::ZERO;
+            }
+            continue;
+        }
+        let hit = |point: Vec2| widgets::is_hit(computed, transform, visibility, Some(point));
+        let dragged: f32 = fingers
+            .iter()
+            .filter(|(start, _)| hit(*start))
+            .map(|(_, moved)| moved)
+            .sum();
+        let wheeled = if cursor.is_some_and(hit) {
+            wheel_moved
+        } else {
+            0.0
+        };
+        let change = dragged + wheeled;
+        if change == 0.0 {
+            continue;
+        }
+        // Moving the finger or wheel up shows what is further down.
+        let shown = computed.scroll_position.y * computed.inverse_scale_factor;
+        scroll.0.y = (shown - change).max(0.0);
     }
 }
 
@@ -2033,5 +2120,156 @@ mod tests {
                 &format!("{width}x{height}"),
             );
         }
+    }
+
+    // --- Spec 006: Results fit a phone (buttons always on screen) ---------------------------
+
+    use super::{MenuScroll, scroll_menus};
+    use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
+
+    #[test]
+    fn menu_panels_never_grow_past_the_screen_and_results_scroll_above_their_buttons() {
+        let mut app = layout_app(780, 340);
+        let world = app.world_mut();
+        let roots: Vec<(Entity, UiScreen)> = world
+            .query::<(Entity, &MenuScreen)>()
+            .iter(world)
+            .map(|(entity, menu)| (entity, menu.0))
+            .collect();
+        for (root, screen) in roots {
+            let panel = world.get::<Children>(root).expect("a panel")[0];
+            assert_eq!(
+                world.get::<Node>(panel).unwrap().max_height,
+                Val::Percent(crate::presentation::theme::zones::FULL),
+                "{screen:?}"
+            );
+            if screen != UiScreen::Results {
+                continue;
+            }
+            let areas: Vec<Entity> = descendants(world, root)
+                .into_iter()
+                .filter(|entity| world.get::<MenuScroll>(*entity).is_some())
+                .collect();
+            assert_eq!(areas.len(), 1, "one scrolling area");
+            let area = world.get::<Node>(areas[0]).unwrap();
+            assert_eq!(area.overflow, Overflow::scroll_y());
+            assert_eq!(area.min_height, Val::ZERO, "it gives way first");
+            let inside = descendants(world, areas[0]);
+            assert!(
+                inside
+                    .iter()
+                    .any(|entity| world.get::<ResultsCell>(*entity).is_some()),
+                "the tables scroll"
+            );
+            let buttons: Vec<Entity> = descendants(world, root)
+                .into_iter()
+                .filter(|entity| {
+                    world
+                        .get::<crate::presentation::ui::widgets::UiButton>(*entity)
+                        .is_some()
+                })
+                .collect();
+            assert_eq!(buttons.len(), 2, "Play again and Title");
+            for button in buttons {
+                assert!(!inside.contains(&button), "the buttons never scroll away");
+            }
+        }
+    }
+
+    /// A 300x100 logical area at (100..400, 100..200) holding 300 logical pixels of content.
+    fn scroll_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_systems(Update, scroll_menus);
+        test_input::add_touch_input(&mut app);
+        app.world_mut().spawn(window(800, 400));
+        let area = app
+            .world_mut()
+            .spawn((
+                MenuScroll,
+                ScrollPosition::default(),
+                ComputedNode {
+                    size: Vec2::new(300.0, 100.0),
+                    content_size: Vec2::new(300.0, 300.0),
+                    inverse_scale_factor: 1.0,
+                    ..default()
+                },
+                UiGlobalTransform::from_translation(Vec2::new(250.0, 150.0)),
+                InheritedVisibility::VISIBLE,
+            ))
+            .id();
+        app.update();
+        (app, area)
+    }
+
+    fn scrolled(app: &App, area: Entity) -> f32 {
+        app.world().get::<ScrollPosition>(area).unwrap().y
+    }
+
+    /// What the layout would draw: the stored position, clamped to the content.
+    fn lay_out(app: &mut App, area: Entity) {
+        let y = scrolled(app, area).clamp(0.0, 200.0);
+        app.world_mut()
+            .get_mut::<ComputedNode>(area)
+            .unwrap()
+            .scroll_position = Vec2::new(0.0, y);
+    }
+
+    #[test]
+    fn dragging_up_inside_a_menu_area_scrolls_it_and_a_resting_finger_does_not() {
+        let (mut app, area) = scroll_app();
+        test_input::start(&mut app, 1, Vec2::new(200.0, 180.0));
+        app.update();
+        assert_eq!(scrolled(&app, area), 0.0, "a touch alone does not scroll");
+        test_input::move_to(&mut app, 1, Vec2::new(200.0, 140.0));
+        app.update();
+        assert_eq!(scrolled(&app, area), 40.0, "up 40 shows 40 further down");
+        lay_out(&mut app, area);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            scrolled(&app, area),
+            40.0,
+            "a resting finger keeps it still"
+        );
+        test_input::move_to(&mut app, 1, Vec2::new(200.0, 160.0));
+        app.update();
+        assert_eq!(scrolled(&app, area), 20.0, "down again shows what is above");
+        test_input::move_to(&mut app, 1, Vec2::new(200.0, 400.0));
+        app.update();
+        assert_eq!(scrolled(&app, area), 0.0, "never above the top");
+        test_input::end(&mut app, 1, Vec2::new(200.0, 400.0));
+        app.update();
+
+        // A finger that starts outside the area never scrolls it.
+        lay_out(&mut app, area);
+        test_input::start(&mut app, 2, Vec2::new(600.0, 180.0));
+        app.update();
+        test_input::move_to(&mut app, 2, Vec2::new(200.0, 100.0));
+        app.update();
+        assert_eq!(scrolled(&app, area), 0.0);
+    }
+
+    #[test]
+    fn the_wheel_over_a_menu_area_scrolls_it_and_a_hidden_area_returns_to_the_top() {
+        let (mut app, area) = scroll_app();
+        app.insert_resource(AccumulatedMouseScroll {
+            unit: MouseScrollUnit::Line,
+            delta: Vec2::new(0.0, -2.0),
+        });
+        app.update();
+        assert_eq!(scrolled(&app, area), 0.0, "no cursor over the area");
+        let world = app.world_mut();
+        let mut windows = world.query::<&mut Window>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .set_physical_cursor_position(Some(bevy::math::DVec2::new(200.0, 150.0)));
+        app.update();
+        assert_eq!(scrolled(&app, area), 48.0, "two lines down");
+
+        app.world_mut().get_mut::<ComputedNode>(area).unwrap().size = Vec2::ZERO;
+        app.update();
+        assert_eq!(scrolled(&app, area), 0.0, "back to the top while not shown");
     }
 }
