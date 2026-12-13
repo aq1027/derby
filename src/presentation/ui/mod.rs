@@ -12,6 +12,7 @@ use crate::app::{GameRulesSet, Initialization, Outcome};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, UiSize};
+use crate::presentation::input::LoadControl;
 use crate::presentation::theme::{
     ActiveTheme, GameFonts, MAX_VIEWPORT_SCALE, MIN_VIEWPORT_SCALE, REFERENCE_HEIGHT,
     sync_active_theme,
@@ -130,6 +131,7 @@ impl Plugin for GameplayUiPlugin {
         app.init_resource::<GameFonts>();
         app.init_resource::<UiFocus>();
         app.init_resource::<hud::ResultFeedback>();
+        app.init_resource::<LoadControl>();
         app.init_resource::<PlayerSettings>();
         app.add_message::<UiActionRequested>();
         app.add_systems(
@@ -137,6 +139,7 @@ impl Plugin for GameplayUiPlugin {
             (
                 hud::spawn_hud,
                 hud::spawn_result_feedback,
+                hud::spawn_load_gauge,
                 screens::spawn_screens,
                 settings::spawn_settings,
                 screens::assign_focus_order,
@@ -164,6 +167,7 @@ impl Plugin for GameplayUiPlugin {
                 hud::update_hud,
                 hud::track_result_entrance,
                 hud::update_result_feedback,
+                hud::update_load_gauge,
                 screens::update_screens,
                 screens::update_results_table,
                 settings::update_settings_panel,

@@ -11,6 +11,13 @@ from third-party works.
 | `audio/contact.wav` | Ball contact | Original synthesized project asset; no third-party license |
 | `audio/foul.wav` | Foul contact | Original synthesized project asset; no third-party license |
 | `audio/home_run.wav` | Home run | Original synthesized project asset; no third-party license |
+| `audio/sweet_spot.wav` (18,566 bytes) | Sweet-spot contact, in place of `contact.wav` | Original synthesized project asset; no third-party license |
+
+`audio/sweet_spot.wav` was synthesized on 2026-12-12 with a Python standard-library script (no
+samples): 0.42 s of seeded white noise through a one-pole 900 Hz high-pass with a 1 ms attack and
+7 ms decay (the crack), plus sine partials at 1,760, 2,637, 3,520, and 5,274 Hz decaying over
+20 to 60 ms with a slight downward glide (the ring), a quiet 90 ms noise tail, normalization to
+about -1 dBFS, and a 20 ms fade-out. It has almost no energy below 300 Hz, so it has no low thud.
 
 ## Fonts
 

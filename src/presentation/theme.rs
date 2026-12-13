@@ -332,6 +332,8 @@ pub mod zones {
     pub const METER_TOP: f32 = 84.0;
     pub const METER_BOTTOM: f32 = 95.0;
     pub const METER_MAX_WIDTH: f32 = 40.0;
+    /// Segments in the load gauge's track (contracts/load-input.md); its end is the FULL mark.
+    pub const LOAD_GAUGE_SEGMENTS: usize = 12;
     /// How far past a track edge an outside-window marker is pinned, as a share of the track.
     pub const METER_OUTSIDE_OFFSET: f32 = 6.0;
     /// Half the track, where a marker centers itself and the midline of the track.

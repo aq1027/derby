@@ -18,12 +18,13 @@ use super::roles::{
 use super::{outcome_text, timing_text, widgets};
 use crate::app::{
     Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
-    SwingLogEntry,
+    RuleClock, SwingLogEntry,
 };
-use crate::game::hitting::PERFECT_BAND_STEPS;
+use crate::game::hitting::{LoadState, PERFECT_BAND_STEPS};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::input::LoadControl;
 use crate::presentation::theme::{ActiveTheme, HudLayout, TimingKind, TypeSize, zones};
 
 /// Marks every HUD entity: display only, never a pointer target.
@@ -946,6 +947,259 @@ pub fn update_result_feedback(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Load gauge (spec 003 US3, contracts/load-input.md)
+
+/// Size of one load gauge segment, from spacing tokens.
+const LOAD_SEGMENT_SIZE: SizeRole = SizeRole {
+    width: Some(SpaceSize::Md),
+    height: Some(SpaceSize::Md),
+};
+/// The notch at the FULL mark: thin, and taller than a segment so it stands out of the track.
+const LOAD_NOTCH_SIZE: SizeRole = SizeRole {
+    width: Some(SpaceSize::Xs),
+    height: Some(SpaceSize::Lg),
+};
+
+/// What the load gauge shows; each phase has its own text and pattern, so it reads without color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadGaugePhase {
+    /// Filling toward the FULL mark (also the first step, before any fill).
+    Building,
+    /// Every segment lit, with the notch at the FULL mark.
+    Full,
+    /// Striped, shrinking back toward half.
+    Stale,
+}
+
+impl LoadGaugePhase {
+    pub fn text(self) -> &'static str {
+        match self {
+            LoadGaugePhase::Building => "LOAD",
+            LoadGaugePhase::Full => "FULL",
+            LoadGaugePhase::Stale => "STALE",
+        }
+    }
+
+    fn tone(self) -> TextTone {
+        match self {
+            LoadGaugePhase::Building => TextTone::Muted,
+            LoadGaugePhase::Full => TextTone::Accent,
+            LoadGaugePhase::Stale => TextTone::Primary,
+        }
+    }
+}
+
+/// The load gauge after holding the load control for `held` rule steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadGaugeReading {
+    pub phase: LoadGaugePhase,
+    /// Segments lit, from 0 to [`zones::LOAD_GAUGE_SEGMENTS`].
+    pub lit: usize,
+}
+
+impl LoadGaugeReading {
+    /// Reads the same load state the rules compute for a swing now, so the gauge at the swing
+    /// matches the load the swing gets.
+    pub fn after(held: u64) -> Self {
+        let segments = zones::LOAD_GAUGE_SEGMENTS;
+        let share = |power: f32| (power * segments as f32).floor() as usize;
+        match LoadState::from_held(held) {
+            LoadState::None => Self {
+                phase: LoadGaugePhase::Building,
+                lit: 0,
+            },
+            // Rounded down, so the track is only ever all lit once the load is full.
+            LoadState::Building { fraction } => Self {
+                phase: LoadGaugePhase::Building,
+                lit: share(fraction).min(segments - 1),
+            },
+            LoadState::Full => Self {
+                phase: LoadGaugePhase::Full,
+                lit: segments,
+            },
+            stale @ LoadState::Stale { .. } => Self {
+                phase: LoadGaugePhase::Stale,
+                lit: share(stale.power()).max(segments / 2),
+            },
+        }
+    }
+
+    /// Surface for segment `index`: lit segments take the accent; a stale gauge leaves every
+    /// other lit segment unlit, so it reads as striped.
+    pub fn segment_surface(self, index: usize) -> SurfaceRole {
+        let lit = index < self.lit;
+        let stripe_gap = self.phase == LoadGaugePhase::Stale && index % 2 == 1;
+        if lit && !stripe_gap {
+            SurfaceRole::Accent
+        } else {
+            SurfaceRole::Track
+        }
+    }
+
+    pub fn shows_notch(self) -> bool {
+        self.phase == LoadGaugePhase::Full
+    }
+}
+
+/// The gauge shows only while a load is held, before the swing resolves.
+pub fn shows_load_gauge(state: RoundState, load_started_step: Option<u64>) -> bool {
+    matches!(state, RoundState::Ready | RoundState::PitchInFlight) && load_started_step.is_some()
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadGaugeRoot;
+
+/// One gauge segment, numbered from the empty end.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadGaugeSegment(pub usize);
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadGaugeNotch;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadGaugeLabel;
+
+/// The load gauge in the timing-meter zone, bottom center. The meter shows only on a result and
+/// the gauge only before one, so they never overlap.
+pub fn spawn_load_gauge(mut commands: Commands) {
+    commands
+        .spawn((
+            HudElement,
+            LoadGaugeRoot,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(zones::METER_TOP),
+                width: Val::Percent(zones::FULL),
+                height: Val::Percent(zones::METER_BOTTOM - zones::METER_TOP),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        ))
+        .with_children(|zone| {
+            widgets::panel(
+                zone,
+                SurfaceRole::Surface,
+                SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+            )
+            .insert(HudElement)
+            .with_children(|gauge| {
+                widgets::panel(
+                    gauge,
+                    SurfaceRole::Clear,
+                    SpacingRole::gap(SpaceSize::Xs),
+                    Node {
+                        flex_direction: FlexDirection::Row,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                )
+                .insert(HudElement)
+                .with_children(|track| {
+                    for index in 0..zones::LOAD_GAUGE_SEGMENTS {
+                        track.spawn((
+                            HudElement,
+                            LoadGaugeSegment(index),
+                            SurfaceRole::Track,
+                            LOAD_SEGMENT_SIZE,
+                            Node::default(),
+                            BackgroundColor::default(),
+                            BorderColor::default(),
+                        ));
+                    }
+                    track.spawn((
+                        HudElement,
+                        LoadGaugeNotch,
+                        SurfaceRole::Accent,
+                        LOAD_NOTCH_SIZE,
+                        Node::default(),
+                        BackgroundColor::default(),
+                        BorderColor::default(),
+                        Visibility::Hidden,
+                    ));
+                });
+                gauge.spawn((
+                    HudElement,
+                    LoadGaugeLabel,
+                    Text::new(LoadGaugePhase::Building.text()),
+                    TextRole::new(
+                        TypeSize::Caption,
+                        LoadGaugePhase::Building.tone(),
+                        FaceRole::Heading,
+                    ),
+                ));
+            });
+        });
+}
+
+type LoadGaugeRootQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Visibility,
+    (
+        With<LoadGaugeRoot>,
+        Without<LoadGaugeNotch>,
+        Without<CalloutRoot>,
+        Without<MeterRoot>,
+    ),
+>;
+type LoadGaugeNotchQuery<'w, 's> =
+    Query<'w, 's, &'static mut Visibility, (With<LoadGaugeNotch>, Without<LoadGaugeRoot>)>;
+type LoadGaugeLabelQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextRole),
+    (
+        With<LoadGaugeLabel>,
+        Without<MeterLabel>,
+        Without<CalloutField>,
+    ),
+>;
+
+/// Shows the gauge while a load is held and fills it from the rule clock.
+pub fn update_load_gauge(
+    initialization: Res<Initialization>,
+    clock: Res<RuleClock>,
+    load: Res<LoadControl>,
+    mut roots: LoadGaugeRootQuery,
+    mut notches: LoadGaugeNotchQuery,
+    mut segments: Query<(&LoadGaugeSegment, &mut SurfaceRole)>,
+    mut labels: LoadGaugeLabelQuery,
+) {
+    let started = load.started_step();
+    let shown = shows_load_gauge(initialization.state(), started);
+    for mut visibility in &mut roots {
+        set_visible(&mut visibility, shown);
+    }
+    let Some(started) = started.filter(|_| shown) else {
+        return;
+    };
+    let reading = LoadGaugeReading::after(clock.step().saturating_sub(started));
+    for (segment, mut role) in &mut segments {
+        role.set_if_neq(reading.segment_surface(segment.0));
+    }
+    for mut visibility in &mut notches {
+        set_visible(&mut visibility, reading.shows_notch());
+    }
+    for (mut text, mut role) in &mut labels {
+        let value = reading.phase.text();
+        if text.0 != value {
+            text.0 = value.to_owned();
+        }
+        let tone = reading.phase.tone();
+        if role.tone != tone {
+            role.tone = tone;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
@@ -1464,5 +1718,200 @@ mod tests {
         entry.outcome = Outcome::Miss;
         entry.points = 0;
         assert_eq!(banner_stats(&entry), "+0 PTS");
+    }
+
+    // --- Spec 003 US3: load gauge (T041) ---------------------------------------------------
+
+    use super::{
+        LoadGaugeLabel, LoadGaugeNotch, LoadGaugePhase, LoadGaugeReading, LoadGaugeRoot,
+        LoadGaugeSegment, shows_load_gauge,
+    };
+    use crate::game::hitting::{LOAD_FADE_STEPS, LOAD_FULL_STEPS, LOAD_HOLD_STEPS, LoadState};
+    use crate::presentation::input::{LoadButtons, LoadControl};
+    use crate::presentation::theme::zones::LOAD_GAUGE_SEGMENTS;
+    use crate::presentation::ui::roles::SurfaceRole;
+
+    const SEGMENTS: usize = LOAD_GAUGE_SEGMENTS;
+    const STALE_AT: u64 = LOAD_FULL_STEPS + LOAD_HOLD_STEPS;
+
+    fn gauge(held: u64) -> LoadGaugeReading {
+        LoadGaugeReading::after(held)
+    }
+
+    fn pattern(reading: LoadGaugeReading) -> Vec<SurfaceRole> {
+        (0..SEGMENTS)
+            .map(|index| reading.segment_surface(index))
+            .collect()
+    }
+
+    #[test]
+    fn load_gauge_phases_follow_the_rule_load_state_at_every_boundary() {
+        assert_eq!((LOAD_FULL_STEPS, STALE_AT), (42, 78), "data-model.md");
+        let building = |lit| LoadGaugeReading {
+            phase: LoadGaugePhase::Building,
+            lit,
+        };
+        assert_eq!(gauge(0), building(0), "the first step shows an empty track");
+        assert_eq!(gauge(1), building(0));
+        assert_eq!(gauge(21), building(SEGMENTS / 2));
+        assert_eq!(
+            gauge(41),
+            building(SEGMENTS - 1),
+            "never all lit before full"
+        );
+        for held in [42, 60, 77] {
+            assert_eq!(gauge(held).phase, LoadGaugePhase::Full, "{held}");
+            assert_eq!(gauge(held).lit, SEGMENTS, "{held}");
+            assert!(gauge(held).shows_notch());
+        }
+        assert_eq!(gauge(78).phase, LoadGaugePhase::Stale);
+        assert_eq!(gauge(78).lit, SEGMENTS, "stale starts from full");
+        assert_eq!(gauge(STALE_AT + LOAD_FADE_STEPS).lit, SEGMENTS / 2);
+        assert_eq!(gauge(10_000).lit, SEGMENTS / 2, "never below half");
+
+        // Every step agrees with the rules' load state, so the gauge at the swing tells the truth.
+        for held in 0..300 {
+            let expected = match LoadState::from_held(held) {
+                LoadState::None | LoadState::Building { .. } => LoadGaugePhase::Building,
+                LoadState::Full => LoadGaugePhase::Full,
+                LoadState::Stale { .. } => LoadGaugePhase::Stale,
+            };
+            assert_eq!(gauge(held).phase, expected, "{held}");
+            assert_eq!(gauge(held).shows_notch(), expected == LoadGaugePhase::Full);
+        }
+        let lit: Vec<_> = (0..LOAD_FULL_STEPS).map(|held| gauge(held).lit).collect();
+        assert!(
+            lit.windows(2).all(|pair| pair[0] <= pair[1]),
+            "building only grows"
+        );
+        let stale: Vec<_> = (STALE_AT..STALE_AT + LOAD_FADE_STEPS + 10)
+            .map(|held| gauge(held).lit)
+            .collect();
+        assert!(
+            stale.windows(2).all(|pair| pair[0] >= pair[1]),
+            "stale only fades"
+        );
+    }
+
+    #[test]
+    fn each_load_gauge_phase_has_its_own_text_and_pattern() {
+        let texts = [
+            LoadGaugePhase::Building.text(),
+            LoadGaugePhase::Full.text(),
+            LoadGaugePhase::Stale.text(),
+        ];
+        assert_eq!(texts, ["LOAD", "FULL", "STALE"]);
+
+        let accent = SurfaceRole::Accent;
+        let track = SurfaceRole::Track;
+        let building = pattern(gauge(21));
+        assert!(building[..SEGMENTS / 2].iter().all(|role| *role == accent));
+        assert!(building[SEGMENTS / 2..].iter().all(|role| *role == track));
+        assert!(
+            pattern(gauge(50)).iter().all(|role| *role == accent),
+            "full"
+        );
+        // Stale is striped across its lit span: lit and unlit segments alternate.
+        let stale = pattern(gauge(STALE_AT));
+        for (index, role) in stale.iter().enumerate() {
+            let expected = if index % 2 == 0 { accent } else { track };
+            assert_eq!(*role, expected, "segment {index}");
+        }
+        let faded = pattern(gauge(STALE_AT + LOAD_FADE_STEPS));
+        assert!(faded[SEGMENTS / 2..].iter().all(|role| *role == track));
+        assert_ne!(pattern(gauge(STALE_AT)), pattern(gauge(50)));
+    }
+
+    #[test]
+    fn load_gauge_shows_only_while_a_load_is_held_before_the_swing() {
+        assert!(shows_load_gauge(RoundState::Ready, Some(3)));
+        assert!(shows_load_gauge(RoundState::PitchInFlight, Some(3)));
+        assert!(!shows_load_gauge(RoundState::PitchInFlight, None));
+        for state in [
+            RoundState::Result,
+            RoundState::Paused,
+            RoundState::Title,
+            RoundState::Complete,
+        ] {
+            assert!(!shows_load_gauge(state, Some(3)), "{state:?}");
+        }
+    }
+
+    fn gauge_label(app: &mut App) -> String {
+        let world = app.world_mut();
+        world
+            .query_filtered::<&Text, With<LoadGaugeLabel>>()
+            .single(world)
+            .unwrap()
+            .0
+            .clone()
+    }
+
+    fn hold_load(app: &mut App, just_pressed: bool) {
+        let state = state(app);
+        let step = app.world().resource::<RuleClock>().step();
+        app.world_mut().resource_mut::<LoadControl>().update(
+            LoadButtons {
+                just_pressed,
+                held: true,
+            },
+            state,
+            step,
+        );
+    }
+
+    #[test]
+    fn the_hud_load_gauge_fills_from_the_rule_clock_and_hides_on_the_swing() {
+        let mut app = ui_app();
+        app.update();
+        assert!(!visible::<LoadGaugeRoot>(&mut app), "no load, no gauge");
+
+        hold_load(&mut app, true);
+        app.update();
+        assert!(visible::<LoadGaugeRoot>(&mut app));
+        assert_eq!(gauge_label(&mut app), "LOAD");
+        assert!(!visible::<LoadGaugeNotch>(&mut app));
+
+        for _ in 0..50 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        hold_load(&mut app, false);
+        app.update();
+        assert_eq!(gauge_label(&mut app), "FULL");
+        assert!(visible::<LoadGaugeNotch>(&mut app));
+        let world = app.world_mut();
+        let lit = world
+            .query::<(&LoadGaugeSegment, &SurfaceRole)>()
+            .iter(world)
+            .filter(|(_, role)| **role == SurfaceRole::Accent)
+            .count();
+        assert_eq!(lit, SEGMENTS);
+
+        // The swing takes the load, so the gauge goes away before the result shows.
+        app.world_mut()
+            .resource_mut::<LoadControl>()
+            .take_for_swing();
+        app.update();
+        assert!(!visible::<LoadGaugeRoot>(&mut app));
+    }
+
+    #[test]
+    fn the_load_gauge_is_display_only() {
+        use super::spawn_load_gauge;
+        let mut app = App::new();
+        app.add_systems(Startup, spawn_load_gauge);
+        app.update();
+        let world = app.world_mut();
+        let mut nodes = world.query_filtered::<Entity, Or<(With<Node>, With<Text>)>>();
+        let mut hud = world.query_filtered::<(), With<HudElement>>();
+        let entities: Vec<_> = nodes.iter(world).collect();
+        assert!(
+            entities
+                .iter()
+                .all(|entity| hud.get(world, *entity).is_ok())
+        );
+        let segments = world.query::<&LoadGaugeSegment>().iter(world).count();
+        assert_eq!(segments, SEGMENTS);
+        assert_eq!(world.query::<&UiButton>().iter(world).count(), 0);
     }
 }

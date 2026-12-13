@@ -155,9 +155,9 @@ load and swing gives the sweet spot.
 - [X] T038 [US3] Apply load power and quality to exit speed and launch angle, and implement the sweet spot (data-model.md `Launch.sweet_spot`; research R6), then retune until T036 passes, in `src/game/hitting.rs`
 - [X] T039 [US3] Track the load control (Shift either side, right mouse button) on the rule clock and attach `load_started_step` to swings, clearing it on release, pause, title, and pitch resolution (contracts/load-input.md lifecycle), in `src/presentation/input.rs`
 - [X] T040 [P] [US3] Cancel the browser `contextmenu` event on the game canvas (research R7), in `web/index.html`
-- [ ] T041 [P] [US3] Build the load gauge (Building, Full, Stale phases with text and pattern, bottom-center zone, existing roles, sizes as named constants) per contracts/load-input.md, in `src/presentation/ui/hud.rs` and `src/presentation/theme.rs`
-- [ ] T042 [P] [US3] Synthesize the original `sweet_spot.wav` (mono, 16-bit PCM, 22,050 Hz, at most 30 KB; research R9), add it to the sound cues and loader, and record its provenance, in `assets/audio/sweet_spot.wav`, `assets/README.md`, `src/presentation/animation.rs`, and `src/app.rs`
-- [ ] T043 [US3] Play the sweet-spot sound instead of contact, and show the 1.6× larger, 50% longer flash unless reduced motion is on (contracts/hit-readout.md sweet-spot effects), in `src/presentation/animation.rs`
+- [X] T041 [P] [US3] Build the load gauge (Building, Full, Stale phases with text and pattern, bottom-center zone, existing roles, sizes as named constants) per contracts/load-input.md, in `src/presentation/ui/hud.rs` and `src/presentation/theme.rs`
+- [X] T042 [P] [US3] Synthesize the original `sweet_spot.wav` (mono, 16-bit PCM, 22,050 Hz, at most 30 KB; research R9), add it to the sound cues and loader, and record its provenance, in `assets/audio/sweet_spot.wav`, `assets/README.md`, `src/presentation/animation.rs`, and `src/app.rs`
+- [X] T043 [US3] Play the sweet-spot sound instead of contact, and show the 1.6× larger, 50% longer flash unless reduced motion is on (contracts/hit-readout.md sweet-spot effects), in `src/presentation/animation.rs`
 - [ ] T044 [US3] Record the US3 browser check (quickstart steps 4-8) in `tests/browser-smoke.md`
 
 **Checkpoint**: The timed load and sweet spot work end to end.

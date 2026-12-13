@@ -8,13 +8,16 @@ use crate::app::{
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
 use crate::game::{SwingRequested, state::RoundState};
-use crate::platform::persistence::PlayerSettings;
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
 use crate::presentation::stadium::{BATTER_POSITION, StadiumPart};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 const SWING_FEEDBACK_STEPS: u64 = 12;
 const SHADOW_HEIGHT: f32 = 0.12;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
+/// A sweet spot's flash is this much larger and lasts this much longer (contracts/hit-readout.md).
+pub const SWEET_SPOT_FLASH_SCALE: f32 = 1.6;
+pub const SWEET_SPOT_FLASH_DURATION: f32 = 1.5;
 /// Landing marker ring radii and height above the grass, in scene units.
 const LANDING_MARKER_INNER_RADIUS: f32 = 0.45;
 const LANDING_MARKER_OUTER_RADIUS: f32 = 0.7;
@@ -119,7 +122,43 @@ impl LandingMarkerLatch {
 #[derive(Debug, Default, Resource)]
 struct TimingFeedback {
     flash_remaining: f32,
+    flash: ContactFlashSpec,
     previous_results: usize,
+}
+
+/// How long and how large a result's contact flash is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactFlashSpec {
+    pub seconds: f32,
+    /// Starting size, relative to the normal flash; it shrinks to nothing as it fades.
+    pub scale: f32,
+}
+
+impl Default for ContactFlashSpec {
+    fn default() -> Self {
+        Self {
+            seconds: CONTACT_FLASH_SECONDS,
+            scale: 1.0,
+        }
+    }
+}
+
+impl ContactFlashSpec {
+    /// The flash for a logged result, or `None` for a miss. A sweet spot flashes larger and
+    /// longer, except with reduced motion, which keeps the normal flash (clarification 3).
+    pub fn of(entry: &SwingLogEntry, reduced_motion: bool) -> Option<Self> {
+        if !shows_contact_flash(entry.outcome) {
+            return None;
+        }
+        if entry.sweet_spot && !reduced_motion {
+            Some(Self {
+                seconds: CONTACT_FLASH_SECONDS * SWEET_SPOT_FLASH_DURATION,
+                scale: SWEET_SPOT_FLASH_SCALE,
+            })
+        } else {
+            Some(Self::default())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,15 +168,18 @@ pub enum SoundCue {
     Contact,
     Foul,
     HomeRun,
+    /// Plays in place of `Contact` for a sweet spot (contracts/hit-readout.md).
+    SweetSpot,
 }
 
 impl SoundCue {
-    pub const ALL: [SoundCue; 5] = [
+    pub const ALL: [SoundCue; 6] = [
         SoundCue::Pitch,
         SoundCue::Swing,
         SoundCue::Contact,
         SoundCue::Foul,
         SoundCue::HomeRun,
+        SoundCue::SweetSpot,
     ];
 
     pub fn asset_path(self) -> &'static str {
@@ -147,6 +189,7 @@ impl SoundCue {
             SoundCue::Contact => "audio/contact.wav",
             SoundCue::Foul => "audio/foul.wav",
             SoundCue::HomeRun => "audio/home_run.wav",
+            SoundCue::SweetSpot => "audio/sweet_spot.wav",
         }
     }
 }
@@ -261,6 +304,8 @@ fn spawn_timing_feedback_visuals(
 fn trigger_timing_feedback(
     snapshot: Res<PresentationSnapshot>,
     theme: Option<Res<ActiveTheme>>,
+    settings: Res<PlayerSettings>,
+    system_motion: Option<Res<SystemMotionPreference>>,
     mut feedback: ResMut<TimingFeedback>,
     flash_query: Query<&MeshMaterial3d<StandardMaterial>, With<ContactFlash>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -272,15 +317,14 @@ fn trigger_timing_feedback(
         return;
     };
 
-    let shows_flash = shows_contact_flash(last.outcome);
-    feedback.flash_remaining = if shows_flash {
-        CONTACT_FLASH_SECONDS
-    } else {
-        0.0
-    };
-    if !shows_flash {
+    let prefers_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
+    let reduced_motion = settings.effective_reduced_motion(prefers_reduced_motion);
+    let Some(flash) = ContactFlashSpec::of(&last, reduced_motion) else {
+        feedback.flash_remaining = 0.0;
         return;
-    }
+    };
+    feedback.flash = flash;
+    feedback.flash_remaining = flash.seconds;
     // The flash takes the same theme timing color as the result callout.
     let theme = theme.map_or(ActiveTheme::default(), |theme| *theme);
     let color = theme
@@ -307,7 +351,8 @@ fn animate_timing_feedback(
     if let Ok((mut visibility, mut transform)) = flash_query.single_mut() {
         if feedback.flash_remaining > 0.0 {
             *visibility = Visibility::Visible;
-            transform.scale = Vec3::splat(feedback.flash_remaining / CONTACT_FLASH_SECONDS);
+            let flash = feedback.flash;
+            transform.scale = Vec3::splat(flash.scale * feedback.flash_remaining / flash.seconds);
         } else {
             *visibility = Visibility::Hidden;
         }
@@ -614,12 +659,15 @@ fn play_sound_cues(
     }
 }
 
+/// A sweet spot plays its own sound in place of the contact sound (contracts/hit-readout.md).
 pub fn result_sound_cues(result: &SwingLogEntry) -> &'static [SoundCue] {
-    match result.outcome {
-        Outcome::Miss => &[],
-        Outcome::Foul => &[SoundCue::Foul],
-        Outcome::HomeRun => &[SoundCue::Contact, SoundCue::HomeRun],
-        Outcome::InPlay => &[SoundCue::Contact],
+    match (result.outcome, result.sweet_spot) {
+        (Outcome::Miss, _) => &[],
+        (Outcome::Foul, _) => &[SoundCue::Foul],
+        (Outcome::HomeRun, false) => &[SoundCue::Contact, SoundCue::HomeRun],
+        (Outcome::HomeRun, true) => &[SoundCue::SweetSpot, SoundCue::HomeRun],
+        (Outcome::InPlay, false) => &[SoundCue::Contact],
+        (Outcome::InPlay, true) => &[SoundCue::SweetSpot],
     }
 }
 
@@ -806,6 +854,93 @@ mod tests {
             result_sound_cues(&entry(TimingClass::Ideal, Outcome::HomeRun)),
             &[SoundCue::Contact, SoundCue::HomeRun]
         );
+    }
+
+    fn sweet(outcome: Outcome) -> SwingLogEntry {
+        SwingLogEntry {
+            pitch_number: 1,
+            timing: TimingClass::Ideal,
+            outcome,
+            distance_feet: 410,
+            points: 200,
+            contact_offset: 0,
+            swung: true,
+            hit_type: Some(crate::game::hitting::HitType::FlyBall),
+            zone: None,
+            load_timing: LoadTiming::Full,
+            sweet_spot: true,
+            landing: None,
+        }
+    }
+
+    #[test]
+    fn a_sweet_spot_plays_its_own_sound_in_place_of_contact() {
+        assert_eq!(
+            result_sound_cues(&sweet(Outcome::HomeRun)),
+            &[SoundCue::SweetSpot, SoundCue::HomeRun]
+        );
+        assert_eq!(
+            result_sound_cues(&sweet(Outcome::InPlay)),
+            &[SoundCue::SweetSpot]
+        );
+        assert_eq!(result_sound_cues(&sweet(Outcome::Foul)), &[SoundCue::Foul]);
+        for outcome in [Outcome::InPlay, Outcome::HomeRun] {
+            assert!(
+                !result_sound_cues(&sweet(outcome)).contains(&SoundCue::Contact),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sweet_spot_flashes_larger_and_longer_unless_motion_is_reduced() {
+        use super::{CONTACT_FLASH_SECONDS, ContactFlashSpec};
+        let normal = ContactFlashSpec::default();
+        assert_eq!(normal.scale, 1.0);
+        assert_eq!(normal.seconds, CONTACT_FLASH_SECONDS);
+
+        let big = ContactFlashSpec::of(&sweet(Outcome::InPlay), false).unwrap();
+        assert!((big.scale - 1.6).abs() < 1e-6, "1.6 times larger");
+        assert!(
+            (big.seconds - CONTACT_FLASH_SECONDS * 1.5).abs() < 1e-6,
+            "50% longer"
+        );
+        assert_eq!(
+            ContactFlashSpec::of(&sweet(Outcome::InPlay), true),
+            Some(normal),
+            "reduced motion keeps the normal flash"
+        );
+        let plain = SwingLogEntry {
+            sweet_spot: false,
+            ..sweet(Outcome::InPlay)
+        };
+        assert_eq!(ContactFlashSpec::of(&plain, false), Some(normal));
+        let miss = SwingLogEntry {
+            sweet_spot: false,
+            ..sweet(Outcome::Miss)
+        };
+        assert_eq!(ContactFlashSpec::of(&miss, false), None);
+    }
+
+    #[test]
+    fn every_sound_cue_has_a_small_mono_wav_file() {
+        use std::path::Path;
+        let file = |cue: SoundCue| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(cue.asset_path())
+        };
+        for cue in SoundCue::ALL {
+            let bytes = std::fs::read(file(cue)).unwrap_or_else(|_| panic!("{cue:?}"));
+            assert_eq!(&bytes[0..4], b"RIFF", "{cue:?}");
+            assert_eq!(&bytes[8..12], b"WAVE", "{cue:?}");
+            let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
+            let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
+            let bits = u16::from_le_bytes([bytes[34], bytes[35]]);
+            assert_eq!((channels, rate, bits), (1, 22_050, 16), "{cue:?}");
+        }
+        let size = std::fs::metadata(file(SoundCue::SweetSpot)).unwrap().len();
+        assert!(size <= 30 * 1024, "research R9 budget: {size} bytes");
     }
 
     #[test]
