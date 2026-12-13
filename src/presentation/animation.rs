@@ -2,8 +2,9 @@ use bevy::audio::Volume;
 use bevy::prelude::*;
 
 use crate::app::{
-    BallPresentation, GameAssets, GameRulesSet, Initialization, Outcome, PITCH_CONTACT_POSITION,
-    PITCH_RELEASE_POSITION, PresentationSnapshot, SCENE_UNITS_PER_FOOT, SwingLogEntry,
+    BallPresentation, FigureCues, FlightReplay, GameAssets, GameRulesSet, Initialization, Outcome,
+    PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot, SCENE_UNITS_PER_FOOT,
+    SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
@@ -30,7 +31,6 @@ const LANDING_MARKER_DOT_RADIUS: f32 = 0.4;
 const LANDING_MARKER_CROSS_LENGTH: f32 = 1.4;
 const LANDING_MARKER_CROSS_WIDTH: f32 = 0.26;
 /// The ball counts as landed within this many feet of the landing distance.
-const LANDING_REACHED_TOLERANCE_FEET: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct BallVisual;
@@ -82,26 +82,27 @@ pub(crate) struct LandingMarkerLatch {
 }
 
 impl LandingMarkerLatch {
-    /// Returns whether the marker shows: from the moment the last hit's ball reaches its landing
-    /// point until the next pitch is thrown. Never for a miss or a no-swing.
+    /// Returns whether the marker shows: from the moment the last hit's replay reaches its
+    /// landing index (`reached`) until the next pitch is thrown. Never for a miss or a no-swing.
     pub(crate) fn update(
         &mut self,
         results: usize,
         last: Option<&SwingLogEntry>,
-        ball: BallPresentation,
+        reached: bool,
         state: RoundState,
     ) -> bool {
         if results != self.results {
             self.results = results;
             self.landed = false;
         }
-        let Some(landing) = last
+        if last
             .filter(|entry| entry.swung)
             .and_then(|entry| entry.landing)
-        else {
+            .is_none()
+        {
             return false;
-        };
-        if !self.landed && ball_has_landed(ball, landing) {
+        }
+        if reached {
             self.landed = true;
         }
         self.landed
@@ -117,6 +118,8 @@ impl LandingMarkerLatch {
 struct TimingFeedback {
     flash_remaining: f32,
     flash: ContactFlashSpec,
+    /// Where the flash plays: the contact point (contracts/contact-display.md).
+    flash_at: Vec3,
     previous_results: usize,
 }
 
@@ -293,8 +296,10 @@ fn spawn_timing_feedback_visuals(
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn trigger_timing_feedback(
     snapshot: Res<PresentationSnapshot>,
+    cues: Option<Res<FigureCues>>,
     theme: Option<Res<ActiveTheme>>,
     settings: Res<PlayerSettings>,
     system_motion: Option<Res<SystemMotionPreference>>,
@@ -317,6 +322,9 @@ fn trigger_timing_feedback(
     };
     feedback.flash = flash;
     feedback.flash_remaining = flash.seconds;
+    feedback.flash_at = cues
+        .and_then(|cues| cues.contact)
+        .map_or(PITCH_CONTACT_POSITION, |contact| contact.point);
     // The flash takes the same theme timing color as the result callout.
     let theme = theme.map_or(ActiveTheme::default(), |theme| *theme);
     let color = theme
@@ -343,6 +351,7 @@ fn animate_timing_feedback(
     if let Ok((mut visibility, mut transform)) = flash_query.single_mut() {
         if feedback.flash_remaining > 0.0 {
             *visibility = Visibility::Visible;
+            transform.translation = feedback.flash_at;
             let flash = feedback.flash;
             transform.scale = Vec3::splat(flash.scale * feedback.flash_remaining / flash.seconds);
         } else {
@@ -420,7 +429,7 @@ pub(crate) fn spawn_landing_marker(
 pub(crate) fn update_landing_marker(
     snapshot: Res<PresentationSnapshot>,
     initialization: Res<Initialization>,
-    ball: Res<BallPresentation>,
+    replay: Option<Res<FlightReplay>>,
     theme: Option<Res<ActiveTheme>>,
     mut latch: ResMut<LandingMarkerLatch>,
     mut marker_query: Query<(&mut Visibility, &mut Transform), With<LandingMarker>>,
@@ -441,7 +450,7 @@ pub(crate) fn update_landing_marker(
     let visible = latch.update(
         snapshot.results_recorded(),
         last.as_ref(),
-        *ball,
+        replay.is_some_and(|replay| replay.has_landed()),
         initialization.state(),
     );
     visibility.set_if_neq(if visible {
@@ -479,17 +488,6 @@ pub(crate) fn update_landing_marker(
         {
             current.base_color = color;
         }
-    }
-}
-
-/// Whether the replayed flight has reached the landing point (flight frame, feet).
-pub fn ball_has_landed(ball: BallPresentation, landing: Vec3) -> bool {
-    match ball {
-        BallPresentation::Flight { offset_feet } => {
-            let reached = (offset_feet + CONTACT_ORIGIN_FEET).xz().length();
-            reached >= landing.xz().length() - LANDING_REACHED_TOLERANCE_FEET
-        }
-        BallPresentation::Waiting | BallPresentation::Pitch { .. } => false,
     }
 }
 
@@ -928,10 +926,8 @@ mod tests {
 
     // --- Landing marker (spec 003 US1, contracts/hit-readout.md) ---
 
-    use super::{
-        LandingMarker, LandingMarkerLatch, MarkerShape, ball_has_landed, landing_marker_position,
-    };
-    use crate::app::FixedRoundSeed;
+    use super::{LandingMarker, LandingMarkerLatch, MarkerShape, landing_marker_position};
+    use crate::app::{FixedRoundSeed, FlightReplay};
     use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
     use crate::game::hitting::HitType;
     use crate::game::state::RoundState;
@@ -953,73 +949,48 @@ mod tests {
         }
     }
 
-    fn flight_at(point_feet: Vec3) -> BallPresentation {
-        BallPresentation::Flight {
-            offset_feet: point_feet - CONTACT_ORIGIN_FEET,
-        }
-    }
-
-    #[test]
-    fn the_ball_has_landed_once_it_reaches_the_landing_distance() {
-        let landing = Vec3::new(-60.0, 0.0, 200.0);
-        assert!(!ball_has_landed(
-            flight_at(landing * 0.5 + Vec3::Y * 40.0),
-            landing
-        ));
-        assert!(ball_has_landed(flight_at(landing), landing));
-        assert!(ball_has_landed(flight_at(landing * 1.1), landing));
-        assert!(!ball_has_landed(BallPresentation::Waiting, landing));
-        assert!(!ball_has_landed(
-            BallPresentation::Pitch {
-                position: Vec3::ZERO
-            },
-            landing
-        ));
-    }
-
     #[test]
     fn the_marker_shows_from_landing_until_the_next_pitch() {
         let landing = Vec3::new(30.0, 0.0, 250.0);
         let hit = logged(Outcome::InPlay, Some(landing));
         let mut latch = LandingMarkerLatch::default();
-        let mid_flight = flight_at(landing * 0.5 + Vec3::Y * 30.0);
 
-        assert!(!latch.update(1, Some(&hit), mid_flight, RoundState::Result));
-        assert!(latch.update(1, Some(&hit), flight_at(landing), RoundState::Result));
-        assert!(latch.update(1, Some(&hit), flight_at(landing), RoundState::Paused));
-        assert!(latch.update(1, Some(&hit), BallPresentation::Waiting, RoundState::Ready));
-        assert!(latch.update(
-            1,
-            Some(&hit),
-            BallPresentation::Waiting,
-            RoundState::Complete
-        ));
-        assert!(!latch.update(
-            1,
-            Some(&hit),
-            BallPresentation::Pitch {
-                position: Vec3::ZERO
-            },
-            RoundState::PitchInFlight
-        ));
+        assert!(!latch.update(1, Some(&hit), false, RoundState::Result));
+        assert!(latch.update(1, Some(&hit), true, RoundState::Result));
+        // Once landed it stays, whatever the replay says, until the next pitch.
+        assert!(latch.update(1, Some(&hit), false, RoundState::Paused));
+        assert!(latch.update(1, Some(&hit), false, RoundState::Ready));
+        assert!(latch.update(1, Some(&hit), false, RoundState::Complete));
+        assert!(!latch.update(1, Some(&hit), false, RoundState::PitchInFlight));
 
         // The next result starts hidden until its own ball lands.
-        assert!(!latch.update(2, Some(&hit), mid_flight, RoundState::Result));
+        assert!(!latch.update(2, Some(&hit), false, RoundState::Result));
         // A restart clears the log.
-        assert!(!latch.update(0, None, BallPresentation::Waiting, RoundState::Ready));
+        assert!(!latch.update(0, None, false, RoundState::Ready));
     }
 
     #[test]
     fn the_marker_is_hidden_for_a_miss_or_no_swing() {
         let mut latch = LandingMarkerLatch::default();
         let miss = logged(Outcome::Miss, None);
-        let at_plate = flight_at(CONTACT_ORIGIN_FEET);
-        assert!(!latch.update(1, Some(&miss), at_plate, RoundState::Result));
+        assert!(!latch.update(1, Some(&miss), true, RoundState::Result));
         let no_swing = SwingLogEntry {
             swung: false,
             ..miss
         };
-        assert!(!latch.update(2, Some(&no_swing), at_plate, RoundState::Result));
+        assert!(!latch.update(2, Some(&no_swing), true, RoundState::Result));
+    }
+
+    #[test]
+    fn the_replay_has_landed_once_it_reaches_the_landing_index() {
+        let replay = |index, landing_index| FlightReplay {
+            index,
+            landing_index,
+        };
+        assert!(!replay(30, Some(31)).has_landed());
+        assert!(replay(31, Some(31)).has_landed());
+        assert!(replay(33, Some(31)).has_landed());
+        assert!(!replay(500, None).has_landed(), "no hit, no landing");
     }
 
     #[test]
@@ -1142,5 +1113,56 @@ mod tests {
             Visibility::Hidden,
             "hidden on the next pitch"
         );
+    }
+
+    // --- Spec 004 T027: the contact flash plays at the contact point ---
+
+    #[test]
+    fn the_contact_flash_plays_where_the_bat_met_the_ball() {
+        let mut app = build_app();
+        app.init_resource::<PlayerSettings>()
+            .init_resource::<super::TimingFeedback>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, super::spawn_timing_feedback_visuals)
+            .add_systems(
+                Update,
+                (
+                    super::trigger_timing_feedback,
+                    super::animate_timing_feedback,
+                )
+                    .chain()
+                    .after(GameRulesSet),
+            );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let early = PITCH_IDEAL_CONTACT_STEP - 10;
+        for _ in 0..READY_DWELL_STEPS + early {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
+        app.update();
+
+        let contact = app
+            .world()
+            .resource::<crate::app::FigureCues>()
+            .contact
+            .expect("an early swing makes contact");
+        assert!(
+            contact.point.distance(PITCH_CONTACT_POSITION) > 1.0,
+            "out in front"
+        );
+        let mut flash = app
+            .world_mut()
+            .query_filtered::<(&Visibility, &Transform), With<super::ContactFlash>>();
+        let (visibility, transform) = flash.single(app.world()).unwrap();
+        assert_eq!(*visibility, Visibility::Visible);
+        assert_eq!(transform.translation, contact.point);
     }
 }

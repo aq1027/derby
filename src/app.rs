@@ -1,4 +1,5 @@
 use bevy::asset::{AssetMetaCheck, RecursiveDependencyLoadState};
+use bevy::math::Vec3Swizzles;
 use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::time::Fixed;
@@ -217,6 +218,95 @@ pub struct FigureCues {
     pub contact: Option<ContactCue>,
 }
 
+/// Depth (scene Z) of the catcher's glove (research R8): behind the deepest in-window contact
+/// point, so unhit pitches carry on to it and are held there, never hit after the catch.
+pub const CATCHER_GLOVE_DEPTH: f32 = -2.75;
+const _: () = assert!(
+    CATCHER_GLOVE_DEPTH < -2.60,
+    "the glove is behind the deepest contact point (FR-017)"
+);
+
+/// Fewest path points a hit's start blends over: enough that the blend adds at most 0.5 scene
+/// units per rule step for the largest contact offset (contracts/contact-display.md).
+pub const MIN_BLEND_POINTS: usize = 22;
+
+/// How a hit's replay is drawn so it leaves from the contact point and still comes down where it
+/// scored (data-model.md `Flight display`, research R7). Only what is shown changes; the rules'
+/// path is untouched.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightDisplay {
+    /// The contact point's offset from `PITCH_CONTACT_POSITION`, in flight feet.
+    pub display_offset_feet: Vec3,
+    /// The path index nearest the scored landing.
+    pub landing_index: usize,
+    /// `max(landing_index, MIN_BLEND_POINTS)`: where the blend reaches zero.
+    pub blend_end: usize,
+}
+
+impl FlightDisplay {
+    /// The display for a hit met at `contact_point` (scene units) that flies `path` (flight
+    /// feet) and scored its landing at `landing` (flight feet).
+    pub fn new(contact_point: Vec3, path: &[Vec3], landing: Option<Vec3>) -> Self {
+        let last = path.len().saturating_sub(1);
+        let landing_index = landing.map_or(last, |landing| {
+            let mut nearest = (last, f32::INFINITY);
+            for (index, point) in path.iter().enumerate() {
+                let gap = point.xz().distance(landing.xz());
+                if gap < nearest.1 {
+                    nearest = (index, gap);
+                }
+            }
+            nearest.0
+        });
+        Self {
+            display_offset_feet: (contact_point - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT,
+            landing_index,
+            blend_end: landing_index.max(MIN_BLEND_POINTS),
+        }
+    }
+
+    /// The offset added at path point `index` (flight feet): all of it at the contact, easing
+    /// to none at `blend_end`.
+    pub fn offset_at(&self, index: usize) -> Vec3 {
+        let t = index as f32 / self.blend_end as f32;
+        self.display_offset_feet * (1.0 - crate::presentation::figures::smoothstep(t))
+    }
+
+    /// The shown point for path index `index` (flight feet), holding the last point after the
+    /// path ends.
+    pub fn shown(&self, path: &[Vec3], index: usize) -> Vec3 {
+        path[index.min(path.len() - 1)] + self.offset_at(index)
+    }
+}
+
+/// The hit replay's progress, so the landing marker shows when the replay reaches the landing
+/// rather than by distance (contracts/contact-display.md). Default outside a hit's result.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct FlightReplay {
+    /// The path index shown now.
+    pub index: usize,
+    /// The path index nearest the scored landing, during a hit's result.
+    pub landing_index: Option<usize>,
+}
+
+impl FlightReplay {
+    pub fn has_landed(&self) -> bool {
+        self.landing_index
+            .is_some_and(|landing| self.index >= landing)
+    }
+}
+
+/// Where an unhit pitch is shown `elapsed` steps after the launch: along the pitch until it
+/// reaches the catcher's glove, then held there (data-model.md `Unhit pitch carry-on`).
+pub fn carried_pitch_position(pitch: &Pitch, elapsed: u64) -> Vec3 {
+    let position = pitch.position_at(elapsed);
+    if position.z > CATCHER_GLOVE_DEPTH || pitch.velocity().z >= 0.0 {
+        return position;
+    }
+    let seconds = (CATCHER_GLOVE_DEPTH - pitch.release_position().z) / pitch.velocity().z;
+    pitch.release_position() + pitch.velocity() * seconds
+}
+
 /// Seed of the current round's hitting randomness; the rules derive each pitch's stream from it.
 /// Chosen by the app on start and restart, never shown to the player.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -247,6 +337,10 @@ struct GameplaySession {
     pause_started_step: Option<u64>,
     /// The current pitch's resolved swing, if any.
     contact: Option<ContactCue>,
+    /// How the current hit's replay is shown, if it is a hit.
+    flight_display: Option<FlightDisplay>,
+    /// An unhit pitch carrying on to the catcher's glove after a swung miss or a no-swing.
+    carry: Option<Pitch>,
 }
 
 impl Default for GameplaySession {
@@ -267,6 +361,8 @@ impl Default for GameplaySession {
             swing_log: Vec::new(),
             pause_started_step: None,
             contact: None,
+            flight_display: None,
+            carry: None,
         }
     }
 }
@@ -296,6 +392,8 @@ impl GameplaySession {
     fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
         self.pause_started_step = (self.round.state() == RoundState::Ready).then_some(step);
         self.contact = None;
+        self.flight_display = None;
+        self.carry = None;
         self.pitch = None;
         self.flight_path.clear();
         self.flight_elapsed_steps = 0;
@@ -364,6 +462,7 @@ fn configure_shared_app(app: &mut App) {
     app.init_resource::<RuleClock>();
     app.init_resource::<BallPresentation>();
     app.init_resource::<FigureCues>();
+    app.init_resource::<FlightReplay>();
     app.init_resource::<LocalBest>();
     app.add_message::<AssetsReady>();
     app.add_message::<AssetsFailed>();
@@ -599,7 +698,7 @@ fn advance_rules(
                     &mut ball,
                     &mut pitch_resolved,
                     miss,
-                    false,
+                    None,
                     step,
                 );
             }
@@ -608,9 +707,18 @@ fn advance_rules(
             if !session.flight_path.is_empty() {
                 session.flight_elapsed_steps += 1;
                 let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
-                let point = session.flight_path[index.min(session.flight_path.len() - 1)];
+                let path = &session.flight_path;
+                let point = session.flight_display.map_or_else(
+                    || path[index.min(path.len() - 1)],
+                    |display| display.shown(path, index),
+                );
                 *ball = BallPresentation::Flight {
                     offset_feet: point - CONTACT_ORIGIN_FEET,
+                };
+            } else if let Some(carry) = session.carry.as_mut() {
+                carry.advance();
+                *ball = BallPresentation::Pitch {
+                    position: carried_pitch_position(carry, carry.elapsed_steps()),
                 };
             }
             if phase_elapsed >= session.result_dwell_steps && session.round.advance_after_result() {
@@ -628,9 +736,10 @@ fn record_result(
     ball: &mut BallPresentation,
     pitch_resolved: &mut MessageWriter<PitchResolved>,
     result: SwingResult,
-    swung: bool,
+    contact: Option<ContactCue>,
     step: u64,
 ) -> bool {
+    let swung = contact.is_some();
     let Some(pitch_id) = session.round.active_pitch() else {
         return false;
     };
@@ -646,14 +755,25 @@ fn record_result(
         .swing_log
         .push(SwingLogEntry::new(pitch_number, &result, swung));
 
-    session.pitch = None;
+    let pitch = session.pitch.take();
+    session.contact = contact;
+    session.flight_display = contact
+        .filter(|cue| cue.kind == ContactKind::Contact && !flight_path.is_empty())
+        .map(|cue| FlightDisplay::new(cue.point, &flight_path, result.landing()));
     session.result_dwell_steps =
         flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS;
     session.flight_path = flight_path;
     session.flight_elapsed_steps = 0;
     session.begin_phase(step);
+    // An unhit pitch carries on to the catcher's glove instead of vanishing (FR-011).
+    session.carry = pitch.filter(|_| session.flight_path.is_empty());
     if session.flight_path.is_empty() {
-        *ball = BallPresentation::Waiting;
+        *ball = session
+            .carry
+            .as_ref()
+            .map_or(BallPresentation::Waiting, |carry| BallPresentation::Pitch {
+                position: carried_pitch_position(carry, carry.elapsed_steps()),
+            });
     }
     pitch_resolved.write(PitchResolved { pitch_id });
     initialization.state = session.round.state();
@@ -816,13 +936,23 @@ fn resolve_swing_requests(
             pitch.valid_window().clone(),
             seed,
         );
+        // Where the ball actually is at the press (contracts/contact-display.md).
+        let contact = ContactCue {
+            step: swing.fixed_step,
+            point: pitch.position_at(contact_step),
+            kind: if Outcome::of(&result) == Outcome::Miss {
+                ContactKind::Miss
+            } else {
+                ContactKind::Contact
+            },
+        };
         if record_result(
             &mut session,
             &mut initialization,
             &mut ball,
             &mut pitch_resolved,
             result,
-            true,
+            Some(contact),
             clock.step,
         ) {
             break;
@@ -831,8 +961,25 @@ fn resolve_swing_requests(
     swing_requests.clear();
 }
 
-/// Copies the figures' cues out of the session after the rules have run (research R10).
-fn publish_figure_cues(session: Res<GameplaySession>, mut cues: ResMut<FigureCues>) {
+/// Copies the figures' cues and the hit replay's progress out of the session after the rules
+/// have run (research R10).
+fn publish_figure_cues(
+    session: Res<GameplaySession>,
+    mut cues: ResMut<FigureCues>,
+    mut replay: ResMut<FlightReplay>,
+) {
+    let in_flight = session.round.state() == RoundState::Result && !session.flight_path.is_empty();
+    replay.set_if_neq(FlightReplay {
+        index: if in_flight {
+            (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize
+        } else {
+            0
+        },
+        landing_index: session
+            .flight_display
+            .filter(|_| in_flight)
+            .map(|display| display.landing_index),
+    });
     let published = FigureCues {
         pause_started_step: session.pause_started_step,
         release_step: session
@@ -889,10 +1036,10 @@ mod tests {
     use bevy::app::{App, FixedUpdate};
 
     use super::{
-        AssetLoadOutcome, AssetsFailed, AssetsReady, FigureCues, FixedRoundSeed, GameplaySession,
-        Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
-        READY_DWELL_STEPS, RetryLoading, RoundSeed, RuleClock, StartRound, SwingLogEntry,
-        build_app, combine_load_states, pitch_number,
+        AssetLoadOutcome, AssetsFailed, AssetsReady, FLIGHT_PLAYBACK_RATE, FigureCues,
+        FixedRoundSeed, GameplaySession, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP,
+        PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RetryLoading, RoundSeed,
+        RuleClock, StartRound, SwingLogEntry, build_app, combine_load_states, pitch_number,
     };
     use crate::game::hitting::{FieldZone, LoadTiming};
     use crate::game::state::RoundState;
@@ -1432,5 +1579,250 @@ mod tests {
         assert_eq!(cues(&app).release_step, Some(release));
         run_fixed_until(&mut app, RoundState::PitchInFlight);
         assert_eq!(step(&app), release, "released on the same rule step");
+    }
+
+    // --- Spec 004 T019: the contact point, the hit's start, and unhit pitches ---
+
+    use super::{
+        BallPresentation, CATCHER_GLOVE_DEPTH, ContactCue, ContactKind, FlightDisplay,
+        FlightReplay, MIN_BLEND_POINTS, PITCH_CONTACT_POSITION, PITCH_WINDOW_START,
+        SCENE_UNITS_PER_FOOT, new_pitch,
+    };
+    use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
+    use crate::game::hitting::LoadState;
+    use bevy::math::Vec3Swizzles;
+
+    /// A flight-frame point (feet) in the scene.
+    fn scene_point(point_feet: bevy::math::Vec3) -> bevy::math::Vec3 {
+        PITCH_CONTACT_POSITION + (point_feet - CONTACT_ORIGIN_FEET) * SCENE_UNITS_PER_FOOT
+    }
+
+    /// Runs to the pitch and swings `contact_step` steps after the launch.
+    fn swing_at(app: &mut App, contact_step: u64) -> u64 {
+        run_fixed_until(app, RoundState::PitchInFlight);
+        let swing_step = step(app) + contact_step;
+        while step(app) < swing_step {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: swing_step,
+            load_started_step: None,
+        });
+        app.update();
+        swing_step
+    }
+
+    fn ball(app: &App) -> BallPresentation {
+        *app.world().resource::<BallPresentation>()
+    }
+
+    #[test]
+    fn the_contact_cue_is_where_the_ball_was_at_the_swing() {
+        for contact_step in [
+            PITCH_WINDOW_START,
+            PITCH_IDEAL_CONTACT_STEP - 4,
+            PITCH_WINDOW_END,
+        ] {
+            let mut app = started_app();
+            let swing_step = swing_at(&mut app, contact_step);
+            let expected = ContactCue {
+                step: swing_step,
+                point: new_pitch(0).position_at(contact_step),
+                kind: ContactKind::Contact,
+            };
+            assert_eq!(
+                cues(&app).contact,
+                Some(expected),
+                "contact at {contact_step}"
+            );
+            assert_eq!(
+                ball(&app),
+                BallPresentation::Pitch {
+                    position: expected.point
+                },
+                "the ball is shown at the contact point on the swing's frame"
+            );
+            // The replay leaves from there: the first shown flight point is one rule step on.
+            app.world_mut().run_schedule(FixedUpdate);
+            let BallPresentation::Flight { offset_feet } = ball(&app) else {
+                panic!("the hit is in flight");
+            };
+            let shown = scene_point(offset_feet + CONTACT_ORIGIN_FEET);
+            assert!(
+                shown.distance(expected.point) < 1.0,
+                "{shown} vs {}",
+                expected.point
+            );
+        }
+    }
+
+    #[test]
+    fn the_hit_leaves_from_the_contact_point_and_lands_where_it_scored() {
+        let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
+        let (mut hits, mut early_landings) = (0, 0);
+        for seed in 0..200_u64 {
+            for contact_step in window.clone() {
+                let load = if seed % 2 == 0 {
+                    LoadState::None
+                } else {
+                    LoadState::Full
+                };
+                let result = SwingResult::resolve_loaded(
+                    seed % 10 + 1,
+                    contact_step,
+                    load,
+                    PITCH_IDEAL_CONTACT_STEP,
+                    window.clone(),
+                    seed,
+                );
+                let Some(path) = simulate_flight(&result.launch()).map(|flight| flight.path) else {
+                    continue;
+                };
+                hits += 1;
+                let contact = new_pitch(0).position_at(contact_step);
+                let display = FlightDisplay::new(contact, &path, result.landing());
+                let context = format!("seed {seed}, contact {contact_step}");
+                assert_eq!(
+                    display.display_offset_feet,
+                    (contact - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT
+                );
+                assert!(
+                    scene_point(display.shown(&path, 0)).distance(contact) < 1e-3,
+                    "{context}: point 0 is the contact point"
+                );
+
+                let landing = result.landing().expect("a hit lands");
+                let nearest = path
+                    .iter()
+                    .map(|point| point.xz().distance(landing.xz()))
+                    .fold(f32::INFINITY, f32::min);
+                assert_eq!(
+                    path[display.landing_index].xz().distance(landing.xz()),
+                    nearest,
+                    "{context}: the landing index is the point nearest the scored landing"
+                );
+                let at_landing = display.shown(&path, display.landing_index);
+                let gap = (at_landing - path[display.landing_index]).length();
+                if display.landing_index >= MIN_BLEND_POINTS {
+                    assert_eq!(display.blend_end, display.landing_index, "{context}");
+                    assert_eq!(gap, 0.0, "{context}: lands where it scored");
+                } else {
+                    early_landings += 1;
+                    assert_eq!(display.blend_end, MIN_BLEND_POINTS, "{context}");
+                    assert!(
+                        gap <= display.offset_at(display.landing_index).length() + 1e-4,
+                        "{context}"
+                    );
+                }
+
+                let rate = FLIGHT_PLAYBACK_RATE as usize;
+                for index in (rate..=path.len() + rate).step_by(rate) {
+                    let added = (display.offset_at(index) - display.offset_at(index - rate))
+                        .length()
+                        * SCENE_UNITS_PER_FOOT;
+                    assert!(added <= 0.5, "{context}: the blend adds {added} at {index}");
+                }
+                assert_eq!(display.offset_at(display.blend_end), bevy::math::Vec3::ZERO);
+            }
+        }
+        assert!(hits >= 200 * 31 * 9 / 10, "{hits} hits");
+        assert!(
+            early_landings * 20 < hits,
+            "{early_landings} of {hits} hits land before the blend can finish"
+        );
+    }
+
+    #[test]
+    fn the_landing_marker_cue_follows_the_replay_to_the_landing_index() {
+        let mut app = started_app();
+        swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+        let landing_index = {
+            let session = app.world().resource::<GameplaySession>();
+            session.flight_display.expect("a hit").landing_index
+        };
+        let mut landed_at = None;
+        for frame in 0.. {
+            app.world_mut().run_schedule(FixedUpdate);
+            let replay = *app.world().resource::<FlightReplay>();
+            if state(&app) != RoundState::Result {
+                break;
+            }
+            assert_eq!(replay.landing_index, Some(landing_index));
+            if replay.has_landed() && landed_at.is_none() {
+                landed_at = Some(frame);
+                assert!(replay.index >= landing_index);
+                assert!(replay.index < landing_index + FLIGHT_PLAYBACK_RATE as usize);
+            }
+        }
+        assert!(landed_at.is_some(), "the replay reaches the landing");
+        assert_eq!(
+            *app.world().resource::<FlightReplay>(),
+            FlightReplay::default()
+        );
+    }
+
+    #[test]
+    fn a_swung_miss_carries_the_pitch_on_into_the_glove_and_holds_it() {
+        let mut app = started_app();
+        let contact_step = 20;
+        let swing_step = swing_at(&mut app, contact_step);
+        let pitch = new_pitch(0);
+        assert_eq!(
+            cues(&app).contact,
+            Some(ContactCue {
+                step: swing_step,
+                point: pitch.position_at(contact_step),
+                kind: ContactKind::Miss,
+            })
+        );
+        assert_eq!(state(&app), RoundState::Result);
+        let mut previous_z = f32::INFINITY;
+        let mut held = 0;
+        while state(&app) == RoundState::Result {
+            app.world_mut().run_schedule(FixedUpdate);
+            if state(&app) != RoundState::Result {
+                break;
+            }
+            let BallPresentation::Pitch { position } = ball(&app) else {
+                panic!("an unhit pitch stays on screen until the next pause");
+            };
+            let along = pitch.position_at(step(&app) - swing_step + contact_step);
+            if along.z > CATCHER_GLOVE_DEPTH {
+                assert_eq!(position, along, "carries on along the pitch");
+            } else {
+                assert!(
+                    (position.z - CATCHER_GLOVE_DEPTH).abs() < 1e-4,
+                    "held at the glove"
+                );
+                assert!(position.x.abs() < 1e-4);
+                held += 1;
+            }
+            assert!(position.z <= previous_z);
+            previous_z = position.z;
+        }
+        assert!(held > 0, "the ball reached the glove before the next pause");
+        assert_eq!(
+            ball(&app),
+            BallPresentation::Waiting,
+            "cleared at the next pause"
+        );
+    }
+
+    #[test]
+    fn a_no_swing_carries_the_last_bit_into_the_glove() {
+        let mut app = started_app();
+        play_pitch(&mut app, false);
+        let BallPresentation::Pitch { position } = ball(&app) else {
+            panic!("the pitch stays on screen");
+        };
+        assert!(
+            (position.z - CATCHER_GLOVE_DEPTH).abs() < 1e-4,
+            "{position}"
+        );
+        assert_eq!(cues(&app).contact, None, "no swing, no contact cue");
+        for _ in 0..10 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        assert_eq!(ball(&app), BallPresentation::Pitch { position });
     }
 }

@@ -14,7 +14,10 @@ use std::f32::consts::PI;
 
 use bevy::prelude::*;
 
-use crate::app::{FigureCues, PITCH_CONTACT_POSITION, RuleClock};
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+
+use crate::app::{ContactCue, ContactKind, FigureCues, PITCH_CONTACT_POSITION, RuleClock};
 use crate::game::hitting::LoadState;
 use crate::presentation::input::LoadControl;
 
@@ -1137,6 +1140,66 @@ pub fn batter_follow_through(contact: &ContactPose, since: f32) -> Pose {
     swing_pose(contact.pose.root, body_turn, knob, bat)
 }
 
+// --- The swing streak (research R6) ---
+
+/// Segments along the streak's arc.
+pub const STREAK_SEGMENTS: usize = 16;
+
+/// The swing streak's ribbon, figure-local: pairs of (barrel start, bat end) as the contact
+/// pose's bat swings about the spine's vertical axis from `STREAK_START_ANGLE` round to the
+/// contact heading, where it lies on the bat.
+pub fn swing_streak(contact: &ContactPose) -> Vec<[Vec3; 2]> {
+    let joints = forward_kinematics(Transform::IDENTITY, &contact.pose);
+    let spine = joints[Joint::Spine.index()].translation;
+    let inner = bat_point(&joints, BAT_LENGTH * BAT_HANDLE_SHARE) - spine;
+    let outer = bat_point(&joints, BAT_LENGTH) - spine;
+    (0..=STREAK_SEGMENTS)
+        .map(|segment| {
+            let t = segment as f32 / STREAK_SEGMENTS as f32;
+            let angle = STREAK_START_ANGLE + (contact.bat_angle - STREAK_START_ANGLE) * t;
+            let round = Quat::from_rotation_y(angle - contact.bat_angle);
+            [spine + round * inner, spine + round * outer]
+        })
+        .collect()
+}
+
+/// The streak's opacity `since` steps after the swing: `STREAK_COLOR`'s, fading to none over
+/// `SWING_STREAK_STEPS`.
+pub fn streak_alpha(since: u64) -> f32 {
+    let left = 1.0 - since as f32 / SWING_STREAK_STEPS as f32;
+    STREAK_COLOR.alpha() * left.max(0.0)
+}
+
+/// A two-sided triangle strip through the streak's pairs.
+fn streak_mesh(streak: &[[Vec3; 2]]) -> Mesh {
+    let positions: Vec<[f32; 3]> = streak
+        .iter()
+        .flat_map(|pair| pair.map(|point| point.to_array()))
+        .collect();
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    let mut indices = Vec::new();
+    for segment in 0..streak.len().saturating_sub(1) as u32 {
+        let (a, b, c, d) = (
+            2 * segment,
+            2 * segment + 1,
+            2 * segment + 2,
+            2 * segment + 3,
+        );
+        indices.extend([a, b, c, b, d, c]);
+    }
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The translucent ribbon drawn along the swing's path for a few steps after the press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub struct SwingStreak;
+
 // --- Figures (data-model.md `FigureKind`) ---
 
 /// Height of the mound's top, where the pitcher stands (stadium.rs builds the mound).
@@ -1234,12 +1297,45 @@ pub struct FigurePose {
     pub pose: Pose,
 }
 
+/// The batter's current swing (data-model.md `BatterState` Swing and Finish).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BatterSwing {
+    /// The resolved swing the app published.
+    pub cue: ContactCue,
+    /// The pose at the press: solved to the contact point, or square for a miss.
+    pub contact: ContactPose,
+    /// Rule steps since the press.
+    pub since: u64,
+}
+
+impl BatterSwing {
+    /// The swing for a published cue at rule step `step`.
+    pub fn new(cue: ContactCue, step: u64) -> Self {
+        let contact = match cue.kind {
+            ContactKind::Contact => batter_contact_pose(cue.point),
+            ContactKind::Miss => batter_miss_pose(),
+        };
+        Self {
+            cue,
+            contact,
+            since: step.saturating_sub(cue.step),
+        }
+    }
+
+    /// The contact pose at the press, then the follow-through and the finish.
+    pub fn pose(&self) -> Pose {
+        batter_follow_through(&self.contact, self.since as f32)
+    }
+}
+
 /// Every figure's anchor and pose for the current frame, read by the drawing systems.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct FigurePoses {
     pub figures: [FigurePose; FigureKind::COUNT],
     /// Where the ball is drawn while the pitcher holds it (glove, then throwing hand).
     pub pitcher_ball: Vec3,
+    /// The batter's swing, from the press until the next pre-pitch pause.
+    pub swing: Option<BatterSwing>,
 }
 
 impl Default for FigurePoses {
@@ -1252,6 +1348,7 @@ impl Default for FigurePoses {
         Self {
             figures,
             pitcher_ball: pitcher_ball_position(pitcher.anchor, &pitcher.pose, 0.0),
+            swing: None,
         }
     }
 }
@@ -1296,7 +1393,7 @@ impl Plugin for FiguresPlugin {
         app.init_resource::<BatterLoadTracker>();
         app.add_systems(
             Update,
-            (update_figure_poses, apply_figure_poses)
+            (update_figure_poses, apply_figure_poses, update_swing_streak)
                 .chain()
                 .in_set(FigurePoseSet)
                 .after(crate::app::GameRulesSet),
@@ -1375,6 +1472,20 @@ pub fn spawn_figures(
         let team = materials.add(kind.team_color());
         spawn_figure(&mut commands, kind, poses.get(kind), &parts, &shared, &team);
     }
+    commands.spawn((
+        SwingStreak,
+        Mesh3d(meshes.add(streak_mesh(&[]))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: STREAK_COLOR,
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        })),
+        FigureKind::Batter.anchor(),
+        Visibility::Hidden,
+    ));
 }
 
 fn spawn_figure(
@@ -1508,9 +1619,22 @@ fn update_figure_poses(
     pitcher.pose = pitcher_pose(step);
     next.pitcher_ball = pitcher_ball_position(pitcher.anchor, &pitcher.pose, step);
 
+    // An accepted swing shows from the first frame drawn after the press: the rules resolve it
+    // earlier in the same frame and publish the cue (FR-009). It holds until the cue clears at
+    // the next pre-pitch pause.
+    let load = load_tracker.update(load.started_step(), clock.step());
+    next.swing = cues.contact.map(|cue| match poses.swing {
+        Some(swing) if swing.cue == cue => BatterSwing {
+            since: clock.step().saturating_sub(cue.step),
+            ..swing
+        },
+        _ => BatterSwing::new(cue, clock.step()),
+    });
     let batter = &mut next.figures[FigureKind::Batter.index()];
     batter.anchor = FigureKind::Batter.anchor();
-    batter.pose = batter_pose(load_tracker.update(load.started_step(), clock.step()));
+    batter.pose = next
+        .swing
+        .map_or_else(|| batter_pose(load), |swing| swing.pose());
 
     poses.set_if_neq(next);
 }
@@ -1533,6 +1657,40 @@ fn apply_figure_poses(
             .with_rotation(pose.rotation(joint.joint));
         transform.set_if_neq(posed);
     }
+}
+
+/// Shows the swing streak for `SWING_STREAK_STEPS` after a press, fading, rebuilt for each
+/// swing.
+fn update_swing_streak(
+    poses: Res<FigurePoses>,
+    mut built_for: Local<Option<ContactCue>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut streaks: Query<
+        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &mut Visibility),
+        With<SwingStreak>,
+    >,
+) {
+    let Ok((mesh, material, mut visibility)) = streaks.single_mut() else {
+        return;
+    };
+    let Some(swing) = poses.swing.filter(|swing| swing.since < SWING_STREAK_STEPS) else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    if *built_for != Some(swing.cue) {
+        *built_for = Some(swing.cue);
+        // The handle is live (the streak holds it), so the insert cannot fail.
+        let _ = meshes.insert(mesh.id(), streak_mesh(&swing_streak(&swing.contact)));
+    }
+    let alpha = streak_alpha(swing.since);
+    if let Some(current) = materials.get(&material.0)
+        && current.base_color.alpha() != alpha
+        && let Some(mut current) = materials.get_mut(&material.0)
+    {
+        current.base_color.set_alpha(alpha);
+    }
+    visibility.set_if_neq(Visibility::Visible);
 }
 
 #[cfg(test)]
@@ -2246,5 +2404,132 @@ mod tests {
                 .pose,
             batter_load_pose(held)
         );
+    }
+
+    // --- T023, T024: the drawn swing and its streak ---
+
+    fn round_state(app: &App) -> crate::game::state::RoundState {
+        app.world().resource::<crate::app::Initialization>().state()
+    }
+
+    fn rule_step(app: &App) -> u64 {
+        app.world().resource::<RuleClock>().step()
+    }
+
+    /// Runs to the pitch and swings `contact_step` steps after the launch, drawing that frame.
+    fn swing_in(app: &mut App, contact_step: u64) {
+        use crate::game::{SwingRequested, state::RoundState};
+        while round_state(app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let swing_step = rule_step(app) + contact_step;
+        while rule_step(app) < swing_step {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: swing_step,
+            load_started_step: None,
+        });
+        app.update();
+    }
+
+    fn drawn_batter(app: &App) -> Pose {
+        app.world()
+            .resource::<FigurePoses>()
+            .get(FigureKind::Batter)
+            .pose
+    }
+
+    fn streak_shown(app: &mut App) -> bool {
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<SwingStreak>>();
+        *query.single(app.world()).expect("one streak") != Visibility::Hidden
+    }
+
+    fn step_and_draw(app: &mut App, steps: u64) {
+        for _ in 0..steps {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+    }
+
+    #[test]
+    fn the_drawn_batter_snaps_to_its_contact_pose_and_follows_through() {
+        use crate::game::state::RoundState;
+        let mut app = app_with_figures();
+        let contact_step = PITCH_IDEAL_CONTACT_STEP - 6;
+        swing_in(&mut app, contact_step);
+        let contact = batter_contact_pose(pitched_ball(contact_step));
+        assert_eq!(
+            drawn_batter(&app),
+            contact.pose,
+            "the first frame after the press"
+        );
+        assert!(streak_shown(&mut app));
+
+        step_and_draw(&mut app, 5);
+        assert_eq!(drawn_batter(&app), batter_follow_through(&contact, 5.0));
+        assert!(
+            streak_shown(&mut app),
+            "the streak lasts {SWING_STREAK_STEPS} steps"
+        );
+        step_and_draw(&mut app, SWING_STREAK_STEPS - 5);
+        assert!(!streak_shown(&mut app), "then it is gone");
+
+        step_and_draw(&mut app, 30);
+        let finish = batter_follow_through(&contact, BATTER_FOLLOW_THROUGH_STEPS as f32);
+        assert_eq!(drawn_batter(&app), finish, "the finish holds");
+
+        while round_state(&app) != RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        assert_eq!(
+            drawn_batter(&app),
+            batter_stance(),
+            "back in the stance for the next pitch"
+        );
+    }
+
+    #[test]
+    fn a_drawn_miss_swings_square() {
+        let mut app = app_with_figures();
+        swing_in(&mut app, 20);
+        assert_eq!(drawn_batter(&app), batter_miss_pose().pose);
+        step_and_draw(&mut app, 3);
+        assert_eq!(
+            drawn_batter(&app),
+            batter_follow_through(&batter_miss_pose(), 3.0)
+        );
+    }
+
+    #[test]
+    fn the_streak_sweeps_from_behind_the_batter_to_the_bat_and_fades() {
+        for step in [
+            PITCH_WINDOW_START,
+            PITCH_IDEAL_CONTACT_STEP,
+            PITCH_WINDOW_END,
+        ] {
+            let contact = batter_contact_pose(pitched_ball(step));
+            let streak = swing_streak(&contact);
+            assert!(streak.len() >= 8, "a smooth arc");
+            let joints = forward_kinematics(Transform::IDENTITY, &contact.pose);
+            let [inner, outer] = *streak.last().unwrap();
+            let barrel = bat_point(&joints, BAT_LENGTH * BAT_HANDLE_SHARE);
+            assert!(near(inner, barrel, 1e-4));
+            assert!(near(outer, bat_point(&joints, BAT_LENGTH), 1e-4));
+            let spine = joints[Joint::Spine.index()].translation;
+            let out = streak[0][1] - spine;
+            let start_heading = out.x.atan2(out.z);
+            assert!(
+                (start_heading - STREAK_START_ANGLE).abs() < 0.02,
+                "step {step}: starts behind the batter at {}",
+                start_heading.to_degrees()
+            );
+        }
+        assert_eq!(streak_alpha(0), STREAK_COLOR.alpha());
+        assert!(streak_alpha(4) < streak_alpha(3) && streak_alpha(4) > 0.0);
+        assert_eq!(streak_alpha(SWING_STREAK_STEPS), 0.0);
     }
 }
