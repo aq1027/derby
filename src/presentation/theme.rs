@@ -343,11 +343,10 @@ pub mod zones {
     pub const MENU_PANEL_MAX_WIDTH_PX: f32 = 640.0;
     /// The results panel holds a summary column beside the ten-row table, so it may be wider.
     pub const RESULTS_PANEL_MAX_WIDTH_PX: f32 = 960.0;
-    /// Results table summary column and table column, as shares of the panel's content row.
-    pub const RESULTS_SUMMARY_WIDTH: f32 = 32.0;
-    pub const RESULTS_TABLE_WIDTH: f32 = 68.0;
-    /// Results table columns (`# | Timing | Result | Distance | Points`), as shares of a row.
-    pub const RESULTS_COLUMNS: [f32; 5] = [10.0, 22.0, 28.0, 22.0, 18.0];
+    /// Results table columns (`# | Timing | Hit | Direction | Load | Distance | Points`), as
+    /// shares of a row (spec 003 contracts/hit-readout.md). The table spans the panel, with the
+    /// round summary in a row above it, so zone names fit at 960x540.
+    pub const RESULTS_COLUMNS: [f32; 7] = [6.0, 14.0, 16.0, 18.0, 12.0, 18.0, 16.0];
     /// Room for the longest stepper value ("Ballpark Scoreboard") so arrows never jump.
     pub const SETTING_VALUE_MIN_WIDTH_PX: f32 = 210.0;
 }

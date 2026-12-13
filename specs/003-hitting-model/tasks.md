@@ -174,14 +174,14 @@ themes.
 
 ### Tests for User Story 4
 
-- [ ] T045 [P] [US4] Add callout tests for every row of contracts/hit-readout.md Callout (fair, home run, foul, miss, no swing, sweet-spot badge) and the meter's load label, in `src/presentation/ui/hud.rs`
-- [ ] T046 [P] [US4] Add results-table tests: seven headers, a row per pitch with hit type, direction, load (`Full*` for a sweet spot), distance, and points, in `src/presentation/ui/screens.rs`
+- [X] T045 [P] [US4] Add callout tests for every row of contracts/hit-readout.md Callout (fair, home run, foul, miss, no swing, sweet-spot badge) and the meter's load label, in `src/presentation/ui/hud.rs`
+- [X] T046 [P] [US4] Add results-table tests: seven headers, a row per pitch with hit type, direction, load (`Full*` for a sweet spot), distance, and points, in `src/presentation/ui/screens.rs`
 
 ### Implementation for User Story 4
 
-- [ ] T047 [US4] Set the callout headline by hit type and the detail line to zone, distance, and points, including the TV Broadcast banner, per contracts/hit-readout.md, in `src/presentation/ui/hud.rs`
-- [ ] T048 [US4] Add the `SWEET SPOT` text badge on the accent surface and the `Load: …` label on the meter's label row, in `src/presentation/ui/hud.rs`
-- [ ] T049 [US4] Widen the results table to seven columns with the widths in contracts/hit-readout.md as named constants, in `src/presentation/ui/screens.rs` and `src/presentation/theme.rs`
+- [X] T047 [US4] Set the callout headline by hit type and the detail line to zone, distance, and points, including the TV Broadcast banner, per contracts/hit-readout.md, in `src/presentation/ui/hud.rs`
+- [X] T048 [US4] Add the `SWEET SPOT` text badge on the accent surface and the `Load: …` label on the meter's label row, in `src/presentation/ui/hud.rs`
+- [X] T049 [US4] Widen the results table to seven columns with the widths in contracts/hit-readout.md as named constants, in `src/presentation/ui/screens.rs` and `src/presentation/theme.rs`
 - [ ] T050 [US4] Record the US4 browser check (each hit type's callout and results row in all four themes; quickstart step 9 at 960x540) in `tests/browser-smoke.md`
 
 **Checkpoint**: All four stories complete.

@@ -52,3 +52,10 @@ Seven columns, as shares of the row:
 | 7 | `Points` | `+90` | 16% |
 
 No text wraps at 960x540 in any theme or interface size (spec 002 SC-006 still applies).
+
+Layout (owner decision, 2026-12-12, during T049): the round summary (score, home runs, longest hit,
+best or NEW BEST) moves from a column beside the table to one row above it, so the table spans the
+panel. Beside the summary the table got about 600 px at 960x540, leaving the Direction column about
+108 px for `Right-center` (about 144 px in the body face, 228 px in Arcade's pixel face). Word columns
+(Timing, Hit, Direction, Load) use the body face; `#`, Distance, and Points keep the theme's numeral
+face. The panel is taller; T050 checks it at 960x540 in every interface size.

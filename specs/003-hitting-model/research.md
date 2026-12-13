@@ -196,6 +196,8 @@ the launch, the flight summary (landing point, landing spray angle, fair, peak h
 the zone, the load timing, and the sweet-spot flag. `SwingLogEntry` copies the display fields.
 `Outcome::Foul` now also covers balls that land foul, not only window-start contact. The 002 results
 table grows from five to seven columns: `# | Timing | Hit | Direction | Load | Distance | Points`.
+To fit them at 960x540 the round summary sits in a row above the table instead of beside it, and the
+word columns use the body face (contracts/hit-readout.md, Results table).
 
 ## R11. Flight playback speed
 

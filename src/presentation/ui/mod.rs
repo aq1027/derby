@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
 use crate::app::{GameRulesSet, Initialization, Outcome};
+use crate::game::hitting::{FieldZone, HitType, LoadTiming};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, UiSize};
@@ -188,6 +189,36 @@ pub fn timing_text(timing: TimingClass) -> &'static str {
         TimingClass::Late => "Late",
         TimingClass::Foul => "Foul",
         TimingClass::Miss => "Miss",
+    }
+}
+
+/// Hit type in sentence case, for tables; the callout shows it in capitals.
+pub fn hit_type_text(hit: HitType) -> &'static str {
+    match hit {
+        HitType::Grounder => "Grounder",
+        HitType::LineDrive => "Line drive",
+        HitType::FlyBall => "Fly ball",
+        HitType::PopUp => "Pop-up",
+    }
+}
+
+/// Field direction names (contracts/hit-readout.md).
+pub fn zone_text(zone: FieldZone) -> &'static str {
+    match zone {
+        FieldZone::LeftLine => "Left line",
+        FieldZone::LeftCenter => "Left-center",
+        FieldZone::Center => "Center",
+        FieldZone::RightCenter => "Right-center",
+        FieldZone::RightLine => "Right line",
+    }
+}
+
+pub fn load_timing_text(load: LoadTiming) -> &'static str {
+    match load {
+        LoadTiming::None => "None",
+        LoadTiming::Early => "Early",
+        LoadTiming::Full => "Full",
+        LoadTiming::Late => "Late",
     }
 }
 

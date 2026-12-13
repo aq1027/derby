@@ -9,7 +9,10 @@ use bevy::prelude::*;
 
 use super::roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
 use super::widgets::{self, FocusOrder, FocusScope, Focusable, TableCell};
-use super::{SettingsOverlay, UiScreen, input_map::UiAction, outcome_text, timing_text, ui_screen};
+use super::{
+    SettingsOverlay, UiScreen, hit_type_text, input_map::UiAction, load_timing_text, outcome_text,
+    timing_text, ui_screen, zone_text,
+};
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
 use crate::platform::persistence::StorageStatus;
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
@@ -29,7 +32,29 @@ pub const NEW_BEST_ICON: &str = "*";
 /// font in Clean Minimal, so this stays `-` rather than `–`.
 pub const MISSING_DISTANCE: &str = "-";
 pub const RESULTS_ROWS: usize = 10;
-pub const RESULTS_HEADER: [&str; 5] = ["#", "Timing", "Result", "Distance", "Points"];
+pub const RESULTS_HEADER: [&str; RESULTS_COLUMN_COUNT] = [
+    "#",
+    "Timing",
+    "Hit",
+    "Direction",
+    "Load",
+    "Distance",
+    "Points",
+];
+pub const RESULTS_COLUMN_COUNT: usize = 7;
+/// Number columns use the theme's numeral face; word columns use the body face, because the
+/// display faces (Arcade's pixel face above all) are too wide for zone names at 960x540.
+const RESULTS_FACES: [FaceRole; RESULTS_COLUMN_COUNT] = [
+    FaceRole::Numeral,
+    FaceRole::Body,
+    FaceRole::Body,
+    FaceRole::Body,
+    FaceRole::Body,
+    FaceRole::Numeral,
+    FaceRole::Numeral,
+];
+/// Marks the load of a sweet spot in the results table (`Full*`).
+pub const SWEET_SPOT_MARK: &str = "*";
 
 /// Menus draw above the HUD so the paused scoreboard sits under the dim.
 const MENU_LAYER: i32 = 1;
@@ -138,17 +163,43 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
 /// One results table row: its cell texts and the timing color of the timing cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultsRow {
-    pub cells: [String; 5],
+    pub cells: [String; RESULTS_COLUMN_COUNT],
     pub timing: Option<TimingKind>,
+}
+
+/// The Hit column: the hit type, home run, foul, or a dash for a miss or no-swing.
+fn hit_cell(entry: &SwingLogEntry) -> &'static str {
+    match entry.outcome {
+        Outcome::Miss => MISSING_DISTANCE,
+        Outcome::Foul | Outcome::HomeRun => outcome_text(entry.outcome),
+        Outcome::InPlay => entry.hit_type.map_or(MISSING_DISTANCE, hit_type_text),
+    }
+}
+
+/// The Load column: how the load was timed, with `Full*` for a sweet spot.
+fn load_cell(entry: &SwingLogEntry) -> String {
+    let load = load_timing_text(entry.load_timing);
+    if entry.sweet_spot {
+        format!("{load}{SWEET_SPOT_MARK}")
+    } else {
+        load.to_owned()
+    }
 }
 
 fn results_row(pitch: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
     let Some(entry) = entry else {
-        let blank = || MISSING_DISTANCE.to_owned();
+        let mut cells: [String; RESULTS_COLUMN_COUNT] =
+            std::array::from_fn(|_| MISSING_DISTANCE.to_owned());
+        cells[0] = pitch.to_string();
         return ResultsRow {
-            cells: [pitch.to_string(), blank(), blank(), blank(), blank()],
+            cells,
             timing: None,
         };
+    };
+    let timing = if entry.swung {
+        timing_text(entry.timing)
+    } else {
+        "No swing"
     };
     let distance = if entry.outcome == Outcome::Miss {
         MISSING_DISTANCE.to_owned()
@@ -158,10 +209,12 @@ fn results_row(pitch: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
     ResultsRow {
         cells: [
             entry.pitch_number.to_string(),
-            timing_text(entry.timing).to_owned(),
-            outcome_text(entry.outcome).to_owned(),
+            timing.to_owned(),
+            hit_cell(entry).to_owned(),
+            entry.zone.map_or(MISSING_DISTANCE, zone_text).to_owned(),
+            load_cell(entry),
             distance,
-            entry.points.to_string(),
+            format!("+{}", entry.points),
         ],
         timing: Some(TimingKind::of(entry.timing, entry.outcome)),
     }
@@ -347,61 +400,86 @@ fn spawn_paused(commands: &mut Commands) {
     );
 }
 
+/// The round summary, in one row above the table.
 fn results_summary(parent: &mut ChildSpawnerCommands) {
     widgets::panel(
         parent,
         SurfaceRole::Clear,
-        SpacingRole::gap(SpaceSize::Sm),
+        SpacingRole::gap(SpaceSize::Xl),
         Node {
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::FlexStart,
-            width: Val::Percent(zones::RESULTS_SUMMARY_WIDTH),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
             ..default()
         },
     )
     .with_children(|summary| {
-        widgets::text(
-            summary,
-            "SCORE",
-            TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body),
-        );
-        field(
-            summary,
-            ScreenField::ResultsScore,
-            TextRole::new(TypeSize::Display, TextTone::Accent, FaceRole::Numeral),
-        );
-        field(
-            summary,
-            ScreenField::ResultsHomeRuns,
-            TextRole::body(TextTone::Primary),
-        );
-        field(
-            summary,
-            ScreenField::ResultsLongest,
-            TextRole::body(TextTone::Primary),
-        );
-        widgets::panel(
-            summary,
-            SurfaceRole::Accent,
-            SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
-            Node {
-                flex_direction: FlexDirection::Row,
-                display: Display::None,
-                ..default()
-            },
-        )
-        .insert(NewBestBadge)
-        .with_children(|badge| {
-            let role = TextRole::new(TypeSize::Body, TextTone::OnAccent, FaceRole::Heading);
-            widgets::text(badge, NEW_BEST_ICON, role);
-            widgets::text(badge, NEW_BEST_BADGE, role);
+        summary_column(summary).with_children(|score| {
+            widgets::text(
+                score,
+                "SCORE",
+                TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body),
+            );
+            field(
+                score,
+                ScreenField::ResultsScore,
+                TextRole::new(TypeSize::Display, TextTone::Accent, FaceRole::Numeral),
+            );
         });
-        field(
-            summary,
-            ScreenField::ResultsBest,
-            TextRole::body(TextTone::Muted),
-        );
+        summary_column(summary).with_children(|stats| {
+            field(
+                stats,
+                ScreenField::ResultsHomeRuns,
+                TextRole::body(TextTone::Primary),
+            );
+            field(
+                stats,
+                ScreenField::ResultsLongest,
+                TextRole::body(TextTone::Primary),
+            );
+        });
+        summary_column(summary).with_children(|record| {
+            record_summary(record);
+        });
     });
+}
+
+/// One column of the summary row.
+fn summary_column<'a>(parent: &'a mut ChildSpawnerCommands) -> EntityCommands<'a> {
+    widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexStart,
+            ..default()
+        },
+    )
+}
+
+/// The NEW BEST badge, or the stored best.
+fn record_summary(summary: &mut ChildSpawnerCommands) {
+    widgets::panel(
+        summary,
+        SurfaceRole::Accent,
+        SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Row,
+            display: Display::None,
+            ..default()
+        },
+    )
+    .insert(NewBestBadge)
+    .with_children(|badge| {
+        let role = TextRole::new(TypeSize::Body, TextTone::OnAccent, FaceRole::Heading);
+        widgets::text(badge, NEW_BEST_ICON, role);
+        widgets::text(badge, NEW_BEST_BADGE, role);
+    });
+    field(
+        summary,
+        ScreenField::ResultsBest,
+        TextRole::body(TextTone::Muted),
+    );
 }
 
 fn results_table(parent: &mut ChildSpawnerCommands) {
@@ -411,21 +489,22 @@ fn results_table(parent: &mut ChildSpawnerCommands) {
         SpacingRole::gap(SpaceSize::Xs),
         Node {
             flex_direction: FlexDirection::Column,
-            width: Val::Percent(zones::RESULTS_TABLE_WIDTH),
+            width: Val::Percent(zones::FULL),
             ..default()
         },
     )
     .with_children(|table| {
-        let header =
-            RESULTS_HEADER
-                .iter()
-                .zip(zones::RESULTS_COLUMNS)
-                .map(|(text, width_percent)| TableCell {
-                    text: (*text).to_owned(),
-                    tone: TextTone::Muted,
-                    width_percent,
-                    marker: (),
-                });
+        let header = RESULTS_HEADER
+            .iter()
+            .zip(zones::RESULTS_COLUMNS)
+            .zip(RESULTS_FACES)
+            .map(|((text, width_percent), face)| TableCell {
+                text: (*text).to_owned(),
+                tone: TextTone::Muted,
+                face,
+                width_percent,
+                marker: (),
+            });
         widgets::table_row(table, header, false);
         for (row, contents) in results_rows(&[]).into_iter().enumerate() {
             let cells = contents
@@ -436,6 +515,7 @@ fn results_table(parent: &mut ChildSpawnerCommands) {
                 .map(|(column, (text, width_percent))| TableCell {
                     text,
                     tone: cell_tone(column, contents.timing),
+                    face: RESULTS_FACES[column],
                     width_percent,
                     marker: ResultsCell { row, column },
                 });
@@ -455,9 +535,9 @@ fn spawn_results(commands: &mut Commands) {
             widgets::panel(
                 panel,
                 SurfaceRole::Clear,
-                SpacingRole::gap(SpaceSize::Lg),
+                SpacingRole::gap(SpaceSize::Md),
                 Node {
-                    flex_direction: FlexDirection::Row,
+                    flex_direction: FlexDirection::Column,
                     align_items: AlignItems::FlexStart,
                     width: Val::Percent(zones::FULL),
                     ..default()
@@ -773,21 +853,145 @@ mod tests {
     fn misses_show_a_dash_for_distance() {
         let rows = results_rows(&full_round());
         let miss = &rows[2];
-        assert_eq!(miss.cells[1], "Miss");
-        assert_eq!(miss.cells[2], "Miss");
-        assert_eq!(miss.cells[3], MISSING_DISTANCE);
-        assert_eq!(miss.cells[4], "0");
+        assert_eq!(
+            miss.cells,
+            ["3", "Miss", "-", "-", "None", MISSING_DISTANCE, "+0"].map(String::from)
+        );
         assert_eq!(miss.timing, Some(TimingKind::Miss));
 
         let home_run = &rows[0];
         assert_eq!(home_run.cells[2], "Home run");
-        assert_eq!(home_run.cells[3], "410 ft");
+        assert_eq!(home_run.cells[5], "410 ft");
         assert_eq!(home_run.timing, Some(TimingKind::HomeRun));
         for row in &rows {
             for cell in &row.cells {
                 assert!(cell.is_ascii(), "the built-in font is ASCII only: {cell}");
             }
         }
+    }
+
+    // --- Spec 003 US4: seven-column results table (T046) -----------------------------------
+
+    use super::{RESULTS_COLUMN_COUNT, RESULTS_HEADER};
+    use crate::game::hitting::{FieldZone, HitType};
+    use crate::presentation::theme::zones::RESULTS_COLUMNS;
+
+    #[test]
+    fn the_results_table_has_seven_headers_with_widths_from_the_contract() {
+        assert_eq!(
+            RESULTS_HEADER,
+            [
+                "#",
+                "Timing",
+                "Hit",
+                "Direction",
+                "Load",
+                "Distance",
+                "Points"
+            ]
+        );
+        assert_eq!(RESULTS_COLUMNS, [6.0, 14.0, 16.0, 18.0, 12.0, 18.0, 16.0]);
+        assert_eq!(RESULTS_COLUMNS.iter().sum::<f32>(), 100.0);
+        assert_eq!(RESULTS_HEADER.len(), RESULTS_COLUMN_COUNT);
+    }
+
+    #[test]
+    fn each_row_shows_hit_type_direction_load_distance_and_points() {
+        let fair = |hit, zone, load| SwingLogEntry {
+            hit_type: Some(hit),
+            zone: Some(zone),
+            load_timing: load,
+            ..entry(1, TimingClass::Early, Outcome::InPlay, 362)
+        };
+        let row = |entry: SwingLogEntry| results_rows(&[entry])[0].cells.clone();
+
+        assert_eq!(
+            row(fair(
+                HitType::LineDrive,
+                FieldZone::LeftCenter,
+                LoadTiming::None
+            )),
+            [
+                "1",
+                "Early",
+                "Line drive",
+                "Left-center",
+                "None",
+                "362 ft",
+                "+90"
+            ]
+            .map(String::from)
+        );
+        for (hit, text) in [
+            (HitType::Grounder, "Grounder"),
+            (HitType::LineDrive, "Line drive"),
+            (HitType::FlyBall, "Fly ball"),
+            (HitType::PopUp, "Pop-up"),
+        ] {
+            assert_eq!(row(fair(hit, FieldZone::Center, LoadTiming::None))[2], text);
+        }
+        for (zone, text) in [
+            (FieldZone::LeftLine, "Left line"),
+            (FieldZone::LeftCenter, "Left-center"),
+            (FieldZone::Center, "Center"),
+            (FieldZone::RightCenter, "Right-center"),
+            (FieldZone::RightLine, "Right line"),
+        ] {
+            assert_eq!(row(fair(HitType::FlyBall, zone, LoadTiming::None))[3], text);
+        }
+        for (load, text) in [
+            (LoadTiming::None, "None"),
+            (LoadTiming::Early, "Early"),
+            (LoadTiming::Full, "Full"),
+            (LoadTiming::Late, "Late"),
+        ] {
+            assert_eq!(
+                row(fair(HitType::FlyBall, FieldZone::Center, load))[4],
+                text
+            );
+        }
+
+        let sweet_spot = SwingLogEntry {
+            sweet_spot: true,
+            outcome: Outcome::HomeRun,
+            ..fair(HitType::FlyBall, FieldZone::RightCenter, LoadTiming::Full)
+        };
+        let cells = row(sweet_spot);
+        assert_eq!(cells[2], "Home run");
+        assert_eq!(cells[4], "Full*", "a sweet spot is marked");
+
+        let foul = SwingLogEntry {
+            zone: None,
+            points: 0,
+            outcome: Outcome::Foul,
+            timing: TimingClass::Foul,
+            ..fair(HitType::FlyBall, FieldZone::Center, LoadTiming::None)
+        };
+        let cells = row(foul);
+        assert_eq!((cells[1].as_str(), cells[2].as_str()), ("Foul", "Foul"));
+        assert_eq!(cells[3], MISSING_DISTANCE, "a foul has no direction");
+        assert_eq!(cells[6], "+0");
+
+        let take = SwingLogEntry {
+            swung: false,
+            ..entry(4, TimingClass::Miss, Outcome::Miss, 0)
+        };
+        assert_eq!(
+            row(take),
+            ["4", "No swing", "-", "-", "None", "-", "+0"].map(String::from)
+        );
+    }
+
+    #[test]
+    fn unplayed_pitches_show_dashes_in_every_column() {
+        let rows = results_rows(&[]);
+        assert_eq!(rows[6].cells[0], "7");
+        assert!(
+            rows[6].cells[1..]
+                .iter()
+                .all(|cell| cell == MISSING_DISTANCE)
+        );
+        assert_eq!(rows[6].timing, None);
     }
 
     #[test]
@@ -836,7 +1040,7 @@ mod tests {
             "Settings on Title and Paused"
         );
         let cells = world.query::<&ResultsCell>().iter(world).count();
-        assert_eq!(cells, RESULTS_ROWS * 5);
+        assert_eq!(cells, RESULTS_ROWS * super::RESULTS_COLUMN_COUNT);
     }
 
     fn shown_screens(app: &mut App) -> Vec<UiScreen> {

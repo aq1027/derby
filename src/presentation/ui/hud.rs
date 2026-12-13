@@ -15,12 +15,12 @@ use super::roles::{
     FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
     TextTone,
 };
-use super::{outcome_text, timing_text, widgets};
+use super::{load_timing_text, outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
     Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
     RuleClock, SwingLogEntry,
 };
-use crate::game::hitting::{LoadState, PERFECT_BAND_STEPS};
+use crate::game::hitting::{HitType, LoadState, PERFECT_BAND_STEPS};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
@@ -456,30 +456,64 @@ fn meter_tone(entry: &SwingLogEntry) -> TextTone {
     }
 }
 
-/// The callout headline: the timing class, or the home run.
+/// Shown on the accent surface beside the headline of a sweet-spot hit (FR-017, FR-022).
+pub const SWEET_SPOT_BADGE: &str = "SWEET SPOT";
+
+/// The callout headline by hit type (contracts/hit-readout.md Callout); the meter keeps the
+/// timing.
 pub fn callout_headline(entry: &SwingLogEntry) -> &'static str {
-    match TimingKind::of(entry.timing, entry.outcome) {
-        TimingKind::HomeRun => "HOME RUN!",
-        TimingKind::Ideal => "IDEAL",
-        TimingKind::Early => "EARLY",
-        TimingKind::Late => "LATE",
-        TimingKind::Foul => "FOUL",
-        TimingKind::Miss if !entry.swung => "NO SWING",
-        TimingKind::Miss => "MISS",
+    match entry.outcome {
+        Outcome::HomeRun => "HOME RUN!",
+        Outcome::Foul => "FOUL",
+        Outcome::Miss if !entry.swung => "NO SWING",
+        Outcome::Miss => "MISS",
+        Outcome::InPlay => match entry.hit_type {
+            Some(HitType::Grounder) => "GROUNDER",
+            Some(HitType::LineDrive) => "LINE DRIVE",
+            Some(HitType::FlyBall) => "FLY BALL",
+            Some(HitType::PopUp) => "POP-UP",
+            None => "IN PLAY",
+        },
     }
 }
 
-/// The callout detail line: outcome, distance, and points.
+/// Where a fair ball went: its zone name (outcome text if it has none).
+fn direction_text(entry: &SwingLogEntry) -> &'static str {
+    entry
+        .zone
+        .map_or_else(|| outcome_text(entry.outcome), zone_text)
+}
+
+fn is_fair_hit(entry: &SwingLogEntry) -> bool {
+    matches!(entry.outcome, Outcome::InPlay | Outcome::HomeRun)
+}
+
+/// The callout detail line: direction, distance, and points for a fair ball; outcome and points
+/// otherwise.
 pub fn callout_detail(entry: &SwingLogEntry) -> String {
-    let outcome = outcome_text(entry.outcome);
-    if entry.outcome == Outcome::Miss {
-        format!("{outcome}  |  +{}", entry.points)
-    } else {
+    if is_fair_hit(entry) {
         format!(
-            "{outcome}  |  {} ft  |  +{}",
-            entry.distance_feet, entry.points
+            "{}  |  {} ft  |  +{}",
+            direction_text(entry),
+            entry.distance_feet,
+            entry.points
         )
+    } else {
+        format!("{}  |  +{}", outcome_text(entry.outcome), entry.points)
     }
+}
+
+/// The badge marks a sweet spot on any fair result.
+pub fn shows_sweet_spot_badge(entry: &SwingLogEntry) -> bool {
+    entry.sweet_spot && is_fair_hit(entry)
+}
+
+/// The meter's load timing, on its label row.
+pub fn meter_load_label(entry: &SwingLogEntry) -> String {
+    format!(
+        "Load: {}",
+        load_timing_text(entry.load_timing).to_lowercase()
+    )
 }
 
 /// The callout and meter show only while a result is on screen; never before the swing resolves.
@@ -498,19 +532,59 @@ pub enum CalloutField {
     Detail,
     /// Headline on the secondary tag (Broadcast banner).
     Tag,
-    /// Timing label in its timing color (Broadcast banner).
-    Timing,
+    /// Direction, or the outcome when there is none, in its timing color (Broadcast banner).
+    Direction,
     /// Distance and points in capitals (Broadcast banner).
     Stats,
 }
 
-/// The Broadcast banner's stats: "412 FT  +103 PTS", or "+0 PTS" for a miss.
-pub fn banner_stats(entry: &SwingLogEntry) -> String {
-    if entry.outcome == Outcome::Miss {
-        format!("+{} PTS", entry.points)
+/// The Broadcast banner's direction: the zone of a fair ball, otherwise the outcome.
+pub fn banner_direction(entry: &SwingLogEntry) -> String {
+    if is_fair_hit(entry) {
+        direction_text(entry).to_uppercase()
+    } else if !entry.swung {
+        callout_headline(entry).to_owned()
     } else {
-        format!("{} FT  +{} PTS", entry.distance_feet, entry.points)
+        outcome_text(entry.outcome).to_uppercase()
     }
+}
+
+/// The Broadcast banner's stats: "412 FT  +103 PTS" for a fair ball, or just "+0 PTS".
+pub fn banner_stats(entry: &SwingLogEntry) -> String {
+    if is_fair_hit(entry) {
+        format!("{} FT  +{} PTS", entry.distance_feet, entry.points)
+    } else {
+        format!("+{} PTS", entry.points)
+    }
+}
+
+/// The `SWEET SPOT` text badge, shown only for a sweet spot.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SweetSpotBadge;
+
+/// The `Load: ...` text on the meter's label row.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeterLoadLabel;
+
+/// A `SWEET SPOT` badge on the accent surface; it is text, so it never relies on color.
+fn sweet_spot_badge(parent: &mut ChildSpawnerCommands, size: TypeSize) {
+    widgets::panel(
+        parent,
+        SurfaceRole::Accent,
+        SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+        Node {
+            display: Display::None,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+    )
+    .insert((HudElement, SweetSpotBadge))
+    .with_child((
+        HudElement,
+        Text::new(SWEET_SPOT_BADGE),
+        TextRole::new(size, TextTone::OnAccent, FaceRole::Heading),
+    ));
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -625,7 +699,7 @@ fn spawn_banner(commands: &mut Commands) {
                 .with_children(|bar| {
                     bar.spawn((
                         HudElement,
-                        CalloutField::Timing,
+                        CalloutField::Direction,
                         Text::new(""),
                         TextRole::new(
                             TypeSize::Title,
@@ -640,6 +714,7 @@ fn spawn_banner(commands: &mut Commands) {
                         TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
                     ));
                 });
+                sweet_spot_badge(banner, TypeSize::Title);
             });
         });
 }
@@ -675,6 +750,7 @@ fn spawn_callout(commands: &mut Commands) {
                         FaceRole::Heading,
                     ),
                 ));
+                sweet_spot_badge(callout, TypeSize::Body);
                 callout.spawn((
                     HudElement,
                     CalloutField::Detail,
@@ -815,12 +891,26 @@ fn spawn_meter(commands: &mut Commands) {
                 .with_children(|labels| {
                     let caption = TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body);
                     labels.spawn((HudElement, Text::new("EARLY"), caption));
-                    labels.spawn((
-                        HudElement,
-                        MeterLabel,
-                        Text::new(""),
-                        TextRole::body(TextTone::Muted),
-                    ));
+                    widgets::panel(
+                        labels,
+                        SurfaceRole::Clear,
+                        SpacingRole::gap(SpaceSize::Md),
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Baseline,
+                            ..default()
+                        },
+                    )
+                    .insert(HudElement)
+                    .with_children(|center| {
+                        center.spawn((
+                            HudElement,
+                            MeterLabel,
+                            Text::new(""),
+                            TextRole::body(TextTone::Muted),
+                        ));
+                        center.spawn((HudElement, MeterLoadLabel, Text::new(""), caption));
+                    });
                     labels.spawn((HudElement, Text::new("LATE"), caption));
                 });
             });
@@ -863,6 +953,18 @@ type MeterLabelQuery<'w, 's> = Query<
 >;
 type MarkerQuery<'w, 's> =
     Query<'w, 's, (&'static mut Node, &'static mut MarkerRole), With<MeterMarker>>;
+type BadgeQuery<'w, 's> =
+    Query<'w, 's, &'static mut Node, (With<SweetSpotBadge>, Without<MeterMarker>)>;
+type LoadLabelQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<MeterLoadLabel>,
+        Without<MeterLabel>,
+        Without<CalloutField>,
+    ),
+>;
 
 /// Shows, fills, and scales the callout and meter from the last result.
 #[allow(clippy::too_many_arguments)]
@@ -877,6 +979,8 @@ pub fn update_result_feedback(
     mut texts: CalloutTextQuery,
     mut labels: MeterLabelQuery,
     mut markers: MarkerQuery,
+    mut badges: BadgeQuery,
+    mut load_labels: LoadLabelQuery,
 ) {
     let shown = shows_result_feedback(initialization.state(), &snapshot);
     let prefers_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
@@ -905,10 +1009,7 @@ pub fn update_result_feedback(
             CalloutField::Headline => (callout_headline(&entry).to_owned(), meter_tone(&entry)),
             CalloutField::Detail => (callout_detail(&entry), TextTone::Primary),
             CalloutField::Tag => (callout_headline(&entry).to_owned(), TextTone::OnSecondary),
-            CalloutField::Timing => (
-                timing_text(entry.timing).to_uppercase(),
-                TextTone::Timing(TimingKind::of(entry.timing, entry.outcome)),
-            ),
+            CalloutField::Direction => (banner_direction(&entry), meter_tone(&entry)),
             CalloutField::Stats => (banner_stats(&entry), TextTone::Primary),
         };
         if text.0 != value {
@@ -926,6 +1027,22 @@ pub fn update_result_feedback(
         let tone = meter_tone(&entry);
         if role.tone != tone {
             role.tone = tone;
+        }
+    }
+    let badge = if shows_sweet_spot_badge(&entry) {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut badges {
+        if node.display != badge {
+            node.display = badge;
+        }
+    }
+    let load = meter_load_label(&entry);
+    for mut text in &mut load_labels {
+        if text.0 != load {
+            text.0.clone_from(&load);
         }
     }
     let reading = TimingReading::of(&entry);
@@ -1461,28 +1578,141 @@ mod tests {
         );
     }
 
+    // --- Spec 003 US4: callout, badge, and meter load label (T045) ------------------------
+
+    use super::{
+        SWEET_SPOT_BADGE, banner_direction, banner_stats, meter_load_label, shows_sweet_spot_badge,
+    };
+    use crate::game::hitting::{FieldZone, HitType};
+
+    fn fair(hit: HitType, zone: FieldZone, feet: u32, points: u32) -> SwingLogEntry {
+        SwingLogEntry {
+            hit_type: Some(hit),
+            zone: Some(zone),
+            distance_feet: feet,
+            points,
+            ..swing(-3, TimingClass::Ideal, Outcome::InPlay)
+        }
+    }
+
     #[test]
-    fn callout_names_timing_outcome_distance_and_points() {
-        let home_run = swing(0, TimingClass::Ideal, Outcome::HomeRun);
+    fn a_fair_ball_names_its_hit_type_direction_distance_and_points() {
+        let liner = fair(HitType::LineDrive, FieldZone::LeftCenter, 362, 90);
+        assert_eq!(callout_headline(&liner), "LINE DRIVE");
+        assert_eq!(callout_detail(&liner), "Left-center  |  362 ft  |  +90");
+        for (hit, headline) in [
+            (HitType::Grounder, "GROUNDER"),
+            (HitType::LineDrive, "LINE DRIVE"),
+            (HitType::FlyBall, "FLY BALL"),
+            (HitType::PopUp, "POP-UP"),
+        ] {
+            assert_eq!(
+                callout_headline(&fair(hit, FieldZone::Center, 200, 50)),
+                headline
+            );
+        }
+        for (zone, name) in [
+            (FieldZone::LeftLine, "Left line"),
+            (FieldZone::LeftCenter, "Left-center"),
+            (FieldZone::Center, "Center"),
+            (FieldZone::RightCenter, "Right-center"),
+            (FieldZone::RightLine, "Right line"),
+        ] {
+            let entry = fair(HitType::FlyBall, zone, 300, 75);
+            assert!(callout_detail(&entry).starts_with(name), "{zone:?}");
+            assert_eq!(banner_direction(&entry), name.to_uppercase());
+        }
+        assert_eq!(banner_stats(&liner), "362 FT  +90 PTS");
+    }
+
+    #[test]
+    fn home_runs_fouls_misses_and_no_swings_read_per_the_contract() {
+        let home_run = SwingLogEntry {
+            outcome: Outcome::HomeRun,
+            ..fair(HitType::FlyBall, FieldZone::LeftLine, 402, 200)
+        };
         assert_eq!(callout_headline(&home_run), "HOME RUN!");
-        assert_eq!(callout_detail(&home_run), "Home run  |  380 ft  |  +95");
+        assert_eq!(callout_detail(&home_run), "Left line  |  402 ft  |  +200");
+
+        let foul = SwingLogEntry {
+            outcome: Outcome::Foul,
+            zone: None,
+            points: 0,
+            ..fair(HitType::FlyBall, FieldZone::Center, 280, 0)
+        };
+        assert_eq!(callout_headline(&foul), "FOUL");
+        assert_eq!(callout_detail(&foul), "Foul  |  +0");
+        assert_eq!(banner_direction(&foul), "FOUL");
+        assert_eq!(banner_stats(&foul), "+0 PTS", "a foul shows no distance");
+
         let miss = swing(-16, TimingClass::Miss, Outcome::Miss);
         assert_eq!(callout_headline(&miss), "MISS");
-        assert_eq!(callout_detail(&miss), "Miss  |  +0");
+        assert_eq!(callout_detail(&miss), "Miss  |  +0", "unchanged");
+        let take = SwingLogEntry {
+            swung: false,
+            ..miss
+        };
+        assert_eq!(callout_headline(&take), "NO SWING");
+        assert_eq!(callout_detail(&take), "Miss  |  +0", "unchanged");
+        assert_eq!(banner_direction(&take), "NO SWING");
+
         let mut headlines: Vec<_> = [
-            swing(-10, TimingClass::Early, Outcome::InPlay),
-            swing(0, TimingClass::Ideal, Outcome::InPlay),
-            swing(10, TimingClass::Late, Outcome::InPlay),
-            swing(-15, TimingClass::Foul, Outcome::Foul),
-            miss,
+            fair(HitType::Grounder, FieldZone::Center, 120, 30),
+            fair(HitType::LineDrive, FieldZone::Center, 250, 62),
+            fair(HitType::FlyBall, FieldZone::Center, 320, 80),
+            fair(HitType::PopUp, FieldZone::Center, 140, 35),
             home_run,
+            foul,
+            miss,
+            take,
         ]
         .iter()
         .map(callout_headline)
         .collect();
+        headlines.sort_unstable();
         headlines.dedup();
-        assert_eq!(headlines.len(), 6, "each kind reads differently");
+        assert_eq!(headlines.len(), 8, "each result reads differently");
         assert!(headlines.iter().all(|text| text.is_ascii()));
+    }
+
+    #[test]
+    fn the_sweet_spot_badge_marks_any_fair_sweet_spot_in_text() {
+        assert!(SWEET_SPOT_BADGE.is_ascii() && !SWEET_SPOT_BADGE.is_empty());
+        let sweet = SwingLogEntry {
+            sweet_spot: true,
+            load_timing: LoadTiming::Full,
+            ..fair(HitType::LineDrive, FieldZone::Center, 380, 95)
+        };
+        assert!(shows_sweet_spot_badge(&sweet));
+        assert!(shows_sweet_spot_badge(&SwingLogEntry {
+            outcome: Outcome::HomeRun,
+            ..sweet
+        }));
+        assert!(!shows_sweet_spot_badge(&SwingLogEntry {
+            outcome: Outcome::Foul,
+            ..sweet
+        }));
+        assert!(!shows_sweet_spot_badge(&SwingLogEntry {
+            sweet_spot: false,
+            ..sweet
+        }));
+        assert_eq!(callout_headline(&sweet), "LINE DRIVE", "headline as usual");
+    }
+
+    #[test]
+    fn the_meter_label_row_names_the_load_timing() {
+        for (load, text) in [
+            (LoadTiming::None, "Load: none"),
+            (LoadTiming::Early, "Load: early"),
+            (LoadTiming::Full, "Load: full"),
+            (LoadTiming::Late, "Load: late"),
+        ] {
+            let entry = SwingLogEntry {
+                load_timing: load,
+                ..swing(0, TimingClass::Ideal, Outcome::InPlay)
+            };
+            assert_eq!(meter_load_label(&entry), text);
+        }
     }
 
     #[test]
@@ -1580,6 +1810,11 @@ mod tests {
         let mut app = ui_app();
         swing_ideal(&mut app);
         assert_eq!(feedback_visible(&mut app), (true, true));
+        let entry = app
+            .world()
+            .resource::<PresentationSnapshot>()
+            .last_result
+            .unwrap();
         let world = app.world_mut();
         let headline = world
             .query::<(&super::CalloutField, &Text)>()
@@ -1587,7 +1822,22 @@ mod tests {
             .find(|(field, _)| **field == super::CalloutField::Headline)
             .map(|(_, text)| text.0.clone())
             .unwrap();
-        assert!(headline == "IDEAL" || headline == "HOME RUN!", "{headline}");
+        assert_eq!(headline, callout_headline(&entry));
+        assert!(entry.swung && entry.outcome != Outcome::Miss, "{entry:?}");
+        let load = world
+            .query_filtered::<&Text, With<super::MeterLoadLabel>>()
+            .single(world)
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(load, "Load: none", "an unloaded swing");
+        let badges: Vec<_> = world
+            .query_filtered::<&Node, With<super::SweetSpotBadge>>()
+            .iter(world)
+            .map(|node| node.display)
+            .collect();
+        assert_eq!(badges.len(), 2, "one per callout arrangement");
+        assert!(badges.iter().all(|display| *display == Display::None));
     }
 
     #[test]

@@ -336,11 +336,12 @@ pub fn toggle<'a>(
     button
 }
 
-/// One table cell: its text, color role, share of the row width, and any marker the caller
-/// needs to update it later.
+/// One table cell: its text, color role, typeface, share of the row width, and any marker the
+/// caller needs to update it later.
 pub struct TableCell<B: Bundle> {
     pub text: String,
     pub tone: TextTone,
+    pub face: FaceRole,
     pub width_percent: f32,
     pub marker: B,
 }
@@ -375,7 +376,7 @@ pub fn table_row<'a, B: Bundle>(
             })
             .with_child((
                 Text::new(cell.text),
-                TextRole::new(TypeSize::Body, cell.tone, FaceRole::Numeral),
+                TextRole::new(TypeSize::Body, cell.tone, cell.face),
                 cell.marker,
             ));
         }
