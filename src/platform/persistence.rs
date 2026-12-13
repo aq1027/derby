@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 3;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -136,6 +136,43 @@ impl CameraView {
     }
 }
 
+/// Which half of the screen loads on a touch screen (spec 006); the other half swings.
+/// Serialized as `"left_loads"` or `"right_loads"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TouchZones {
+    /// The left half loads and the right half swings.
+    #[default]
+    LeftLoads,
+    /// The right half loads and the left half swings.
+    RightLoads,
+}
+
+impl TouchZones {
+    /// The other side: either Settings arrow flips it, like the camera.
+    pub fn next(self) -> Self {
+        match self {
+            TouchZones::LeftLoads => TouchZones::RightLoads,
+            TouchZones::RightLoads => TouchZones::LeftLoads,
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            TouchZones::LeftLoads => "Left loads",
+            TouchZones::RightLoads => "Right loads",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "left_loads" => Some(TouchZones::LeftLoads),
+            "right_loads" => Some(TouchZones::RightLoads),
+            _ => None,
+        }
+    }
+}
+
 fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) -> T {
     let len = values.len() as i32;
     let index = values
@@ -145,8 +182,8 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 3 (spec 002's `contracts/settings-storage.md`, extended by
-/// spec 005's `contracts/camera-setting.md`).
+/// Player settings, schema version 4 (spec 002's `contracts/settings-storage.md`, extended by
+/// spec 005's `contracts/camera-setting.md` and spec 006's `contracts/touch-ui.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -164,6 +201,8 @@ pub struct PlayerSettings {
     pub timing_meter: bool,
     /// The gameplay camera; versions 1 and 2 load as the plate view.
     pub camera_view: CameraView,
+    /// Which half loads on a touch screen; versions 1 to 3 load as left loads.
+    pub touch_zones: TouchZones,
 }
 
 impl Default for PlayerSettings {
@@ -178,13 +217,14 @@ impl Default for PlayerSettings {
             camera_shake: true,
             timing_meter: true,
             camera_view: CameraView::Plate,
+            touch_zones: TouchZones::LeftLoads,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 3; unknown versions and malformed JSON give defaults, and a single
-    /// invalid version 2 or 3 field falls back to its own default.
+    /// Reads versions 1 to 4; unknown versions and malformed JSON give defaults, and a single
+    /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
         let Some(value) = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
@@ -197,7 +237,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=3)) {
+        if !matches!(version, Some(1..=4)) {
             return defaults;
         }
 
@@ -215,7 +255,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2 | 3)) {
+        if matches!(version, Some(2..=4)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -229,10 +269,15 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if version == Some(3) {
+        if matches!(version, Some(3 | 4)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
+        }
+        if version == Some(4) {
+            settings.touch_zones = text_field("touch_zones")
+                .and_then(TouchZones::from_storage_name)
+                .unwrap_or(defaults.touch_zones);
         }
         settings
     }
@@ -492,7 +537,7 @@ mod storage {
 mod tests {
     use super::{
         CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
-        SETTINGS_SCHEMA_VERSION, ThemeId, UiSize,
+        SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize,
     };
 
     fn record(score: u32, home_runs: u32, longest_hit: f32) -> LocalRecord {
@@ -574,6 +619,7 @@ mod tests {
             camera_shake: false,
             timing_meter: false,
             camera_view: CameraView::Side,
+            touch_zones: TouchZones::RightLoads,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -581,6 +627,7 @@ mod tests {
         assert_eq!(restored, settings);
         let plate = PlayerSettings {
             camera_view: CameraView::Plate,
+            touch_zones: TouchZones::LeftLoads,
             ..settings
         };
         assert_eq!(
@@ -610,13 +657,13 @@ mod tests {
     }
 
     #[test]
-    fn version_three_is_written_with_every_field() {
+    fn version_four_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 3,
+                "schema_version": 4,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -624,7 +671,8 @@ mod tests {
                 "ui_size": "medium",
                 "camera_shake": true,
                 "timing_meter": true,
-                "camera_view": "plate"
+                "camera_view": "plate",
+                "touch_zones": "left_loads"
             })
         );
     }
@@ -651,7 +699,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 3, "always held and written as 3");
+        assert_eq!(migrated.schema_version, 4, "always held and written as 4");
     }
 
     #[test]
@@ -678,6 +726,122 @@ mod tests {
         );
     }
 
+    fn stored_v4(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":4,{fields}}}"#)))
+    }
+
+    #[test]
+    fn version_four_reads_both_touch_zones_values() {
+        assert_eq!(
+            stored_v4(r#""touch_zones":"left_loads""#).touch_zones,
+            TouchZones::LeftLoads
+        );
+        assert_eq!(
+            stored_v4(r#""touch_zones":"right_loads""#).touch_zones,
+            TouchZones::RightLoads
+        );
+        let full = PlayerSettings::from_storage_value(Some(
+            r#"{"schema_version":4,"sound_enabled":false,"reduced_motion":true,
+                "theme":"broadcast","volume_percent":80,"ui_size":"small",
+                "camera_shake":false,"timing_meter":false,"camera_view":"side",
+                "touch_zones":"right_loads"}"#,
+        ));
+        assert_eq!(
+            full,
+            PlayerSettings {
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                theme: ThemeId::Broadcast,
+                volume_percent: 80,
+                ui_size: UiSize::Small,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Side,
+                touch_zones: TouchZones::RightLoads,
+                ..PlayerSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn versions_one_to_three_migrate_to_left_loads_and_keep_every_field() {
+        let v1 = PlayerSettings::from_storage_value(Some(
+            r#"{"schema_version":1,"sound_enabled":false,"reduced_motion":true,
+                "touch_zones":"right_loads"}"#,
+        ));
+        assert_eq!(
+            v1,
+            PlayerSettings {
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                ..PlayerSettings::default()
+            }
+        );
+        let v2 = stored(
+            r#""sound_enabled":false,"theme":"arcade","volume_percent":30,"ui_size":"large",
+               "camera_shake":false,"timing_meter":false,"touch_zones":"right_loads""#,
+        );
+        assert_eq!(
+            v2,
+            PlayerSettings {
+                sound_enabled: false,
+                theme: ThemeId::Arcade,
+                volume_percent: 30,
+                ui_size: UiSize::Large,
+                camera_shake: false,
+                timing_meter: false,
+                ..PlayerSettings::default()
+            }
+        );
+        let v3 = stored_v3(
+            r#""sound_enabled":false,"theme":"minimal","volume_percent":90,"ui_size":"small",
+               "camera_shake":false,"timing_meter":false,"camera_view":"side",
+               "touch_zones":"right_loads""#,
+        );
+        assert_eq!(
+            v3,
+            PlayerSettings {
+                sound_enabled: false,
+                theme: ThemeId::Minimal,
+                volume_percent: 90,
+                ui_size: UiSize::Small,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Side,
+                ..PlayerSettings::default()
+            },
+            "versions before 4 never had touch zones, so a stray value is ignored"
+        );
+        for migrated in [v1, v2, v3] {
+            assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
+            assert_eq!(migrated.schema_version, 4, "always held and written as 4");
+        }
+    }
+
+    #[test]
+    fn an_unknown_touch_zones_value_falls_back_on_its_own() {
+        for invalid in [r#""middle""#, r#""LEFT_LOADS""#, r#""right""#, "1", "null"] {
+            let settings = stored_v4(&format!(
+                r#""theme":"minimal","camera_view":"side","touch_zones":{invalid}"#
+            ));
+            assert_eq!(settings.touch_zones, TouchZones::LeftLoads, "{invalid}");
+            assert_eq!(settings.theme, ThemeId::Minimal, "{invalid}");
+            assert_eq!(settings.camera_view, CameraView::Side, "{invalid}");
+        }
+        let missing = stored_v4(r#""camera_view":"side""#);
+        assert_eq!(missing.touch_zones, TouchZones::LeftLoads, "missing");
+        assert_eq!(missing.camera_view, CameraView::Side, "missing");
+    }
+
+    #[test]
+    fn touch_zones_flip_and_name_themselves() {
+        assert_eq!(TouchZones::default(), TouchZones::LeftLoads);
+        assert_eq!(TouchZones::LeftLoads.next(), TouchZones::RightLoads);
+        assert_eq!(TouchZones::RightLoads.next(), TouchZones::LeftLoads);
+        assert_eq!(TouchZones::LeftLoads.display_name(), "Left loads");
+        assert_eq!(TouchZones::RightLoads.display_name(), "Right loads");
+    }
+
     #[test]
     fn camera_view_flips_and_names_itself() {
         assert_eq!(CameraView::default(), CameraView::Plate);
@@ -700,7 +864,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 3, "always held and written as 3");
+        assert_eq!(migrated.schema_version, 4, "always held and written as 4");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -763,7 +927,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":4,"sound_enabled":false,"camera_view":"side"}"#),
+            Some(r#"{"schema_version":5,"sound_enabled":false,"camera_view":"side"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -848,6 +1012,7 @@ mod tests {
             camera_shake: false,
             timing_meter: false,
             camera_view: CameraView::Side,
+            touch_zones: TouchZones::RightLoads,
             ..PlayerSettings::default()
         };
         settings.restore_defaults();

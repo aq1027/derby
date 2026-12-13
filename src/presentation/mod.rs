@@ -5,4 +5,5 @@ pub mod input;
 pub mod plate_view;
 pub mod stadium;
 pub mod theme;
+pub mod touch;
 pub mod ui;

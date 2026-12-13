@@ -30,8 +30,8 @@ US3 add touch-only pieces.
 **Purpose**: The two new modules. The size and test baseline is already recorded in quickstart.md
 (research R13).
 
-- [ ] T001 [P] Create `src/presentation/touch.rs` with a module doc comment (how a finger becomes a load, a swing, or a control press; research R1, R2) and register it in `src/presentation/mod.rs`
-- [ ] T002 [P] Create `src/platform/device.rs` with a module doc comment (the one browser query for touch-primary devices; research R4) and register it in `src/platform/mod.rs`
+- [X] T001 [P] Create `src/presentation/touch.rs` with a module doc comment (how a finger becomes a load, a swing, or a control press; research R1, R2) and register it in `src/presentation/mod.rs`
+- [X] T002 [P] Create `src/platform/device.rs` with a module doc comment (the one browser query for touch-primary devices; research R4) and register it in `src/platform/mod.rs`
 
 ---
 
@@ -42,14 +42,14 @@ machine. After this phase nothing visible changes yet: no system reads the new s
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T003 [P] Add settings tests per contracts/touch-ui.md `Touch zones row and settings version 4` (version 4 round trip of both values, migration from versions 1, 2 and 3 to `left_loads` with every other field kept, an unknown `touch_zones` string, `TouchZones::next` both ways and its display text), in `src/platform/persistence.rs`
-- [ ] T004 Implement `TouchZones` (data-model.md `TouchZones` values and serialized strings) and settings version 4 (data-model.md `PlayerSettings.schema_version`, `PlayerSettings.touch_zones`) with the reading rules in contracts/touch-ui.md, in `src/platform/persistence.rs`
-- [ ] T005 [P] Implement `touch_primary()` in `src/platform/device.rs`: on wasm, `window.match_media("(hover: none) and (pointer: coarse)")` matches (false on any error); on native, always false; add a native test that it is false
-- [ ] T006 [P] Add `InputMode` tests per contracts/touch-ui.md `Tests` (the three device rows of `Input mode`; `touch_seen` turns on at the first touch and never turns off; `portrait` only when touch-primary and taller than wide), in `src/presentation/touch.rs`
-- [ ] T007 Implement the `InputMode` resource (data-model.md `InputMode.touch_primary`, `InputMode.touch_seen`, `touch_controls()`, `portrait()`), inserted at startup from `device::touch_primary()`, and a `TouchPlugin` whose system sets `touch_seen` from `Touches::any_just_pressed()` and runs before `map_swing_input` and `update_buttons`, so a laptop's first touch already counts as touch; add `TouchPlugin` next to `GameplayInputPlugin` in `src/app.rs`; code in `src/presentation/touch.rs`
-- [ ] T008 [P] Add pure classification and gesture tests per contracts/touch-input.md `Tests` (every row of `Classification` for both `TouchZones` values and the exact middle; touch controls off gives `Control`; sliding load and swing touches keep their class; two load touches, releasing one then both; canceled load and swing touches never swing; every row of `Signals, frame by frame`), in `src/presentation/touch.rs`
-- [ ] T009 Implement `TouchClass` (data-model.md `TouchClass` values), `classify()`, `TouchFrame` (data-model.md `TouchFrame.started`, `.ended`, `.canceled`), `TouchSignals` (data-model.md `TouchSignals.load_just_pressed`, `.load_held`, `.swing_pressed`), and `TouchGestures` (data-model.md `TouchGestures.classes`) with the zone line at `window.width() / 2`, in `src/presentation/touch.rs`
-- [ ] T010 Add a `#[cfg(test)]` helper in `src/presentation/touch.rs` that adds Bevy's `Touches` resource and `touch_screen_input_system`, and writes `TouchInput` messages (start, move, end, cancel at a logical position for a touch id), for the app tests in later phases
+- [X] T003 [P] Add settings tests per contracts/touch-ui.md `Touch zones row and settings version 4` (version 4 round trip of both values, migration from versions 1, 2 and 3 to `left_loads` with every other field kept, an unknown `touch_zones` string, `TouchZones::next` both ways and its display text), in `src/platform/persistence.rs`
+- [X] T004 Implement `TouchZones` (data-model.md `TouchZones` values and serialized strings) and settings version 4 (data-model.md `PlayerSettings.schema_version`, `PlayerSettings.touch_zones`) with the reading rules in contracts/touch-ui.md, in `src/platform/persistence.rs`
+- [X] T005 [P] Implement `touch_primary()` in `src/platform/device.rs`: on wasm, `window.match_media("(hover: none) and (pointer: coarse)")` matches (false on any error); on native, always false; add a native test that it is false
+- [X] T006 [P] Add `InputMode` tests per contracts/touch-ui.md `Tests` (the three device rows of `Input mode`; `touch_seen` turns on at the first touch and never turns off; `portrait` only when touch-primary and taller than wide), in `src/presentation/touch.rs`
+- [X] T007 Implement the `InputMode` resource (data-model.md `InputMode.touch_primary`, `InputMode.touch_seen`, `touch_controls()`, `portrait()`), inserted at startup from `device::touch_primary()`, and a `TouchPlugin` whose system sets `touch_seen` from `Touches::any_just_pressed()` and runs before `map_swing_input` and `update_buttons`, so a laptop's first touch already counts as touch; add `TouchPlugin` next to `GameplayInputPlugin` in `src/app.rs`; code in `src/presentation/touch.rs`
+- [X] T008 [P] Add pure classification and gesture tests per contracts/touch-input.md `Tests` (every row of `Classification` for both `TouchZones` values and the exact middle; touch controls off gives `Control`; sliding load and swing touches keep their class; two load touches, releasing one then both; canceled load and swing touches never swing; every row of `Signals, frame by frame`), in `src/presentation/touch.rs`
+- [X] T009 Implement `TouchClass` (data-model.md `TouchClass` values), `classify()`, `TouchFrame` (data-model.md `TouchFrame.started`, `.ended`, `.canceled`), `TouchSignals` (data-model.md `TouchSignals.load_just_pressed`, `.load_held`, `.swing_pressed`), and `TouchGestures` (data-model.md `TouchGestures.classes`) with the zone line at `window.width() / 2`, in `src/presentation/touch.rs`
+- [X] T010 Add a `#[cfg(test)]` helper in `src/presentation/touch.rs` that adds Bevy's `Touches` resource and `touch_screen_input_system`, and writes `TouchInput` messages (start, move, end, cancel at a logical position for a touch id), for the app tests in later phases
 
 **Checkpoint**: All tests pass; the game plays exactly as before.
 
