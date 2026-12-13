@@ -37,6 +37,16 @@ scope here.
   learnable rhythm. Variety waits for pitch variety, a later feature.
 - Q: Which figures besides the pitcher and the batter? → A: A catcher. Unhit pitches end in the
   catcher's glove. No umpire.
+- Q: Where should an early or late hit be shown, given today's hit always starts from the plate while
+  the pitch may be up to about 12 feet in front of or behind it? → A: Where the ball actually is: the
+  bat meets the pitch out in front for early swings and deep for late ones, and the hit leaves from
+  there. Distance and scoring do not change.
+- Q: How should the swing reach the ball, given contact is decided at the instant of the press? → A:
+  It snaps: on the press the bat reaches the ball on that same frame, with a short motion streak
+  showing its path, then a full follow-through plays.
+- Q: Should the load pose show the load's stage, or one coiled pose? → A: It follows the stage: the
+  batter coils deeper while the load builds, holds a tight coil at full, and sags as it goes stale,
+  matching the gauge.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -87,10 +97,11 @@ hit, and a miss passes clearly in front of or behind the ball.
 1. **Given** the batter is waiting, **When** no control is held, **Then** the batter stands in a
    batting stance with the bat up, ready.
 2. **Given** a pitch is coming or in flight, **When** the player holds the load control, **Then** the
-   batter coils into a load pose and holds it while the control is held; letting go returns the batter
-   to the stance.
-3. **Given** a pitch is in flight, **When** the player presses swing, **Then** the batter swings
-   within the game's swing-feedback time, loaded or not, and follows through.
+   batter coils deeper as the load builds, holds a tight coil while it is full, and sags as it goes
+   stale, in step with the gauge; letting go returns the batter to the stance.
+3. **Given** a pitch is in flight, **When** the player presses swing, **Then** the bat snaps to the
+   ball's position on the next frame drawn, with a motion streak, loaded or not, and the batter follows
+   through.
 4. **Given** a swing makes contact, **When** the ball leaves on its flight, **Then** the bat is at the
    ball at that moment.
 5. **Given** a swing misses (too early or too late), **When** the swing plays, **Then** the bat passes
@@ -135,6 +146,8 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   carry timing information; secondary motion (idle sway, reactions) is reduced or dropped.
 - The window is resized or the interface size changes: the pitcher's release and the batter's swing
   stay in view at every supported window size, as the pitch and batter do today.
+- Contact at the very start or end of the swing window: the ball is furthest from the plate (about 12
+  feet in front, or behind), and the bat meets it there.
 - A sweet spot or a home run: the bat-meets-ball moment uses the same contact effects as today (flash,
   sound) at the bat.
 
@@ -157,12 +170,19 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   the very start of the windup goes stale by the ideal moment.
 - **FR-007**: The batter MUST hold a visible bat and stand in a batting stance while waiting.
 - **FR-008**: While the load control is held during a pitch (or the pause before it), the batter MUST
-  show a load pose; letting go MUST return the batter to the stance. The load pose MUST NOT replace the
-  load gauge.
-- **FR-009**: Every swing the rules accept MUST play a swing animation with a follow-through, starting
-  within the game's existing swing-feedback time (100 milliseconds).
-- **FR-010**: On contact, the bat MUST be at the ball at the moment the ball leaves on its flight; the
-  contact flash and sound MUST appear at that point.
+  show a load pose that follows the load's stage: coiling deeper while it builds, a tight coil held at
+  full, and a visible sag as it goes stale, changing at the same moments as the gauge. Letting go MUST
+  return the batter to the stance. The load pose MUST NOT replace the load gauge.
+- **FR-009**: Every swing the rules accept MUST snap to its contact pose on the first frame drawn
+  after the press, with a short motion streak along the bat's path, then play a full follow-through.
+  There is no wind-up before contact and the pitch is never held to wait for the bat. This keeps
+  swing feedback within the game's existing 100-millisecond limit.
+- **FR-010**: On contact, the bat MUST meet the pitch where the ball is at the contact moment: out in
+  front of the plate for early contact, deeper for late contact. The bat MUST be at the ball as it
+  leaves, and the contact flash and sound MUST appear at that point.
+- **FR-010a**: The hit on screen MUST leave from that contact point, with no jump, and MUST still come
+  down where the landing marker shows and the distance reads (spec 003 FR-013). The contact point
+  changes only what is shown: distance, direction, and scoring stay as spec 003 computes them.
 - **FR-011**: On a miss, the bat MUST pass visibly away from the ball, and the pitch MUST carry on past
   the batter.
 - **FR-012**: Figures MUST return to their starting poses before each windup begins.
@@ -186,10 +206,10 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   its starting pose, and the poses it moves through.
 - **Windup**: the pitcher's motion before each pitch: its start, its length, and its release moment,
   which is the moment the rules start the pitch.
-- **Batter pose**: stance, load, swing, and follow-through; which one shows follows the load control,
+- **Batter pose**: stance, load (building, full, or stale), swing, and follow-through; which one shows follows the load control,
   the swing press, and the rules' contact moment.
-- **Contact moment**: the rules' resolved swing (from spec 003), which sets where and when the bat must
-  be at the ball.
+- **Contact moment**: the rules' resolved swing (from spec 003), which sets when the bat must be at
+  the ball; where is the pitch's position at that moment.
 
 ## Success Criteria *(mandatory)*
 
@@ -201,9 +221,10 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
   the ideal moment, is a full load; a load started at the start of the windup is stale at the ideal
   moment.
 - **SC-003**: On every hit, the bat is within one ball-width of the ball when the ball leaves on its
-  flight.
-- **SC-004**: Every accepted swing is visible within 100 milliseconds of the press, as in specs 001 to
-  003.
+  flight, and the ball does not jump between its pitched position and its hit position.
+- **SC-004**: Every accepted swing shows its contact pose on the first frame drawn after the press,
+  within 100 milliseconds of the press, as in specs 001 to 003.
+- **SC-004a**: The load pose changes stage (building, full, stale) on the same frame as the gauge.
 - **SC-005**: A scripted ten-pitch round with a fixed round seed gives the same results, scores, and
   flight paths as spec 003.
 - **SC-006**: The game still shows 60 frames per second on the desktop baseline, and the download grows
