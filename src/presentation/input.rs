@@ -413,4 +413,129 @@ mod tests {
         assert_eq!(keys.get_pressed().count(), 0);
         assert_eq!(keys.get_just_pressed().count(), 0);
     }
+
+    // --- Spec 006 US4: mixed input on a touchscreen laptop (T024) ---------------------------
+
+    use crate::app::PresentationSnapshot;
+    use crate::game::hitting::{LOAD_FULL_STEPS, LoadTiming};
+
+    fn press_key(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(key);
+    }
+
+    fn release_key(app: &mut App, key: KeyCode) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(key);
+    }
+
+    fn click(app: &mut App, button: MouseButton) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(button);
+    }
+
+    /// Ends the frame's input: no input plugin runs here, so clear `just_pressed` by hand and
+    /// let go of the mouse.
+    fn end_frame(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release_all();
+        mouse.clear();
+    }
+
+    fn run_fixed_steps(app: &mut App, steps: u64) {
+        for _ in 0..steps {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            end_frame(app);
+        }
+    }
+
+    fn next_pitch_in_flight(app: &mut App) {
+        if state(app) != RoundState::Ready {
+            run_fixed_until(app, RoundState::Ready);
+        }
+        run_fixed_until(app, RoundState::PitchInFlight);
+    }
+
+    #[test]
+    fn keys_mouse_and_touch_each_swing_and_load_on_their_own_pitches() {
+        let mut app = touch_app();
+
+        // Pitch 1: Space.
+        next_pitch_in_flight(&mut app);
+        let space_at = step(&app);
+        press_key(&mut app, KeyCode::Space);
+        app.update();
+        release_key(&mut app, KeyCode::Space);
+        end_frame(&mut app);
+
+        // Pitch 2: left click.
+        next_pitch_in_flight(&mut app);
+        let click_at = step(&app);
+        click(&mut app, MouseButton::Left);
+        app.update();
+        end_frame(&mut app);
+
+        // Pitch 3: a swing-half touch.
+        next_pitch_in_flight(&mut app);
+        let touch_at = step(&app);
+        tap(&mut app, 1, SWING_HALF);
+
+        // Pitch 4: Shift held for a few steps, then Space: a building (late) load.
+        next_pitch_in_flight(&mut app);
+        let shift_from = step(&app);
+        press_key(&mut app, KeyCode::ShiftLeft);
+        app.update();
+        end_frame(&mut app);
+        run_fixed_steps(&mut app, 10);
+        let shift_swing_at = step(&app);
+        press_key(&mut app, KeyCode::Space);
+        app.update();
+        release_key(&mut app, KeyCode::Space);
+        release_key(&mut app, KeyCode::ShiftLeft);
+        end_frame(&mut app);
+
+        // Pitch 5: a load-half touch held to full, then a swing-half touch.
+        next_pitch_in_flight(&mut app);
+        let touch_from = step(&app);
+        test_input::start(&mut app, 2, LOAD_HALF);
+        app.update();
+        run_fixed_steps(&mut app, LOAD_FULL_STEPS);
+        let touch_swing_at = step(&app);
+        tap(&mut app, 3, SWING_HALF);
+        test_input::end(&mut app, 2, LOAD_HALF);
+        app.update();
+
+        assert_eq!(
+            swings(&app),
+            [
+                (space_at, None),
+                (click_at, None),
+                (touch_at, None),
+                (shift_swing_at, Some(shift_from)),
+                (touch_swing_at, Some(touch_from)),
+            ]
+        );
+        let log = &app.world().resource::<PresentationSnapshot>().swing_log;
+        let read: Vec<(u32, bool, LoadTiming)> = log
+            .iter()
+            .map(|entry| (entry.pitch_number, entry.swung, entry.load_timing))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (1, true, LoadTiming::None),
+                (2, true, LoadTiming::None),
+                (3, true, LoadTiming::None),
+                (4, true, LoadTiming::Late),
+                (5, true, LoadTiming::Full),
+            ]
+        );
+    }
 }
