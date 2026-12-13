@@ -443,6 +443,29 @@ Quickstart steps 1, 2, and 7 in `specs/004-player-models/quickstart.md`.
 - [ ] The pitcher stands on the mound with the rubber under the pivot foot, and reads clearly at
       960x540.
 
+## Spec 004 US2: See the Batter Load, Swing, and Hit (T029) - passed
+
+Recorded 2026-12-12: the project owner played the build at commit `9ede840` (game code identical to
+`528870e`), served locally with `trunk serve`, and reported that everything below works. Browser,
+viewport, theme, and size were not recorded; the suggested setup was Chrome at 1280x720, Ballpark
+theme, Medium size, keyboard and mouse.
+
+Quickstart steps 2 to 5 in `specs/004-player-models/quickstart.md`.
+
+- [x] Start the load (Shift) as the ball leaves the hand and swing at the ideal moment: the gauge
+      reads `FULL` and the batter holds a tight coil.
+- [x] Start the load at the very start of the windup: the gauge reaches `STALE` and the batter sags.
+- [x] Ideal swing: the bat snaps to the ball with a streak, square, and follows through.
+- [x] Slightly early: the bat comes round toward left, with no lunge.
+- [x] Slightly late: the bat is behind, toward right, with no lunge.
+- [x] Very early: the batter stays in the box with the bat out front and the ball comes on to meet it.
+- [x] Very late: the batter leans back to meet the ball.
+- [x] On every hit the ball leaves from the bat with no jump and lands on its marker (a chopped ball
+      may bounce a little short of or past it, FR-010a).
+- [x] Far too early and far too late (misses): the bat clearly misses.
+- [x] On misses and a pitch let go, the ball carries on into the catcher's mitt and stays there until
+      the next windup.
+
 ## Spec 004 US3: The Catcher and the Players React (T036) - played, items not itemized
 
 Recorded 2026-12-12 by the project owner, served locally with `trunk serve`. On commit `87e2b79`
