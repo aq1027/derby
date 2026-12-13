@@ -2,12 +2,14 @@ use bevy::prelude::*;
 
 use crate::app::{GameRulesSet, Initialization, RuleClock};
 use crate::game::{SwingRequested, state::RoundState};
+use crate::presentation::touch::{TouchGameplayInput, TouchGestures, TouchSignals};
 
 pub struct GameplayInputPlugin;
 
 impl Plugin for GameplayInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoadControl>()
+            .init_resource::<TouchGestures>()
             .add_systems(Update, map_swing_input.before(GameRulesSet));
     }
 }
@@ -20,7 +22,7 @@ pub struct LoadControl {
     started_step: Option<u64>,
 }
 
-/// This frame's load buttons: Shift on either side, or the right mouse button.
+/// This frame's load buttons: Shift on either side, the right mouse button, or a load-zone touch.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LoadButtons {
     /// A load button went down this frame (never true for key repeat).
@@ -35,6 +37,14 @@ impl LoadButtons {
         Self {
             just_pressed: keyboard.any_just_pressed(keys) || mouse.just_pressed(MouseButton::Right),
             held: keyboard.any_pressed(keys) || mouse.pressed(MouseButton::Right),
+        }
+    }
+
+    /// Adds the touch load (contracts/touch-input.md `Where it runs`): the signals are ORed.
+    pub fn with_touch(self, touch: TouchSignals) -> Self {
+        Self {
+            just_pressed: self.just_pressed || touch.load_just_pressed,
+            held: self.held || touch.load_held,
         }
     }
 }
@@ -68,17 +78,27 @@ fn map_swing_input(
     clock: Res<RuleClock>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    mut touch: TouchGameplayInput,
     mut load: ResMut<LoadControl>,
     mut swing_writer: MessageWriter<SwingRequested>,
 ) {
     let state = initialization.state();
+    let touch = touch.read();
+    // While the rotate overlay is up nothing loads or swings, and a held load ends.
+    let (buttons, requested) = if touch.blocked {
+        (LoadButtons::default(), false)
+    } else {
+        (
+            LoadButtons::read(&keyboard, &mouse).with_touch(touch.signals),
+            should_request_swing(
+                keyboard.just_pressed(KeyCode::Space),
+                mouse.just_pressed(MouseButton::Left),
+                touch.signals.swing_pressed,
+            ),
+        )
+    };
     // The load is read first, so a load and a swing on the same step give `held = 0`: unloaded.
-    load.update(LoadButtons::read(&keyboard, &mouse), state, clock.step());
-
-    let requested = should_request_swing(
-        keyboard.just_pressed(KeyCode::Space),
-        mouse.just_pressed(MouseButton::Left),
-    );
+    load.update(buttons, state, clock.step());
 
     // Clicks on Title/Paused buttons must not become swings when the round resumes this frame.
     if requested && state == RoundState::PitchInFlight {
@@ -89,8 +109,12 @@ fn map_swing_input(
     }
 }
 
-pub fn should_request_swing(space_pressed: bool, primary_mouse_pressed: bool) -> bool {
-    space_pressed || primary_mouse_pressed
+pub fn should_request_swing(
+    space_pressed: bool,
+    primary_mouse_pressed: bool,
+    swing_touch_started: bool,
+) -> bool {
+    space_pressed || primary_mouse_pressed || swing_touch_started
 }
 
 #[cfg(test)]
@@ -114,11 +138,12 @@ mod tests {
     };
 
     #[test]
-    fn accepts_space_or_primary_mouse_as_swing_triggers() {
-        assert!(should_request_swing(true, false));
-        assert!(should_request_swing(false, true));
-        assert!(should_request_swing(true, true));
-        assert!(!should_request_swing(false, false));
+    fn accepts_space_primary_mouse_or_a_swing_touch_as_swing_triggers() {
+        assert!(should_request_swing(true, false, false));
+        assert!(should_request_swing(false, true, false));
+        assert!(should_request_swing(false, false, true));
+        assert!(should_request_swing(true, true, true));
+        assert!(!should_request_swing(false, false, false));
     }
 
     #[test]
@@ -214,5 +239,178 @@ mod tests {
         let started = load.take_for_swing();
         assert_eq!(started, Some(300));
         assert_eq!(LoadState::at(300, started), LoadState::None);
+    }
+
+    // --- Spec 006 US1: touch swings (T011) --------------------------------------------------
+
+    use bevy::window::{PrimaryWindow, WindowResolution};
+
+    use super::GameplayInputPlugin;
+    use crate::app::{AssetsReady, GameRulesSet, Initialization, RuleClock, build_app};
+    use crate::game::{StartRound, SwingRequested};
+    use crate::platform::persistence::PlayerSettings;
+    use crate::presentation::touch::{InputMode, TouchPlugin, test_input};
+
+    /// Logical window size of the touch tests: the middle line is at x = 400.
+    const WINDOW: (u32, u32) = (800, 450);
+    const LOAD_HALF: Vec2 = Vec2::new(120.0, 300.0);
+    const SWING_HALF: Vec2 = Vec2::new(640.0, 300.0);
+
+    #[derive(Resource, Default)]
+    /// Each swing request's rule step and load start.
+    struct Swings(Vec<(u64, Option<u64>)>);
+
+    fn record_swings(mut requests: MessageReader<SwingRequested>, mut swings: ResMut<Swings>) {
+        swings.0.extend(
+            requests
+                .read()
+                .map(|request| (request.fixed_step, request.load_started_step)),
+        );
+    }
+
+    /// The headless round with the real gameplay input, Bevy's touch input, and a primary window,
+    /// on a keyboard-and-mouse device (not touch-primary).
+    fn touch_app() -> App {
+        let mut app = build_app();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<PlayerSettings>()
+            .init_resource::<Swings>()
+            .add_plugins((GameplayInputPlugin, TouchPlugin))
+            .add_systems(Update, record_swings.after(GameRulesSet));
+        test_input::add_touch_input(&mut app);
+        app.world_mut().spawn((
+            Window {
+                resolution: WindowResolution::new(WINDOW.0, WINDOW.1),
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    fn state(app: &App) -> RoundState {
+        app.world().resource::<Initialization>().state()
+    }
+
+    fn step(app: &App) -> u64 {
+        app.world().resource::<RuleClock>().step()
+    }
+
+    fn swings(app: &App) -> Vec<(u64, Option<u64>)> {
+        app.world().resource::<Swings>().0.clone()
+    }
+
+    fn run_fixed_until(app: &mut App, target: RoundState) {
+        let mut guard = 0;
+        while state(app) != target {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            guard += 1;
+            assert!(guard < 10_000, "never reached {target:?}");
+        }
+    }
+
+    /// A tap: down and up on the same frame.
+    fn tap(app: &mut App, id: u64, at: Vec2) {
+        test_input::start(app, id, at);
+        test_input::end(app, id, at);
+        app.update();
+    }
+
+    #[test]
+    fn a_swing_half_touch_in_flight_swings_once_at_that_step_with_no_load() {
+        let mut app = touch_app();
+        assert!(
+            !app.world().resource::<InputMode>().touch_controls(),
+            "no touch yet"
+        );
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let at = step(&app);
+        test_input::start(&mut app, 1, SWING_HALF);
+        app.update();
+        assert_eq!(
+            swings(&app),
+            [(at, None)],
+            "the first touch of the visit already swings"
+        );
+        assert!(app.world().resource::<InputMode>().touch_seen);
+        test_input::end(&mut app, 1, SWING_HALF);
+        app.update();
+        assert_eq!(swings(&app).len(), 1, "lifting is not a swing");
+    }
+
+    #[test]
+    fn a_swing_half_touch_while_ready_or_showing_a_result_does_nothing() {
+        let mut app = touch_app();
+        assert_eq!(state(&app), RoundState::Ready);
+        tap(&mut app, 1, SWING_HALF);
+        assert!(swings(&app).is_empty(), "Ready");
+
+        run_fixed_until(&mut app, RoundState::Result);
+        tap(&mut app, 2, SWING_HALF);
+        assert!(swings(&app).is_empty(), "Result");
+        assert!(
+            !app.world()
+                .resource::<crate::app::PresentationSnapshot>()
+                .last_result
+                .expect("the pitch expired")
+                .swung
+        );
+    }
+
+    #[test]
+    fn a_load_half_touch_alone_never_swings() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        test_input::start(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<LoadControl>()
+                .started_step()
+                .is_some(),
+            "the load is held"
+        );
+        run_fixed_until(&mut app, RoundState::Result);
+        test_input::end(&mut app, 1, LOAD_HALF);
+        app.update();
+        assert!(swings(&app).is_empty());
+    }
+
+    #[test]
+    fn several_swing_fingers_in_one_pitch_give_exactly_one_swing() {
+        let mut app = touch_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        test_input::start(&mut app, 1, SWING_HALF);
+        test_input::start(&mut app, 2, SWING_HALF + Vec2::Y * 60.0);
+        app.update();
+        test_input::start(&mut app, 3, SWING_HALF - Vec2::X * 80.0);
+        app.update();
+        assert_eq!(swings(&app).len(), 1, "two together, then a third");
+        let entry = app
+            .world()
+            .resource::<crate::app::PresentationSnapshot>()
+            .last_result
+            .expect("the swing resolved");
+        assert!(entry.swung);
+    }
+
+    #[test]
+    fn touches_never_press_mouse_buttons_or_keys() {
+        let mut app = touch_app();
+        test_input::start(&mut app, 1, SWING_HALF);
+        test_input::start(&mut app, 2, LOAD_HALF);
+        app.update();
+        let mouse = app.world().resource::<ButtonInput<MouseButton>>();
+        assert_eq!(mouse.get_pressed().count(), 0);
+        assert_eq!(mouse.get_just_pressed().count(), 0);
+        let keys = app.world().resource::<ButtonInput<KeyCode>>();
+        assert_eq!(keys.get_pressed().count(), 0);
+        assert_eq!(keys.get_just_pressed().count(), 0);
     }
 }

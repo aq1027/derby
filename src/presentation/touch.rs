@@ -12,11 +12,15 @@
 
 use std::collections::HashMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::InputSystems;
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 
-use crate::platform::{device, persistence::TouchZones};
+use crate::platform::device;
+use crate::platform::persistence::{PlayerSettings, TouchZones};
+use crate::presentation::ui::widgets::is_hit;
 
 /// Inserts the input mode and keeps `touch_seen` current.
 pub struct TouchPlugin;
@@ -202,6 +206,78 @@ impl TouchGestures {
             .values()
             .any(|class| *class == TouchClass::Load);
         signals
+    }
+}
+
+/// An in-round touch control (the pause control): a touch that starts on it never loads or
+/// swings.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TouchControl;
+
+/// This frame's touch input for gameplay.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GameplayTouch {
+    pub signals: TouchSignals,
+    /// The rotate overlay is up: gameplay ignores touch, mouse and keyboard alike.
+    pub blocked: bool,
+}
+
+/// Everything `map_swing_input` needs to turn Bevy's touches into gameplay signals.
+#[derive(SystemParam)]
+pub struct TouchGameplayInput<'w, 's> {
+    touches: Option<Res<'w, Touches>>,
+    mode: Option<Res<'w, InputMode>>,
+    settings: Option<Res<'w, PlayerSettings>>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    controls: Query<
+        'w,
+        's,
+        (
+            &'static ComputedNode,
+            &'static UiGlobalTransform,
+            &'static InheritedVisibility,
+        ),
+        With<TouchControl>,
+    >,
+    gestures: ResMut<'w, TouchGestures>,
+}
+
+impl TouchGameplayInput<'_, '_> {
+    /// Builds this frame's `TouchFrame` (a start inside a visible `TouchControl` is on a control),
+    /// steps the gestures, and reports whether the rotate overlay blocks gameplay.
+    pub fn read(&mut self) -> GameplayTouch {
+        let Ok(window) = self.windows.single() else {
+            return GameplayTouch::default();
+        };
+        let mode = self.mode.as_deref().copied().unwrap_or_default();
+        let blocked = mode.portrait(window.size());
+        let Some(touches) = self.touches.as_deref() else {
+            return GameplayTouch {
+                blocked,
+                ..default()
+            };
+        };
+        // Touches are logical pixels; nodes are hit-tested in physical pixels, as for the mouse.
+        let scale = window.scale_factor();
+        let controls = &self.controls;
+        let frame = TouchFrame::from_touches(touches, |start| {
+            controls.iter().any(|(computed, transform, visibility)| {
+                is_hit(computed, transform, visibility, Some(start * scale))
+            })
+        });
+        let layout = ZoneLayout {
+            zones: self
+                .settings
+                .as_deref()
+                .map_or(TouchZones::default(), |settings| settings.touch_zones),
+            window_width: window.width(),
+            // `touch_seen` is set in PreUpdate; the fresh press also counts in apps without it.
+            touch_controls: (mode.touch_controls() || touches.any_just_pressed()) && !blocked,
+        };
+        GameplayTouch {
+            signals: self.gestures.step(&frame, layout),
+            blocked,
+        }
     }
 }
 
