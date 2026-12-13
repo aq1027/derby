@@ -421,11 +421,14 @@ grounder bounces included. The exit speeds are realistic (unloaded up to 140 ft/
 full load about 113 mph). A bat-ball collision model (ball mass, bat speed, contact point on the bat)
 is new scope beyond spec 003 and fits the planned player-model spec.
 
-## Spec 004 US1: Time the Load off the Windup (T016) - pending
+## Spec 004 US1: Time the Load off the Windup (T016) - played, items not itemized
 
-Not yet run. Quickstart steps 1, 2, and 7 in `specs/004-player-models/quickstart.md`. Ballpark theme,
-Medium size, 1280x720, Chrome, keyboard and mouse; record browser, viewport, input method, theme,
-size, and result.
+Recorded 2026-12-13 by the project owner on commit `ad5bf7c`, served locally with `trunk serve`.
+The owner reported the windup "feels good". Browser, viewport, theme, and size were not recorded;
+the suggested setup was Chrome at 1280x720, Ballpark theme, Medium size, keyboard and mouse. The
+items below were the checklist given; they were not confirmed one by one.
+
+Quickstart steps 1, 2, and 7 in `specs/004-player-models/quickstart.md`.
 
 - [ ] Before each pitch the pitcher sets (feet together, ball in the glove at the chest), then winds
       up: rocks back, turns, lifts the front leg, strides, cocks the arm, and throws.

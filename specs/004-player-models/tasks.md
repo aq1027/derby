@@ -72,7 +72,7 @@ the hand at the release, and a load started at the release is full at the ideal 
 - [X] T013 [US1] Add the pitcher keyframe table (set, rock back, leg lift, stride, cock, whip, release, follow-through) and `pitcher_pose`, and solve the pitcher's anchor from the release point (research R4), in `src/presentation/figures.rs`
 - [X] T014 [US1] Apply the pitcher's pose each frame from `FigureCues` and `RuleClock` (data-model.md `PitcherState`), so it freezes when the game is paused or suspended, in `src/presentation/figures.rs`
 - [X] T015 [US1] Draw the ball in the glove, then the throwing hand, during the pre-pitch pause, at the forward-kinematics hand position, until the release (contracts/figure-timeline.md), in `src/presentation/animation.rs`
-- [ ] T016 [US1] Record the US1 browser check (quickstart steps 1, 2, and 7) in `tests/browser-smoke.md`
+- [X] T016 [US1] Record the US1 browser check (quickstart steps 1, 2, and 7) in `tests/browser-smoke.md`
 
 **Checkpoint**: The windup cues the load; the MVP.
 
