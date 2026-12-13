@@ -26,6 +26,8 @@ pub enum UiAction {
     Title,
     Mute,
     ToggleReducedMotion,
+    /// Flips the plate and side views and saves the choice (spec 005). Never a swing or a load.
+    ToggleCamera,
     Retry,
     OpenSettings,
     CloseSettings,
@@ -38,7 +40,7 @@ pub enum UiAction {
 pub struct UiActionRequested(pub UiAction);
 
 /// Keys this map reads each frame.
-pub const MAPPED_KEYS: [KeyCode; 9] = [
+pub const MAPPED_KEYS: [KeyCode; 10] = [
     KeyCode::Enter,
     KeyCode::NumpadEnter,
     KeyCode::Space,
@@ -46,6 +48,7 @@ pub const MAPPED_KEYS: [KeyCode; 9] = [
     KeyCode::KeyR,
     KeyCode::KeyM,
     KeyCode::KeyV,
+    KeyCode::KeyC,
     KeyCode::ArrowLeft,
     KeyCode::ArrowRight,
 ];
@@ -94,6 +97,7 @@ pub fn action_for_key(
         KeyCode::KeyR => matches!(screen, S::Paused | S::Results).then_some(UiAction::Restart),
         KeyCode::KeyM => shortcut_screen(screen).then_some(UiAction::Mute),
         KeyCode::KeyV => shortcut_screen(screen).then_some(UiAction::ToggleReducedMotion),
+        KeyCode::KeyC => shortcut_screen(screen).then_some(UiAction::ToggleCamera),
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
             let row = focused?.setting.filter(|row| row.is_stepper())?;
             (screen == S::Settings).then_some(())?;
@@ -220,7 +224,7 @@ pub fn navigate_focus(
     }
 }
 
-/// Screens where M and V work.
+/// Screens where M, V, and C work.
 fn shortcut_screen(screen: UiScreen) -> bool {
     matches!(
         screen,
@@ -241,7 +245,9 @@ pub fn action_allowed(screen: UiScreen, action: UiAction) -> bool {
         UiAction::Pause => screen == S::InRound,
         UiAction::Restart | UiAction::Title => matches!(screen, S::Paused | S::Results),
         UiAction::Retry => screen == S::LoadFailure,
-        UiAction::Mute | UiAction::ToggleReducedMotion => shortcut_screen(screen),
+        UiAction::Mute | UiAction::ToggleReducedMotion | UiAction::ToggleCamera => {
+            shortcut_screen(screen)
+        }
         UiAction::OpenSettings => matches!(screen, S::Title | S::Paused),
         UiAction::CloseSettings
         | UiAction::StepSetting(..)
@@ -330,6 +336,7 @@ pub fn dispatch_ui_actions(
             }
             UiAction::Mute => settings.toggle_mute(),
             UiAction::ToggleReducedMotion => settings.toggle_reduced_motion(prefers_reduced_motion),
+            UiAction::ToggleCamera => settings.camera_view = settings.camera_view.next(),
             UiAction::OpenSettings => {
                 overlay.open_from(screen);
             }
@@ -467,6 +474,106 @@ mod tests {
                 works.then_some(UiAction::ToggleReducedMotion),
                 "{screen:?}"
             );
+        }
+    }
+
+    #[test]
+    fn c_toggles_the_camera_everywhere_but_loading_and_failure() {
+        assert!(super::MAPPED_KEYS.contains(&KeyCode::KeyC));
+        for screen in ALL_SCREENS {
+            let works = !matches!(screen, UiScreen::Loading | UiScreen::LoadFailure);
+            assert_eq!(
+                key(screen, KeyCode::KeyC),
+                works.then_some(UiAction::ToggleCamera),
+                "{screen:?}"
+            );
+            assert_eq!(
+                action_allowed(screen, UiAction::ToggleCamera),
+                works,
+                "{screen:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn toggle_camera_flips_and_changes_the_saved_settings() {
+        use crate::platform::persistence::CameraView;
+
+        /// Frames on which the persistence plugin's save condition held.
+        #[derive(Resource, Default)]
+        struct Saves(usize);
+        fn count_saves(settings: Res<PlayerSettings>, mut saves: ResMut<Saves>) {
+            if settings.is_changed() && !settings.is_added() {
+                saves.0 += 1;
+            }
+        }
+
+        let mut app = settings_app(ReturnTo::Title);
+        app.world_mut()
+            .write_message(UiActionRequested(UiAction::CloseSettings));
+        app.update();
+        app.init_resource::<Saves>()
+            .add_systems(Update, count_saves.after(dispatch_ui_actions));
+        app.update();
+        let quiet = app.world().resource::<Saves>().0;
+        for (presses, expected) in [(1, CameraView::Side), (2, CameraView::Plate)] {
+            app.world_mut()
+                .write_message(UiActionRequested(UiAction::ToggleCamera));
+            app.update();
+            assert_eq!(
+                app.world().resource::<PlayerSettings>().camera_view,
+                expected
+            );
+            assert_eq!(
+                app.world().resource::<Saves>().0,
+                quiet + presses,
+                "each press is saved"
+            );
+        }
+    }
+
+    #[test]
+    fn c_during_a_pitch_with_the_load_held_only_changes_the_view() {
+        use crate::platform::persistence::CameraView;
+        use crate::presentation::input::LoadControl;
+
+        let mut app = focus_app();
+        tap(&mut app, &[KeyCode::Enter]);
+        assert_eq!(state(&app), RoundState::Ready);
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+
+        // Hold the load, then press C twice while it is held.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let load = *app.world().resource::<LoadControl>();
+        assert!(load.started_step().is_some(), "the load is held");
+
+        for expected in [CameraView::Side, CameraView::Plate] {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyC);
+            app.update();
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.release(KeyCode::KeyC);
+            input.clear();
+            app.update();
+
+            assert_eq!(
+                app.world().resource::<PlayerSettings>().camera_view,
+                expected
+            );
+            assert_eq!(swings(&app), 0, "C is never a swing");
+            assert_eq!(
+                *app.world().resource::<LoadControl>(),
+                load,
+                "C leaves the load as it was"
+            );
+            assert_eq!(state(&app), RoundState::PitchInFlight);
         }
     }
 

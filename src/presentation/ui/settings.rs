@@ -30,16 +30,18 @@ pub enum SettingRow {
     Volume,
     InterfaceSize,
     ReducedMotion,
+    Camera,
     CameraShake,
     TimingMeter,
 }
 
 impl SettingRow {
-    pub const ALL: [SettingRow; 6] = [
+    pub const ALL: [SettingRow; 7] = [
         SettingRow::Theme,
         SettingRow::Volume,
         SettingRow::InterfaceSize,
         SettingRow::ReducedMotion,
+        SettingRow::Camera,
         SettingRow::CameraShake,
         SettingRow::TimingMeter,
     ];
@@ -74,6 +76,8 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step) {
         SettingRow::Volume => settings.step_volume(direction),
         SettingRow::InterfaceSize => settings.ui_size = settings.ui_size.stepped(direction),
         SettingRow::ReducedMotion => settings.step_reduced_motion(direction),
+        // Two values, so either direction flips it.
+        SettingRow::Camera => settings.camera_view = settings.camera_view.next(),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
     }
 }
@@ -86,7 +90,8 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         SettingRow::Theme
         | SettingRow::Volume
         | SettingRow::InterfaceSize
-        | SettingRow::ReducedMotion => {}
+        | SettingRow::ReducedMotion
+        | SettingRow::Camera => {}
     }
 }
 
@@ -97,6 +102,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::Volume => "Volume",
         SettingRow::InterfaceSize => "Interface size",
         SettingRow::ReducedMotion => "Reduced motion",
+        SettingRow::Camera => "Camera",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
     }
@@ -126,6 +132,7 @@ pub fn row_value(
             None => format!("Follow system ({})", on_off(system_reduced_motion)),
             Some(value) => on_off(value).to_owned(),
         },
+        SettingRow::Camera => settings.camera_view.display_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -601,6 +608,100 @@ mod tests {
         apply_toggle(&mut settings, SettingRow::CameraShake);
         apply_toggle(&mut settings, SettingRow::TimingMeter);
         assert!(!settings.camera_shake && !settings.timing_meter);
+    }
+
+    #[test]
+    fn the_camera_row_reads_flips_both_ways_and_sits_before_camera_shake() {
+        use crate::platform::persistence::CameraView;
+
+        let mut settings = PlayerSettings::default();
+        assert_eq!(
+            row_text(SettingRow::Camera, &settings, false),
+            "Camera: Plate view"
+        );
+        assert!(SettingRow::Camera.is_stepper());
+        for step in [Step::Next, Step::Previous] {
+            settings.camera_view = CameraView::Plate;
+            apply_step(&mut settings, SettingRow::Camera, step);
+            assert_eq!(settings.camera_view, CameraView::Side, "{step:?}");
+            assert_eq!(
+                row_text(SettingRow::Camera, &settings, false),
+                "Camera: Side view"
+            );
+            apply_step(&mut settings, SettingRow::Camera, step);
+            assert_eq!(settings.camera_view, CameraView::Plate, "{step:?}");
+        }
+        let before = settings;
+        apply_toggle(&mut settings, SettingRow::Camera);
+        assert_eq!(
+            settings, before,
+            "the camera row is a stepper, not a toggle"
+        );
+
+        assert_eq!(
+            SettingRow::ALL,
+            [
+                SettingRow::Theme,
+                SettingRow::Volume,
+                SettingRow::InterfaceSize,
+                SettingRow::ReducedMotion,
+                SettingRow::Camera,
+                SettingRow::CameraShake,
+                SettingRow::TimingMeter,
+            ]
+        );
+
+        settings.camera_view = CameraView::Side;
+        settings.restore_defaults();
+        assert_eq!(settings.camera_view, CameraView::Plate);
+        assert_eq!(
+            row_text(SettingRow::Camera, &settings, false),
+            "Camera: Plate view"
+        );
+    }
+
+    #[test]
+    fn changing_the_camera_from_paused_settings_leaves_the_round_untouched() {
+        use crate::platform::persistence::CameraView;
+
+        let mut app = build_app();
+        app.init_resource::<PlayerSettings>()
+            .init_resource::<SettingsOverlay>()
+            .add_message::<UiActionRequested>()
+            .add_systems(Update, dispatch_ui_actions.before(crate::app::GameRulesSet));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        for _ in 0..5 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        let paused = round_view(&app);
+        assert_eq!(paused.0, RoundState::Paused);
+
+        let send = |app: &mut App, action: UiAction| {
+            app.world_mut().write_message(UiActionRequested(action));
+            app.update();
+            for _ in 0..3 {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+        };
+        send(&mut app, UiAction::OpenSettings);
+        for (step, expected) in [
+            (Step::Next, CameraView::Side),
+            (Step::Previous, CameraView::Plate),
+        ] {
+            send(&mut app, UiAction::StepSetting(SettingRow::Camera, step));
+            assert_eq!(
+                app.world().resource::<PlayerSettings>().camera_view,
+                expected
+            );
+            assert_eq!(round_view(&app), paused, "{step:?}");
+        }
+        send(&mut app, UiAction::CloseSettings);
+        assert_eq!(round_view(&app), paused, "closing settings");
     }
 
     #[test]

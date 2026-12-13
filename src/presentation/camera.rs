@@ -727,6 +727,153 @@ mod tests {
         assert!(moved, "the camera follows the hit");
     }
 
+    /// Spec 005 US3: at any step of a follow, either view gives its own pose with the ball in
+    /// view, and the side view's pose is the pre-feature one (its fixed pose plus tracking).
+    #[test]
+    fn switching_views_mid_follow_gives_each_views_pose_with_the_ball_in_view() {
+        use crate::app::{FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP};
+        use crate::presentation::plate_view::test_view::ScreenView;
+
+        // A home run, a pulled fly ball, and a sliced line drive.
+        let hits = [
+            SwingResult::resolve(6, 72, 72, 57..=87, 0),
+            SwingResult::resolve(3, 64, PITCH_IDEAL_CONTACT_STEP, 57..=87, 7),
+            SwingResult::resolve(9, 80, PITCH_IDEAL_CONTACT_STEP, 57..=87, 11),
+        ];
+        let meet = 500;
+        for hit in hits {
+            let path = simulate_flight(&hit.launch()).unwrap().path;
+            let display = FlightDisplay::new(PITCH_CONTACT_POSITION, &path, hit.landing());
+            let cue = HitFlightCue::new(&display, &path, meet);
+            for step in meet..=cue.replay_end_step() {
+                let index = cue.index_at(step);
+                let offset_feet = display.shown(&path, index) - CONTACT_ORIGIN_FEET;
+                let ball = BallPresentation::Flight { offset_feet };
+                let ball_point = flight_scene_position(offset_feet);
+                assert_eq!(ball_point, cue.shown_at(index));
+                let inputs = PlateViewInputs {
+                    step,
+                    meet_step: Some(meet),
+                    hit: Some(&cue),
+                    reduced_motion: false,
+                };
+                for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(1024.0, 768.0)] {
+                    let aspect = viewport.x / viewport.y;
+
+                    let plate = gameplay_view(CameraView::Plate, ball, inputs, aspect, Vec3::ZERO);
+                    let pose = inputs.pose(aspect);
+                    assert_eq!(plate.plate_pose, Some(pose));
+                    assert_eq!(plate.transform, pose.transform());
+                    assert!(
+                        ScreenView::new(&pose, viewport).in_view(ball_point),
+                        "plate view at step {step}, {viewport}: the ball leaves the view"
+                    );
+
+                    let side = gameplay_view(CameraView::Side, ball, inputs, aspect, Vec3::ZERO);
+                    assert_eq!(side.plate_pose, None);
+                    let mut before_feature = gameplay_camera_transform();
+                    before_feature.translation += camera_tracking_offset(ball);
+                    assert_eq!(side.transform, before_feature, "step {step}");
+                    let clip_from_world =
+                        viewport_projection(viewport) * side.transform.to_matrix().inverse();
+                    let ndc = clip_from_world.project_point3(ball_point);
+                    assert!(
+                        ndc.truncate().abs().cmple(Vec2::splat(0.985)).all(),
+                        "side view at step {step}, {viewport}: the ball leaves the view at {ndc}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Flipping the setting every frame during a real hit: each frame's camera is the chosen
+    /// view's pose for that frame, with no lag or blend carried over from the other view.
+    #[test]
+    fn flipping_the_view_every_frame_of_a_hit_never_carries_the_other_views_pose() {
+        use bevy::app::FixedUpdate;
+
+        use crate::app::{
+            AssetsReady, FigureCues, HitFlightCue, Initialization, PITCH_IDEAL_CONTACT_STEP,
+            RuleClock, build_app,
+        };
+        use crate::game::state::RoundState;
+        use crate::game::{StartRound, SwingRequested};
+
+        let mut app = build_app();
+        app.add_plugins(super::GameplayCameraPlugin);
+        app.insert_resource(PlayerSettings {
+            camera_shake: false,
+            ..PlayerSettings::default()
+        });
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let state = |app: &App| app.world().resource::<Initialization>().state();
+        let step = |app: &App| app.world().resource::<RuleClock>().step();
+        while state(&app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let swing = step(&app) + PITCH_IDEAL_CONTACT_STEP;
+        while step(&app) < swing {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: swing,
+            load_started_step: None,
+        });
+        app.update();
+
+        let mut views_seen = [false; 2];
+        for frame in 0..120 {
+            let view = if frame % 3 == 0 {
+                CameraView::Side
+            } else {
+                CameraView::Plate
+            };
+            app.world_mut().resource_mut::<PlayerSettings>().camera_view = view;
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            let world = app.world_mut();
+            let cue = world
+                .get_resource::<HitFlightCue>()
+                .cloned()
+                .expect("a hit");
+            let ball = *world.resource::<BallPresentation>();
+            let mut query =
+                world.query_filtered::<(&Transform, &Projection), With<GameplayCamera>>();
+            let (transform, projection) = query.single(world).unwrap();
+            let (transform, projection) = (*transform, projection.clone());
+            match view {
+                CameraView::Side => {
+                    views_seen[0] = true;
+                    let mut expected = gameplay_camera_transform();
+                    expected.translation += camera_tracking_offset(ball);
+                    assert_eq!(transform, expected, "frame {frame}");
+                    assert!(matches!(projection, Projection::Orthographic(_)));
+                }
+                CameraView::Plate => {
+                    views_seen[1] = true;
+                    let world = app.world();
+                    let inputs = PlateViewInputs {
+                        step: world.resource::<RuleClock>().step(),
+                        meet_step: world.resource::<FigureCues>().contact.map(|c| c.meet_step),
+                        hit: Some(&cue),
+                        reduced_motion: false,
+                    };
+                    let expected = inputs.pose(REFERENCE_ASPECT).transform();
+                    assert!(
+                        transform.translation.distance(expected.translation) < 1e-5,
+                        "frame {frame}"
+                    );
+                    assert!(transform.forward().angle_between(*expected.forward()) < 1e-3);
+                    assert!(matches!(projection, Projection::Perspective(_)));
+                }
+            }
+        }
+        assert_eq!(views_seen, [true, true]);
+    }
+
     fn viewport_projection(viewport: Vec2) -> Mat4 {
         let mut projection = gameplay_camera_projection();
         projection.viewport_origin = camera_viewport_origin(viewport);

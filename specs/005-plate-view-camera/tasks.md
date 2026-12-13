@@ -119,16 +119,16 @@ this feature. Press C during a pitch to flip back. Reload: the choice is kept.
 
 ### Tests for User Story 3
 
-- [ ] T023 [P] [US3] Add settings-row tests per contracts/camera-setting.md `Settings row`: both row texts, the stepper flipping both ways, its place before "Camera shake", Restore defaults giving Plate view, and changing it from Settings opened while paused leaving the round state, pitch number, score, and rule clock unchanged, in `src/presentation/ui/settings.rs`
-- [ ] T024 [P] [US3] Add C key tests per contracts/camera-setting.md `The C key`: `ToggleCamera` on exactly the title, settings, in-round, paused, and results screens; a C press during a pitch records no swing and leaves the load unchanged; the action flips and saves `PlayerSettings.camera_view` (data-model.md), in `src/presentation/ui/input_map.rs`
-- [ ] T025 [P] [US3] Add tests that the title and pause controls lists include `C` - `Camera view` after the `V` line, in `src/presentation/ui/screens.rs`
-- [ ] T026 [P] [US3] Add tests that switching views during a follow gives the plate view follow pose for that step or the side view's pose for the current ball, each with the ball in view, and that the side view's pose for any ball state equals its pre-feature pose, in `src/presentation/camera.rs`
+- [X] T023 [P] [US3] Add settings-row tests per contracts/camera-setting.md `Settings row`: both row texts, the stepper flipping both ways, its place before "Camera shake", Restore defaults giving Plate view, and changing it from Settings opened while paused leaving the round state, pitch number, score, and rule clock unchanged, in `src/presentation/ui/settings.rs`
+- [X] T024 [P] [US3] Add C key tests per contracts/camera-setting.md `The C key`: `ToggleCamera` on exactly the title, settings, in-round, paused, and results screens; a C press during a pitch records no swing and leaves the load unchanged; the action flips and saves `PlayerSettings.camera_view` (data-model.md), in `src/presentation/ui/input_map.rs`
+- [X] T025 [P] [US3] Add tests that the title and pause controls lists include `C` - `Camera view` after the `V` line, in `src/presentation/ui/screens.rs`
+- [X] T026 [P] [US3] Add tests that switching views during a follow gives the plate view follow pose for that step or the side view's pose for the current ball, each with the ball in view, and that the side view's pose for any ball state equals its pre-feature pose, in `src/presentation/camera.rs`
 
 ### Implementation for User Story 3
 
-- [ ] T027 [US3] Add the Camera stepper row before "Camera shake", with immediate apply, saving, and Restore defaults (contracts/camera-setting.md `Settings row`), in `src/presentation/ui/settings.rs`
-- [ ] T028 [US3] Add `UiAction::ToggleCamera` (data-model.md `UiAction::ToggleCamera`), map C to it on the shortcut screens, add C to `MAPPED_KEYS`, and handle it by setting `PlayerSettings.camera_view` (data-model.md) to its `next()` and saving, in `src/presentation/ui/input_map.rs`
-- [ ] T029 [US3] Add `C` - `Camera view` to the title and pause controls lists, in `src/presentation/ui/screens.rs`
+- [X] T027 [US3] Add the Camera stepper row before "Camera shake", with immediate apply, saving, and Restore defaults (contracts/camera-setting.md `Settings row`), in `src/presentation/ui/settings.rs`
+- [X] T028 [US3] Add `UiAction::ToggleCamera` (data-model.md `UiAction::ToggleCamera`), map C to it on the shortcut screens, add C to `MAPPED_KEYS`, and handle it by setting `PlayerSettings.camera_view` (data-model.md) to its `next()` and saving, in `src/presentation/ui/input_map.rs`
+- [X] T029 [US3] Add `C` - `Camera view` to the title and pause controls lists, in `src/presentation/ui/screens.rs`
 - [ ] T030 [US3] Record the US3 browser check (quickstart steps 6 and 7) in Chrome, and repeat the C key and the Camera row in Firefox and Edge, since the C key is new player input (constitution: input validated on the target browsers), in `tests/browser-smoke.md`
 
 **Checkpoint**: All three stories are complete.

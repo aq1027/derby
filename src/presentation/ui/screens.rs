@@ -148,6 +148,7 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
             ("R", "Restart"),
             ("M", "Mute"),
             ("V", "Reduced motion"),
+            ("C", "Camera view"),
         ],
         UiScreen::Paused => &[
             ("Space / Click", "Swing"),
@@ -155,6 +156,7 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
             ("R", "Restart"),
             ("M", "Mute"),
             ("V", "Reduced motion"),
+            ("C", "Camera view"),
         ],
         _ => &[],
     }
@@ -756,6 +758,22 @@ mod tests {
             assert!(!keys.contains("ft") && !action.contains("ft"));
         }
         assert!(SCORING_RULE.contains("1 point per 4 ft"));
+    }
+
+    #[test]
+    fn the_title_and_pause_controls_list_c_for_the_camera_after_v() {
+        for screen in [UiScreen::Title, UiScreen::Paused] {
+            let controls = controls_for(screen);
+            let v = controls
+                .iter()
+                .position(|line| *line == ("V", "Reduced motion"))
+                .expect("the V line");
+            assert_eq!(
+                controls.get(v + 1),
+                Some(&("C", "Camera view")),
+                "{screen:?}"
+            );
+        }
     }
 
     #[test]
