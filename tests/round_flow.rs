@@ -13,7 +13,7 @@ use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
     NormalizedDirection, PauseRequested, RestartRound, StartRound, SuspendRequested, SwingRequested,
 };
-use derby::platform::persistence::{LocalBest, PlayerSettings, ThemeId, UiSize};
+use derby::platform::persistence::{CameraView, LocalBest, PlayerSettings, ThemeId, UiSize};
 
 fn pitch() -> Pitch {
     Pitch::new(
@@ -410,6 +410,12 @@ fn settings_never_change_results_or_scores() {
             ..PlayerSettings::default()
         });
     }
+    for camera_view in [CameraView::Plate, CameraView::Side] {
+        variants.push(PlayerSettings {
+            camera_view,
+            ..PlayerSettings::default()
+        });
+    }
     variants.push(PlayerSettings {
         sound_enabled: false,
         camera_shake: false,
@@ -440,8 +446,14 @@ fn step_and_trace(app: &mut bevy::app::App, trace: &mut Vec<Vec3>) {
 /// Plays the scripted round from `seed`, returning the final snapshot and every flight position
 /// shown along the way.
 fn play_traced_round(seed: u64) -> (PresentationSnapshot, Vec<Vec3>) {
+    play_traced_round_in(seed, PlayerSettings::default())
+}
+
+/// `play_traced_round` with the given settings, such as a camera view.
+fn play_traced_round_in(seed: u64, settings: PlayerSettings) -> (PresentationSnapshot, Vec<Vec3>) {
     let mut app = build_app();
     app.insert_resource(FixedRoundSeed(seed));
+    app.insert_resource(settings);
     app.world_mut().write_message(AssetsReady);
     app.update();
     app.world_mut().write_message(StartRound);
@@ -609,4 +621,24 @@ fn spec_003_golden_round_is_unchanged() {
         (0xe6e3_c8b4_cc74_f087, 4272),
         "a rule flight path changed"
     );
+}
+
+/// Spec 005 SC-007: the golden round and the seeded replay are the same in either camera view.
+/// The golden expectations above are checked in the default plate view; the side view must give
+/// exactly the same round, hits, and flights.
+#[test]
+fn the_golden_round_and_replay_are_the_same_in_both_views() {
+    assert_eq!(PlayerSettings::default().camera_view, CameraView::Plate);
+    for seed in [GOLDEN_SEED, 0xC0FFEE] {
+        let plate = play_traced_round_in(seed, PlayerSettings::default());
+        let side = play_traced_round_in(
+            seed,
+            PlayerSettings {
+                camera_view: CameraView::Side,
+                ..PlayerSettings::default()
+            },
+        );
+        assert_eq!(plate.0, side.0, "seed {seed:#x}: the round");
+        assert_eq!(plate.1, side.1, "seed {seed:#x}: the flights");
+    }
 }

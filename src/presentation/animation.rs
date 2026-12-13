@@ -26,7 +26,7 @@ pub const SWEET_SPOT_FLASH_DURATION: f32 = 1.5;
 /// Landing marker ring radii and height above the grass, in scene units.
 const LANDING_MARKER_INNER_RADIUS: f32 = 0.45;
 const LANDING_MARKER_OUTER_RADIUS: f32 = 0.7;
-const LANDING_MARKER_HEIGHT: f32 = 0.13;
+pub const LANDING_MARKER_HEIGHT: f32 = 0.13;
 /// Line-drive dash length and width, in scene units.
 const LANDING_MARKER_DASH_LENGTH: f32 = 1.5;
 const LANDING_MARKER_DASH_WIDTH: f32 = 0.3;

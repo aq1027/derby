@@ -91,6 +91,8 @@ the ball vanish at the glove depth mid-frame (reads as a glitch); shrinking the 
 
 ## R5. The follow
 
+*Revised by R15: the hold, turn limit, aim, framing, and follow method changed after T015.*
+
 **Decision**: After a hit, the follow is driven by the shown flight the app publishes when the hit
 resolves (`HitFlightCue`: the shown points in scene units, the landing index, and the replay's start
 step), so the camera never recomputes rules (constitution IV).
@@ -133,6 +135,8 @@ per hit; no rule timing changes.
 the next pre-pitch pause (only 30 steps; too fast to read).
 
 ## R7. Reduced motion: a still raised shot
+
+*Revised by R15: the eye and the field-of-view range changed after T015.*
 
 **Decision**: With reduced motion, after the same contact hold the camera cuts to a still shot from
 `REDUCED_MOTION_EYE` (start (0, 8.0, -9.0)) aimed at the center of the bounds of the hit's shown
@@ -227,3 +231,33 @@ stadium is shared; the side view's camera, pose, and ball size are unchanged.
 values (the exit depth stays -5.0, still fully below the screen at every window size), and a new
 stadium test keeps the chalk flat and the plate just above the dirt.
 
+## R15. The follow's framing and turn speed, found in T015
+
+**Decision**: The owner chose (2026-12-13) to hold the follow to the spec's bar (SC-002: the ball in
+view) rather than the stricter starting contract, which no camera could meet:
+
+- **Why**: at the 3x replay a hard-hit ball starts about 5 units from the eye and crosses the screen at
+  up to about 5° per rule step. With the 6-step hold, over 10% of the 6,200 swept hits left the screen
+  before the camera could move. Even an ideal camera that turned at full speed from the contact step
+  could not keep 12% of them in the 25%-80% band at 1.5° per step.
+- **Framing**: until the rise ends the ball stays 5% inside the screen's edges (`FOLLOW_SCREEN_MARGIN`);
+  after it, inside R5's band. The callout or meter may briefly sit over the ball in that first half
+  second.
+- **Hold and turn**: the hold is 2 steps (still shows the contact from behind the plate) and the turn
+  may reach 4.0° per rule step (`MAX_TURN_STEP_DEG`), a quick pan with no jump.
+- **The follow is a tracking camera**: from the hold's end it turns toward the lagged ball (9 points),
+  leading by the aim's own turn and closing 0.2 of the gap each step, with its turn speed and zoom
+  speed changing gradually. It stays calm (2.0° per step at most, 0.3° per step of change) while the
+  ball has room and hurries (up to 4.0° per step, 1.5° per step of change) as the ball nears an edge.
+  The zoom narrows by the aim's distance as in R5 and widens to keep the ball, and from 90 path
+  indices before the landing the marker, in the band. It is worked out again from the hold's end each
+  frame, so the pose is still a pure function of the step and the cues (R2).
+- **Smoothness** is measured over two moves: the follow with its rise, and the return. Every one of
+  the 6,200 hits passes at 16:9 and 4:3; the largest turn step is 3.9° and the largest step is 9.6% of
+  its move's summed turn.
+- **Reduced motion**: the still eye moves to (0, 12, -35) and may widen to 75°, so a 150-foot pop-up
+  and the contact point fit the band together.
+
+**Alternatives considered**: slowing the hit's first moments on screen (against the clarification to
+keep the replay speed); a wider, higher pitch shot (reopens the approved US1 framing); cutting to a
+raised camera at contact (against "smoothly lifts").

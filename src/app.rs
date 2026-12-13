@@ -314,6 +314,55 @@ impl FlightReplay {
     }
 }
 
+/// A hit's flight as it is shown, for the plate view's follow (spec 005 data-model.md
+/// `HitFlightCue`, research R5): published when a hit resolves and removed at the next pre-pitch
+/// pause, on restart, and on the title, so the camera follows what the player sees without
+/// working out any rule itself. Absent for misses and no-swings.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct HitFlightCue {
+    /// Scene positions of the shown ball for each path index: the points the ball is drawn at.
+    pub shown: Vec<Vec3>,
+    /// `FlightDisplay.landing_index`: where the landing marker appears.
+    pub landing_index: usize,
+    /// Rule step the replay's index 0 is shown; each later step shows `FLIGHT_PLAYBACK_RATE`
+    /// more points.
+    pub replay_start_step: u64,
+}
+
+impl HitFlightCue {
+    /// The cue for a hit flying `path` (flight feet), shown through `display`, whose replay's
+    /// index 0 is shown at `replay_start_step`.
+    pub fn new(display: &FlightDisplay, path: &[Vec3], replay_start_step: u64) -> Self {
+        let shown = (0..path.len())
+            .map(|index| {
+                crate::presentation::animation::flight_scene_position(
+                    display.shown(path, index) - CONTACT_ORIGIN_FEET,
+                )
+            })
+            .collect();
+        Self {
+            shown,
+            landing_index: display.landing_index,
+            replay_start_step,
+        }
+    }
+
+    /// The rule step the replay reaches the path's last point: the ball is at rest.
+    pub fn replay_end_step(&self) -> u64 {
+        self.replay_start_step + self.shown.len().div_ceil(FLIGHT_PLAYBACK_RATE as usize) as u64
+    }
+
+    /// The path index shown at rule `step`: 0 before the replay starts.
+    pub fn index_at(&self, step: u64) -> usize {
+        step.saturating_sub(self.replay_start_step) as usize * FLIGHT_PLAYBACK_RATE as usize
+    }
+
+    /// The shown point for path index `index`, holding the last point after the path ends.
+    pub fn shown_at(&self, index: usize) -> Vec3 {
+        self.shown[index.min(self.shown.len() - 1)]
+    }
+}
+
 /// Where an unhit pitch is shown `elapsed` steps after the launch: along the pitch until it
 /// reaches the catcher's glove, then held there (data-model.md `Unhit pitch carry-on`).
 pub fn carried_pitch_position(pitch: &Pitch, elapsed: u64) -> Vec3 {
@@ -357,6 +406,8 @@ struct GameplaySession {
     contact: Option<ContactCue>,
     /// How the current hit's replay is shown, if it is a hit.
     flight_display: Option<FlightDisplay>,
+    /// The current hit's shown flight for the camera, if it is a hit (spec 005 R5).
+    hit_cue: Option<HitFlightCue>,
     /// The pitch carrying on: to the bat out front before an early hit leaves, or to the
     /// catcher's glove after a swung miss or a no-swing.
     carry: Option<Pitch>,
@@ -383,6 +434,7 @@ impl Default for GameplaySession {
             pause_started_step: None,
             contact: None,
             flight_display: None,
+            hit_cue: None,
             carry: None,
             meet_wait: 0,
         }
@@ -415,6 +467,7 @@ impl GameplaySession {
         self.pause_started_step = (self.round.state() == RoundState::Ready).then_some(step);
         self.contact = None;
         self.flight_display = None;
+        self.hit_cue = None;
         self.carry = None;
         self.meet_wait = 0;
         self.pitch = None;
@@ -799,6 +852,10 @@ fn record_result(
         .map_or(0, |cue| cue.meet_step.saturating_sub(cue.step));
     session.result_dwell_steps =
         flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS + session.meet_wait;
+    // The replay's index 0 is shown once an early hit's ball has come on to the bat.
+    session.hit_cue = session
+        .flight_display
+        .map(|display| HitFlightCue::new(&display, &flight_path, step + session.meet_wait));
     session.flight_path = flight_path;
     session.flight_elapsed_steps = 0;
     session.begin_phase(step);
@@ -1005,13 +1062,21 @@ fn resolve_swing_requests(
     swing_requests.clear();
 }
 
-/// Copies the figures' cues and the hit replay's progress out of the session after the rules
-/// have run (research R10).
+/// Copies the figures' cues, the hit replay's progress, and the hit's flight cue (spec 005)
+/// out of the session after the rules have run (research R10).
 fn publish_figure_cues(
+    mut commands: Commands,
     session: Res<GameplaySession>,
+    hit_cue: Option<Res<HitFlightCue>>,
     mut cues: ResMut<FigureCues>,
     mut replay: ResMut<FlightReplay>,
 ) {
+    if hit_cue.as_deref() != session.hit_cue.as_ref() {
+        match &session.hit_cue {
+            Some(cue) => commands.insert_resource(cue.clone()),
+            None => commands.remove_resource::<HitFlightCue>(),
+        }
+    }
     let in_flight = session.round.state() == RoundState::Result && !session.flight_path.is_empty();
     replay.set_if_neq(FlightReplay {
         index: if in_flight {
@@ -1932,5 +1997,108 @@ mod tests {
             );
             assert_fresh_pause(&app, context);
         }
+    }
+
+    // --- Spec 005 T014: the hit's flight cue for the plate view's follow ---
+
+    use super::HitFlightCue;
+    use crate::presentation::animation::flight_scene_position;
+
+    fn hit_cue(app: &App) -> Option<HitFlightCue> {
+        app.world().get_resource::<HitFlightCue>().cloned()
+    }
+
+    #[test]
+    fn a_hit_publishes_its_shown_flight_and_the_ball_is_drawn_at_its_points() {
+        for contact_step in [
+            PITCH_WINDOW_START,
+            PITCH_IDEAL_CONTACT_STEP,
+            PITCH_WINDOW_END,
+        ] {
+            let mut app = started_app();
+            swing_at(&mut app, contact_step);
+            let context = format!("contact {contact_step}");
+            let (display, path, meet_wait) = {
+                let session = app.world().resource::<GameplaySession>();
+                (
+                    session.flight_display.expect("a hit"),
+                    session.flight_path.clone(),
+                    session.meet_wait,
+                )
+            };
+            let resolved_at = step(&app);
+            let cue = hit_cue(&app).expect("published when the hit resolves");
+            assert_eq!(cue.shown.len(), path.len(), "{context}");
+            for (index, &point) in cue.shown.iter().enumerate() {
+                let expected =
+                    flight_scene_position(display.shown(&path, index) - CONTACT_ORIGIN_FEET);
+                assert!(point.distance(expected) < 1e-5, "{context}: point {index}");
+            }
+            assert_eq!(cue.landing_index, display.landing_index, "{context}");
+            assert_eq!(cue.replay_start_step, resolved_at + meet_wait, "{context}");
+            let rate = FLIGHT_PLAYBACK_RATE as usize;
+            assert_eq!(
+                cue.replay_end_step(),
+                cue.replay_start_step + cue.shown.len().div_ceil(rate) as u64,
+                "{context}"
+            );
+
+            // The drawn ball is the cue's point for the replay index at each rule step.
+            while state(&app) == RoundState::Result {
+                app.world_mut().run_schedule(FixedUpdate);
+                if state(&app) != RoundState::Result {
+                    break;
+                }
+                assert_eq!(hit_cue(&app).as_ref(), Some(&cue), "{context}: unchanged");
+                if let BallPresentation::Flight { offset_feet } = ball(&app) {
+                    let index = (step(&app) - cue.replay_start_step) as usize * rate;
+                    let drawn = flight_scene_position(offset_feet);
+                    assert!(
+                        drawn.distance(cue.shown_at(index)) < 1e-4,
+                        "{context}: drawn at {drawn}, cue {}",
+                        cue.shown_at(index)
+                    );
+                }
+            }
+            assert_eq!(state(&app), RoundState::Ready);
+            assert_eq!(hit_cue(&app), None, "{context}: cleared at the next pause");
+        }
+    }
+
+    #[test]
+    fn misses_and_no_swings_publish_no_hit_cue() {
+        let mut app = started_app();
+        swing_at(&mut app, 20);
+        assert_eq!(
+            cues(&app).contact.map(|cue| cue.kind),
+            Some(ContactKind::Miss)
+        );
+        assert_eq!(hit_cue(&app), None, "a swung miss");
+        run_fixed_until(&mut app, RoundState::Ready);
+        play_pitch(&mut app, false);
+        assert_eq!(hit_cue(&app), None, "no swing");
+    }
+
+    #[test]
+    fn restart_and_the_title_clear_the_hit_cue() {
+        let mut app = started_app();
+        swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+        assert!(hit_cue(&app).is_some());
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(hit_cue(&app), None, "cleared on restart");
+
+        swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+        assert!(hit_cue(&app).is_some());
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert!(hit_cue(&app).is_some(), "pausing keeps the cue");
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        assert_eq!(state(&app), RoundState::Title);
+        assert_eq!(hit_cue(&app), None, "cleared on the title");
     }
 }

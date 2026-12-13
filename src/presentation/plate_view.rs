@@ -9,7 +9,12 @@
 
 use std::ops::RangeInclusive;
 
+use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
+
+use crate::app::HitFlightCue;
+use crate::presentation::animation::LANDING_MARKER_HEIGHT;
+use crate::presentation::figures::smoothstep;
 
 /// The pitch shot's eye: on the pitch line, about the batter's eye height, behind the plate (R3).
 pub const PITCH_EYE: Vec3 = Vec3::new(0.0, 1.8, -5.5);
@@ -24,13 +29,34 @@ pub const PLATE_VIEW_BALL_EXIT_DEPTH: f32 = -5.0;
 /// The tallest an unhit ball may be drawn, as a share of the screen height (R4, FR-002a).
 pub const MAX_BALL_SCREEN_FRACTION: f32 = 0.25;
 /// Rule steps the pitch shot holds after the bat meets the ball, before the follow begins (R5).
-pub const FOLLOW_HOLD_STEPS: u64 = 6;
+pub const FOLLOW_HOLD_STEPS: u64 = 2;
 /// Rule steps the eye takes to rise from the pitch eye to the follow eye (R5).
-pub const FOLLOW_RISE_STEPS: u64 = 48;
+pub const FOLLOW_RISE_STEPS: u64 = 50;
 /// The follow's eye: above and behind home plate, never out over the field (R5).
 pub const FOLLOW_EYE: Vec3 = Vec3::new(0.0, 6.0, -8.0);
-/// Shown flight points averaged for the follow's aim, so the turn lags the ball smoothly (R5).
-pub const FOLLOW_AIM_LAG_POINTS: usize = 24;
+/// Shown flight points averaged for the follow's aim, so bounces do not jolt the turn (R5).
+pub const FOLLOW_AIM_LAG_POINTS: usize = 9;
+/// Share of the gap between the view and the aim the follow's turn closes each step (R5).
+pub const FOLLOW_TURN_GAIN: f32 = 0.2;
+/// The most the follow's turn speed may change in one rule step while the ball has room, in
+/// degrees per step (R5).
+pub const FOLLOW_TURN_ACCEL_DEG: f32 = 0.3;
+/// The most the follow's turn speed may change in one rule step as the ball nears the screen's
+/// edge, in degrees per step (R5).
+pub const FOLLOW_URGENT_TURN_ACCEL_DEG: f32 = 1.5;
+/// The follow's top turn speed while the ball has room, in degrees per step; it rises to
+/// `MAX_TURN_STEP_DEG` as the ball nears the edge (R5).
+pub const FOLLOW_CALM_TURN_DEG: f32 = 2.0;
+/// How far from the screen's center, as a share of the half-screen, the ball may be before the
+/// follow starts to hurry (R5).
+pub const FOLLOW_CALM_EDGE: f32 = 0.3;
+/// Path indices before the landing that the follow starts framing the landing marker too, so it
+/// is in view when it appears (R5).
+pub const FOLLOW_MARKER_LEAD_POINTS: usize = 90;
+/// Share of the gap to the framing field of view the follow's zoom closes each step (R5).
+pub const FOLLOW_ZOOM_GAIN: f32 = 0.2;
+/// The most the follow's zoom speed may change in one rule step, in degrees per step (R5).
+pub const FOLLOW_ZOOM_ACCEL_DEG: f32 = 0.1;
 /// The narrowest follow field of view, in degrees, reached at `FOLLOW_ZOOM_FAR_DISTANCE` (R5).
 pub const FOLLOW_MIN_FOV_DEG: f32 = 24.0;
 /// Aim distance, in scene units, at and inside which the follow keeps the pitch field of view (R5).
@@ -39,7 +65,11 @@ pub const FOLLOW_ZOOM_NEAR_DISTANCE: f32 = 10.0;
 pub const FOLLOW_ZOOM_FAR_DISTANCE: f32 = 50.0;
 /// The steepest the follow looks up, in degrees, so a pop-up keeps the horizon in view (R5).
 pub const FOLLOW_MAX_ELEVATION_DEG: f32 = 55.0;
-/// Where the followed ball stays, as screen fractions from the top-left corner (R5, R10).
+/// Until the rise ends the followed ball stays this far inside the screen's edges, as a share of
+/// the screen; a hard-hit ball outruns any smooth turn at first (R5).
+pub const FOLLOW_SCREEN_MARGIN: f32 = 0.05;
+/// Where the followed ball stays once the rise ends, as screen fractions from the top-left
+/// corner (R5, R10).
 pub const FOLLOW_BAND: Rect = Rect {
     min: Vec2::new(0.10, 0.25),
     max: Vec2::new(0.90, 0.80),
@@ -49,13 +79,13 @@ pub const RETURN_STEPS: u64 = 60;
 /// The most the eye may move in one rule step, in scene units (R5, SC-004).
 pub const MAX_EYE_STEP: f32 = 0.15;
 /// The most the view direction may turn in one rule step, in degrees (R5, SC-004).
-pub const MAX_TURN_STEP_DEG: f32 = 1.5;
+pub const MAX_TURN_STEP_DEG: f32 = 4.0;
 /// The most the field of view may change in one rule step, in degrees (R5, SC-004).
 pub const MAX_FOV_STEP_DEG: f32 = 0.5;
 /// The reduced-motion hit shot's eye: still, raised, behind home (R7).
-pub const REDUCED_MOTION_EYE: Vec3 = Vec3::new(0.0, 8.0, -9.0);
+pub const REDUCED_MOTION_EYE: Vec3 = Vec3::new(0.0, 12.0, -35.0);
 /// The vertical fields of view, in degrees, the reduced-motion shot may fit itself into (R7).
-pub const REDUCED_MOTION_FOV_RANGE: RangeInclusive<f32> = 24.0..=60.0;
+pub const REDUCED_MOTION_FOV_RANGE: RangeInclusive<f32> = 24.0..=75.0;
 /// Camera shake in the plate view, as a share of the side view's offset (R8).
 pub const PLATE_VIEW_SHAKE_SCALE: f32 = 0.5;
 /// The ball's drawn radius in the plate view, in scene units: about 4.3 times a real ball's,
@@ -107,6 +137,358 @@ pub fn widened_vertical_fov_deg(reference_fov_deg: f32, aspect: f32) -> f32 {
     }
     let half_width = (reference_fov_deg.to_radians() * 0.5).tan() * REFERENCE_ASPECT;
     (2.0 * (half_width / aspect).atan()).to_degrees()
+}
+
+/// Which plate view shot applies (data-model.md `PlateShot`): worked out each frame, never stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlateShot {
+    /// The still pitch shot: also misses, no-swings, the title, and menus.
+    Pitch,
+    /// Rising from the pitch shot and following the hit; `rise` runs from 0 to 1.
+    Follow { rise: f32 },
+    /// Easing back to the pitch shot once the ball is at rest; `back` runs from 0 to 1.
+    Return { back: f32 },
+    /// With reduced motion: one still raised shot of the whole hit.
+    ReducedStill,
+}
+
+/// The rule state a plate view pose is worked out from each frame (R2). Nothing is kept between
+/// frames, so the same inputs always give the same pose.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlateViewInputs<'a> {
+    /// The rule step now (`RuleClock`).
+    pub step: u64,
+    /// The rule step the bat met the ball, for a hit (`FigureCues.contact.meet_step`).
+    pub meet_step: Option<u64>,
+    /// The hit's shown flight, from its resolution to the next pre-pitch pause.
+    pub hit: Option<&'a HitFlightCue>,
+    /// Whether reduced motion is in effect (the setting or the system preference).
+    pub reduced_motion: bool,
+}
+
+impl PlateViewInputs<'_> {
+    /// The shot for these inputs (data-model.md `PlateShot` transitions).
+    pub fn shot(&self) -> PlateShot {
+        let (Some(hit), Some(meet)) = (self.hit, self.meet_step) else {
+            return PlateShot::Pitch;
+        };
+        let hold_end = meet + FOLLOW_HOLD_STEPS;
+        if self.step < hold_end {
+            return PlateShot::Pitch;
+        }
+        if self.reduced_motion {
+            return PlateShot::ReducedStill;
+        }
+        let end = hit.replay_end_step();
+        if self.step < end {
+            PlateShot::Follow {
+                rise: rise_at(hold_end, self.step),
+            }
+        } else {
+            PlateShot::Return {
+                back: smoothstep((self.step - end) as f32 / RETURN_STEPS as f32),
+            }
+        }
+    }
+
+    /// The pose to draw for a window of the given aspect.
+    pub fn pose(&self, aspect: f32) -> PlateViewPose {
+        let (Some(hit), Some(meet)) = (self.hit, self.meet_step) else {
+            return PlateViewPose::pitch_shot(aspect);
+        };
+        match self.shot() {
+            PlateShot::Pitch => PlateViewPose::pitch_shot(aspect),
+            PlateShot::Follow { .. } => follow_pose(hit, meet, self.step, aspect),
+            PlateShot::Return { back } if back >= 1.0 => PlateViewPose::pitch_shot(aspect),
+            PlateShot::Return { back } => {
+                let from = follow_pose(hit, meet, hit.replay_end_step(), aspect);
+                eased_between(&from, &PlateViewPose::pitch_shot(aspect), back)
+            }
+            PlateShot::ReducedStill => reduced_motion_pose(hit, aspect),
+        }
+    }
+}
+
+fn rise_at(hold_end: u64, step: u64) -> f32 {
+    smoothstep(step.saturating_sub(hold_end) as f32 / FOLLOW_RISE_STEPS as f32)
+}
+
+/// The follow at rule `step`: the pitch shot until the contact hold ends, then the tracking
+/// camera's pose for that step, held once the ball is at rest.
+fn follow_pose(hit: &HitFlightCue, meet: u64, step: u64, aspect: f32) -> PlateViewPose {
+    let hold_end = meet + FOLLOW_HOLD_STEPS;
+    let last = step.min(hit.replay_end_step());
+    if last < hold_end {
+        return PlateViewPose::pitch_shot(aspect);
+    }
+    follow_track(hit, meet, aspect)
+        .nth((last - hold_end) as usize)
+        .expect("the track runs to the replay's end")
+}
+
+/// The follow's poses for every rule step from the end of the contact hold to the replay's end
+/// (R5). The camera starts in the pitch shot; its eye eases up and back to `FOLLOW_EYE` over
+/// `FOLLOW_RISE_STEPS`, while it turns toward the lagged ball and zooms by the ball's distance,
+/// widening to keep the ball (and the landing marker once it shows) inside the band. Its turn
+/// and zoom speeds are limited and change gradually, so no step jumps (SC-004). Worked out from
+/// the hold's end each time, so the pose is a pure function of the step and the cues (R2).
+pub fn follow_track(
+    hit: &HitFlightCue,
+    meet: u64,
+    aspect: f32,
+) -> impl Iterator<Item = PlateViewPose> + '_ {
+    let hold_end = meet + FOLLOW_HOLD_STEPS;
+    let pitch = PlateViewPose::pitch_shot(aspect);
+    let (yaw, elevation) = heading_and_elevation(pitch.look_at - pitch.eye);
+    let mut tracker = Tracker {
+        yaw,
+        elevation,
+        turn: Vec2::ZERO,
+        fov: pitch.vertical_fov_deg,
+        zoom: 0.0,
+    };
+    let steps = hit.replay_end_step().saturating_sub(hold_end) + 1;
+    (0..steps).map(move |k| {
+        let step = hold_end + k;
+        if k > 0 {
+            tracker.advance(hit, hold_end, step, aspect);
+        }
+        tracker.pose(hold_end, step)
+    })
+}
+
+/// The tracking camera between steps: its heading and elevation (radians), its turn speed
+/// (degrees per step, across and up), its vertical field of view, and its zoom speed (degrees
+/// per step).
+#[derive(Debug, Clone, Copy)]
+struct Tracker {
+    yaw: f32,
+    elevation: f32,
+    turn: Vec2,
+    fov: f32,
+    zoom: f32,
+}
+
+impl Tracker {
+    fn direction(&self) -> Vec3 {
+        direction_from(self.yaw, self.elevation)
+    }
+
+    fn pose(&self, hold_end: u64, step: u64) -> PlateViewPose {
+        let eye = follow_eye(hold_end, step);
+        PlateViewPose {
+            eye,
+            look_at: eye + self.direction() * 10.0,
+            vertical_fov_deg: self.fov,
+        }
+    }
+
+    /// How near `ball` is to the screen's edge in the current view: 0 with room to spare, 1 at
+    /// the edge or behind the eye.
+    fn urgency(&self, eye: Vec3, ball: Vec3, aspect: f32) -> f32 {
+        let (right, up, forward) = view_axes(self.direction());
+        let offset = ball - eye;
+        let depth = offset.dot(forward);
+        if depth <= 1e-3 {
+            return 1.0;
+        }
+        let tan = (self.fov.to_radians() * 0.5).tan();
+        let across = (offset.dot(right) / (depth * tan * aspect)).abs();
+        let upward = (offset.dot(up) / (depth * tan)).abs();
+        smoothstep((across.max(upward) - FOLLOW_CALM_EDGE) / (1.0 - FOLLOW_CALM_EDGE))
+    }
+
+    /// Moves the camera on to rule `step`: turned toward where the aim is now and going, and
+    /// zoomed toward the field of view that frames the ball.
+    fn advance(&mut self, hit: &HitFlightCue, hold_end: u64, step: u64, aspect: f32) {
+        let eye = follow_eye(hold_end, step);
+        let (aim_yaw, aim_elevation) = heading_and_elevation(follow_aim(hit, step) - eye);
+        let (was_yaw, was_elevation) =
+            heading_and_elevation(follow_aim(hit, step - 1) - follow_eye(hold_end, step - 1));
+        let across = self.elevation.cos();
+        let leading = Vec2::new(
+            wrapped(aim_yaw - was_yaw) * across,
+            aim_elevation - was_elevation,
+        );
+        let error = Vec2::new(
+            wrapped(aim_yaw - self.yaw) * across,
+            aim_elevation.min(FOLLOW_MAX_ELEVATION_DEG.to_radians()) - self.elevation,
+        );
+        // Calm while the ball has room on screen; quick as it nears an edge.
+        let urgency = self.urgency(eye, hit.shown_at(hit.index_at(step)), aspect);
+        let top_speed = FOLLOW_CALM_TURN_DEG
+            + (MAX_TURN_STEP_DEG * LIMIT_SHARE - FOLLOW_CALM_TURN_DEG) * urgency;
+        let accel = FOLLOW_TURN_ACCEL_DEG
+            + (FOLLOW_URGENT_TURN_ACCEL_DEG - FOLLOW_TURN_ACCEL_DEG) * urgency;
+        let wanted =
+            ((leading + error * FOLLOW_TURN_GAIN).map(f32::to_degrees)).clamp_length_max(top_speed);
+        self.turn += (wanted - self.turn).clamp_length_max(accel);
+        self.yaw += self.turn.x.to_radians() / across.max(0.1);
+        self.elevation =
+            (self.elevation + self.turn.y.to_radians()).min(FOLLOW_MAX_ELEVATION_DEG.to_radians());
+
+        // Zoom by the aim's distance as the camera rises, widening to frame the ball.
+        let rise = rise_at(hold_end, step);
+        let distance = follow_aim(hit, step).distance(eye);
+        let far = ((distance - FOLLOW_ZOOM_NEAR_DISTANCE)
+            / (FOLLOW_ZOOM_FAR_DISTANCE - FOLLOW_ZOOM_NEAR_DISTANCE))
+            .clamp(0.0, 1.0);
+        let zoomed = PITCH_FOV_DEG + (FOLLOW_MIN_FOV_DEG - PITCH_FOV_DEG) * far * rise;
+        let mut framed = vec![hit.shown_at(hit.index_at(step))];
+        if hit.index_at(step) + FOLLOW_MARKER_LEAD_POINTS >= hit.landing_index {
+            framed.push(landing_marker_point(hit));
+        }
+        let wanted_fov = widened_vertical_fov_deg(zoomed, aspect).max(fitted_vertical_fov_deg(
+            eye,
+            self.direction(),
+            &framed,
+            aspect,
+        ));
+        let wanted_zoom = ((wanted_fov - self.fov) * FOLLOW_ZOOM_GAIN).clamp(
+            -MAX_FOV_STEP_DEG * LIMIT_SHARE,
+            MAX_FOV_STEP_DEG * LIMIT_SHARE,
+        );
+        self.zoom += (wanted_zoom - self.zoom).clamp(-FOLLOW_ZOOM_ACCEL_DEG, FOLLOW_ZOOM_ACCEL_DEG);
+        self.fov += self.zoom;
+    }
+}
+
+/// The share of each per-step limit the follow aims to use, leaving room for rounding.
+const LIMIT_SHARE: f32 = 0.98;
+
+/// The follow's eye at rule `step`: eased from the pitch eye up and back to `FOLLOW_EYE`.
+fn follow_eye(hold_end: u64, step: u64) -> Vec3 {
+    PITCH_EYE.lerp(FOLLOW_EYE, rise_at(hold_end, step))
+}
+
+/// Where the follow aims at rule `step`: the mean of the shown ball over the last
+/// `FOLLOW_AIM_LAG_POINTS` path indices, so bounces do not jolt the camera.
+fn follow_aim(hit: &HitFlightCue, step: u64) -> Vec3 {
+    let index = hit.index_at(step);
+    let first = (index + 1).saturating_sub(FOLLOW_AIM_LAG_POINTS);
+    let sum: Vec3 = (first..=index).map(|at| hit.shown_at(at)).sum();
+    sum / (index - first + 1) as f32
+}
+
+/// A direction's heading (radians from +Z toward +X) and elevation (radians above the horizon).
+fn heading_and_elevation(direction: Vec3) -> (f32, f32) {
+    (
+        direction.x.atan2(direction.z),
+        direction.y.atan2(direction.xz().length()),
+    )
+}
+
+fn direction_from(yaw: f32, elevation: f32) -> Vec3 {
+    Vec3::new(
+        yaw.sin() * elevation.cos(),
+        elevation.sin(),
+        yaw.cos() * elevation.cos(),
+    )
+}
+
+/// An angle wrapped into -π to π.
+fn wrapped(angle: f32) -> f32 {
+    (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// The camera's right, up, and forward axes for a view direction, with +Y up and no roll.
+fn view_axes(direction: Vec3) -> (Vec3, Vec3, Vec3) {
+    let right = direction.cross(Vec3::Y).normalize();
+    (right, right.cross(direction), direction)
+}
+
+/// Screen fractions of the band edges, inset slightly so a fitted point sits inside the band.
+const FIT_INSET: f32 = 0.03;
+
+/// The smallest vertical field of view, in degrees, that puts every point inside `FOLLOW_BAND`
+/// for an eye looking along `direction`; 0 when every point fits at any field of view.
+fn fitted_vertical_fov_deg(eye: Vec3, direction: Vec3, points: &[Vec3], aspect: f32) -> f32 {
+    let (right, up, forward) = view_axes(direction);
+    // The band as normalized device coordinates: x across, y up.
+    let half_width = 1.0 - 2.0 * (FOLLOW_BAND.min.x + FIT_INSET);
+    let top = 1.0 - 2.0 * (FOLLOW_BAND.min.y + FIT_INSET);
+    let bottom = 2.0 * (FOLLOW_BAND.max.y - FIT_INSET) - 1.0;
+    let mut tan = 0.0_f32;
+    for &point in points {
+        let offset = point - eye;
+        let depth = offset.dot(forward).max(1e-3);
+        let (x, y) = (offset.dot(right) / depth, offset.dot(up) / depth);
+        tan = tan.max(x.abs() / (half_width * aspect));
+        tan = tan.max(if y > 0.0 { y / top } else { -y / bottom });
+    }
+    (2.0 * tan.atan()).to_degrees()
+}
+
+/// `from` eased toward `to` by `t`: the eye along a line, the view direction along the arc
+/// between them, and the field of view linearly (R6).
+fn eased_between(from: &PlateViewPose, to: &PlateViewPose, t: f32) -> PlateViewPose {
+    let from_direction = (from.look_at - from.eye).normalize();
+    let to_direction = (to.look_at - to.eye).normalize();
+    let eye = from.eye.lerp(to.eye, t);
+    let turn = Quat::from_rotation_arc(from_direction, to_direction);
+    let direction = Quat::IDENTITY.slerp(turn, t) * from_direction;
+    let distance = from.look_at.distance(from.eye) * (1.0 - t) + to.look_at.distance(to.eye) * t;
+    PlateViewPose {
+        eye,
+        look_at: eye + direction * distance,
+        vertical_fov_deg: from.vertical_fov_deg + (to.vertical_fov_deg - from.vertical_fov_deg) * t,
+    }
+}
+
+/// The reduced-motion still: from `REDUCED_MOTION_EYE`, aimed so the whole shown path and the
+/// landing marker sit inside the band, with the field of view fitted to them (R7).
+fn reduced_motion_pose(hit: &HitFlightCue, aspect: f32) -> PlateViewPose {
+    let eye = REDUCED_MOTION_EYE;
+    let mut points = hit.shown.clone();
+    points.push(landing_marker_point(hit));
+
+    // Aim across at the middle of the points' headings and up so the band's uneven top and
+    // bottom margins are filled alike.
+    let heading = |point: &Vec3| (point.x - eye.x).atan2(point.z - eye.z);
+    let elevation = |point: &Vec3| {
+        let offset = *point - eye;
+        offset.y.atan2(offset.xz().length())
+    };
+    let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+    let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+    for point in &points {
+        left = left.min(heading(point));
+        right = right.max(heading(point));
+        low = low.min(elevation(point));
+        high = high.max(elevation(point));
+    }
+    let top = 1.0 - 2.0 * FOLLOW_BAND.min.y;
+    let bottom = 2.0 * FOLLOW_BAND.max.y - 1.0;
+    let (mut below, mut above) = (low, high);
+    for _ in 0..40 {
+        let middle = (below + above) * 0.5;
+        if (high - middle).tan() / top > (middle - low).tan() / bottom {
+            below = middle;
+        } else {
+            above = middle;
+        }
+    }
+    let (yaw, pitch) = ((left + right) * 0.5, (below + above) * 0.5);
+    let direction = Vec3::new(
+        yaw.sin() * pitch.cos(),
+        pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    );
+    let fov = fitted_vertical_fov_deg(eye, direction, &points, aspect);
+    PlateViewPose {
+        eye,
+        look_at: eye + direction * 10.0,
+        vertical_fov_deg: fov.clamp(
+            *REDUCED_MOTION_FOV_RANGE.start(),
+            *REDUCED_MOTION_FOV_RANGE.end(),
+        ),
+    }
+}
+
+/// Where the landing marker is drawn for a hit: on the grass under the shown landing point.
+pub fn landing_marker_point(hit: &HitFlightCue) -> Vec3 {
+    let landing = hit.shown_at(hit.landing_index);
+    Vec3::new(landing.x, LANDING_MARKER_HEIGHT, landing.z)
 }
 
 /// Projection helpers shared by the plate view's framing tests.
@@ -398,6 +780,486 @@ mod tests {
                 PlateViewPose::pitch_shot(bad).vertical_fov_deg,
                 PITCH_FOV_DEG
             );
+        }
+    }
+
+    // --- Spec 005 T015, T016: the follow, the return, and the reduced-motion still ---
+
+    use super::{
+        FOLLOW_BAND, FOLLOW_HOLD_STEPS, FOLLOW_MAX_ELEVATION_DEG, FOLLOW_RISE_STEPS,
+        FOLLOW_SCREEN_MARGIN, MAX_EYE_STEP, MAX_FOV_STEP_DEG, MAX_TURN_STEP_DEG, PlateShot,
+        PlateViewInputs, REDUCED_MOTION_EYE, REDUCED_MOTION_FOV_RANGE, RETURN_STEPS, eased_between,
+        follow_track,
+    };
+    use crate::app::{
+        FLIGHT_PLAYBACK_RATE, FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP,
+        READY_DWELL_STEPS, RESULT_LINGER_STEPS,
+    };
+    use crate::game::ball_flight::simulate_flight;
+    use crate::game::hitting::LoadState;
+    use crate::game::swing::SwingResult;
+    use crate::presentation::animation::landing_marker_position;
+    use crate::presentation::figures::{WINDUP_START_STEP, smoothstep};
+
+    /// The follow's checked window shapes: 16:9 and 4:3 (contracts/plate-view.md `Follow`).
+    const FOLLOW_VIEWPORTS: [Vec2; 2] = [Vec2::new(1280.0, 720.0), Vec2::new(1024.0, 768.0)];
+
+    /// One swept hit: the app's own cue for it, when the bat met the ball, where its landing
+    /// marker is drawn, and when the next windup starts.
+    struct SweptHit {
+        cue: HitFlightCue,
+        meet: u64,
+        marker: Vec3,
+        next_windup: u64,
+        context: String,
+    }
+
+    impl SweptHit {
+        fn inputs(&self, step: u64, reduced_motion: bool) -> PlateViewInputs<'_> {
+            PlateViewInputs {
+                step,
+                meet_step: Some(self.meet),
+                hit: Some(&self.cue),
+                reduced_motion,
+            }
+        }
+
+        fn ball_at(&self, step: u64) -> Vec3 {
+            self.cue.shown_at(self.cue.index_at(step))
+        }
+
+        fn landing_step(&self) -> u64 {
+            self.cue.replay_start_step
+                + self
+                    .cue
+                    .landing_index
+                    .div_ceil(FLIGHT_PLAYBACK_RATE as usize) as u64
+        }
+    }
+
+    /// Every contact step of the window across 200 seeds, loaded and not, as the app builds it:
+    /// pressed at `contact_step` after a launch at step 1000, resolved on the press's step.
+    fn swept_hits() -> Vec<SweptHit> {
+        let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
+        let mut hits = Vec::new();
+        for seed in 0..200_u64 {
+            for contact_step in window.clone() {
+                let load = if seed % 2 == 0 {
+                    LoadState::None
+                } else {
+                    LoadState::Full
+                };
+                let result = SwingResult::resolve_loaded(
+                    seed % 10 + 1,
+                    contact_step,
+                    load,
+                    PITCH_IDEAL_CONTACT_STEP,
+                    window.clone(),
+                    seed,
+                );
+                let Some(path) = simulate_flight(&result.launch()).map(|flight| flight.path) else {
+                    continue;
+                };
+                let pitch = new_pitch(0);
+                let met = meet_contact_step(&pitch, contact_step);
+                let press = 1000 + contact_step;
+                let meet = press + (met - contact_step);
+                let display = FlightDisplay::new(pitch.position_at(met), &path, result.landing());
+                // record_result: the replay starts once the ball has come on to the bat.
+                let cue = HitFlightCue::new(&display, &path, meet);
+                let dwell = path.len() as u64 / FLIGHT_PLAYBACK_RATE
+                    + RESULT_LINGER_STEPS
+                    + (met - contact_step);
+                hits.push(SweptHit {
+                    marker: landing_marker_position(result.landing().expect("a hit lands")),
+                    next_windup: press + dwell + WINDUP_START_STEP,
+                    cue,
+                    meet,
+                    context: format!("seed {seed}, contact {contact_step}"),
+                });
+            }
+        }
+        assert!(hits.len() >= 200 * 31 * 9 / 10, "{} hits", hits.len());
+        hits
+    }
+
+    fn direction(pose: &PlateViewPose) -> Vec3 {
+        (pose.look_at - pose.eye).normalize()
+    }
+
+    fn in_band(view: &ScreenView, point: Vec3) -> bool {
+        view.screen(point)
+            .is_some_and(|at| FOLLOW_BAND.contains(at))
+    }
+
+    fn in_margin(view: &ScreenView, point: Vec3) -> bool {
+        view.screen(point).is_some_and(|at| {
+            at.cmpge(Vec2::splat(FOLLOW_SCREEN_MARGIN)).all()
+                && at.cmple(Vec2::splat(1.0 - FOLLOW_SCREEN_MARGIN)).all()
+        })
+    }
+
+    impl SweptHit {
+        fn hold_end(&self) -> u64 {
+            self.meet + FOLLOW_HOLD_STEPS
+        }
+
+        /// Until the rise ends the ball must be on screen with a margin; after it, in the band.
+        fn framed(&self, view: &ScreenView, step: u64) -> bool {
+            let ball = self.ball_at(step);
+            if step < self.hold_end() + FOLLOW_RISE_STEPS {
+                in_margin(view, ball)
+            } else {
+                in_band(view, ball)
+            }
+        }
+
+        /// Every pose from the contact to the return's end, built from one walk of the follow's
+        /// track the way `PlateViewInputs::pose` builds each (checked against it below).
+        fn poses(&self, aspect: f32) -> Vec<(u64, PlateViewPose)> {
+            let pitch = PlateViewPose::pitch_shot(aspect);
+            let track: Vec<_> = follow_track(&self.cue, self.meet, aspect).collect();
+            let end = self.cue.replay_end_step();
+            let from = track.last().copied().unwrap_or(pitch);
+            (self.meet..=end + RETURN_STEPS)
+                .map(|step| {
+                    let pose = if step < self.hold_end() {
+                        pitch
+                    } else if step < end {
+                        track[(step - self.hold_end()) as usize]
+                    } else {
+                        let back = smoothstep((step - end) as f32 / RETURN_STEPS as f32);
+                        if back >= 1.0 {
+                            pitch
+                        } else {
+                            eased_between(&from, &pitch, back)
+                        }
+                    };
+                    (step, pose)
+                })
+                .collect()
+        }
+    }
+
+    /// Per-step changes of eye, view direction (degrees), and field of view over a move.
+    fn step_changes(poses: &[PlateViewPose]) -> [Vec<f32>; 3] {
+        let mut changes = [Vec::new(), Vec::new(), Vec::new()];
+        for pair in poses.windows(2) {
+            changes[0].push(pair[0].eye.distance(pair[1].eye));
+            changes[1].push(
+                direction(&pair[0])
+                    .angle_between(direction(&pair[1]))
+                    .to_degrees(),
+            );
+            changes[2].push((pair[0].vertical_fov_deg - pair[1].vertical_fov_deg).abs());
+        }
+        changes
+    }
+
+    #[derive(Default)]
+    struct Failures {
+        count: usize,
+        shown: Vec<String>,
+    }
+
+    impl Failures {
+        fn add(&mut self, message: String) {
+            self.count += 1;
+            if self.shown.len() < 12 {
+                self.shown.push(message);
+            }
+        }
+
+        fn check(self, what: &str) {
+            assert!(
+                self.count == 0,
+                "{what}: {} failures, first:\n{}",
+                self.count,
+                self.shown.join("\n")
+            );
+        }
+    }
+
+    #[test]
+    fn the_sweep_poses_are_the_poses_the_camera_draws() {
+        let hits = swept_hits();
+        for hit in hits.iter().step_by(311) {
+            for aspect in [REFERENCE_ASPECT, 4.0 / 3.0] {
+                for (step, pose) in hit.poses(aspect) {
+                    let drawn = hit.inputs(step, false).pose(aspect);
+                    assert!(drawn.eye.distance(pose.eye) < 1e-5, "{}", hit.context);
+                    assert!(
+                        direction(&drawn).angle_between(direction(&pose)) < 1e-4,
+                        "{}: step {}",
+                        hit.context,
+                        step - hit.meet
+                    );
+                    assert!((drawn.vertical_fov_deg - pose.vertical_fov_deg).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_follow_keeps_the_ball_framed_and_the_marker_in_view() {
+        let hits = swept_hits();
+        let mut failures = Failures::default();
+        for hit in &hits {
+            for viewport in FOLLOW_VIEWPORTS {
+                let end = hit.cue.replay_end_step();
+                for (step, pose) in hit.poses(viewport.x / viewport.y) {
+                    if step > end {
+                        break;
+                    }
+                    let view = ScreenView::new(&pose, viewport);
+                    if !hit.framed(&view, step) {
+                        failures.add(format!(
+                            "{} {viewport}: step {} ball at {:?}",
+                            hit.context,
+                            step - hit.meet,
+                            view.screen(hit.ball_at(step))
+                        ));
+                    }
+                    if step >= hit.landing_step() && !view.in_view(hit.marker) {
+                        failures.add(format!(
+                            "{} {viewport}: step {} marker at {:?}",
+                            hit.context,
+                            step - hit.meet,
+                            view.screen(hit.marker)
+                        ));
+                    }
+                }
+            }
+        }
+        failures.check("framing");
+    }
+
+    #[test]
+    fn the_follow_holds_the_pitch_shot_then_stays_at_home() {
+        let hits = swept_hits();
+        let mut failures = Failures::default();
+        for hit in &hits {
+            for viewport in FOLLOW_VIEWPORTS {
+                let aspect = viewport.x / viewport.y;
+                let pitch = PlateViewPose::pitch_shot(aspect);
+                for (step, pose) in hit.poses(aspect) {
+                    if step <= hit.hold_end()
+                        && (pose.eye != pitch.eye
+                            || direction(&pose).angle_between(direction(&pitch)) > 1e-4
+                            || pose.vertical_fov_deg != pitch.vertical_fov_deg)
+                    {
+                        failures.add(format!("{}: hold step {}", hit.context, step - hit.meet));
+                    }
+                    if pose.eye.z > PITCH_EYE.z + 1e-4 || pose.eye.x.abs() > 0.01 {
+                        failures.add(format!("{}: eye at {}", hit.context, pose.eye));
+                    }
+                }
+            }
+        }
+        failures.check("hold and eye");
+    }
+
+    #[test]
+    fn every_follow_and_return_is_smooth() {
+        let hits = swept_hits();
+        let limits = [MAX_EYE_STEP, MAX_TURN_STEP_DEG, MAX_FOV_STEP_DEG];
+        let names = ["eye", "turn", "fov"];
+        let mut failures = Failures::default();
+        let mut worst = [0.0_f32; 3];
+        let mut worst_share = [0.0_f32; 3];
+        for hit in &hits {
+            for viewport in FOLLOW_VIEWPORTS {
+                let poses = hit.poses(viewport.x / viewport.y);
+                let end = hit.cue.replay_end_step();
+                let at = |step: u64| (step - hit.meet) as usize;
+                let moves = [
+                    ("follow", at(hit.hold_end().min(end)), at(end)),
+                    ("return", at(end), at(end + RETURN_STEPS)),
+                ];
+                for (name, from, to) in moves {
+                    let poses: Vec<_> = poses[from..=to].iter().map(|(_, pose)| *pose).collect();
+                    for (quantity, changes) in step_changes(&poses).iter().enumerate() {
+                        let summed: f32 = changes.iter().sum();
+                        let largest = changes.iter().copied().fold(0.0, f32::max);
+                        worst[quantity] = worst[quantity].max(largest);
+                        if largest > limits[quantity] {
+                            failures.add(format!(
+                                "{} {viewport} {name}: {} step {largest}",
+                                hit.context, names[quantity]
+                            ));
+                        }
+                        if summed > 0.0 {
+                            worst_share[quantity] = worst_share[quantity].max(largest / summed);
+                        }
+                        if largest > summed * 0.1 + 1e-4 {
+                            failures.add(format!(
+                                "{} {viewport} {name}: {} step {largest} of {summed}",
+                                hit.context, names[quantity]
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        println!("worst steps {worst:?}, worst shares {worst_share:?}");
+        failures.check("smoothness");
+    }
+
+    #[test]
+    fn a_straight_up_pop_up_stays_framed_under_the_elevation_cap() {
+        // Straight up from the contact point to 23 units (150 feet) and back down by the plate,
+        // under gravity, one point per flight step.
+        let contact = Vec3::new(0.0, 1.1, -0.2);
+        let gravity = crate::game::ball_flight::GRAVITY_FEET_PER_SECOND_SQUARED
+            * crate::app::SCENE_UNITS_PER_FOOT;
+        let rise_speed = (2.0 * gravity * 23.0_f32).sqrt();
+        let points = (2.0 * rise_speed / gravity * 120.0) as usize;
+        let shown: Vec<_> = (0..=points)
+            .map(|index| {
+                let t = index as f32 / 120.0;
+                let up = (rise_speed * t - 0.5 * gravity * t * t).max(0.0);
+                contact + Vec3::new(0.0, up, 0.3 * index as f32 / points as f32)
+            })
+            .collect();
+        let hit = SweptHit {
+            marker: Vec3::new(0.0, 0.13, 0.1),
+            next_windup: u64::MAX,
+            cue: HitFlightCue {
+                landing_index: shown.len() - 1,
+                shown,
+                replay_start_step: 100,
+            },
+            meet: 100,
+            context: "pop-up".into(),
+        };
+        for viewport in FOLLOW_VIEWPORTS {
+            let mut capped = false;
+            for (step, pose) in hit.poses(viewport.x / viewport.y) {
+                if step > hit.cue.replay_end_step() {
+                    break;
+                }
+                let elevation = direction(&pose).y.asin().to_degrees();
+                assert!(elevation <= FOLLOW_MAX_ELEVATION_DEG + 1e-3, "{elevation}");
+                capped |= elevation > FOLLOW_MAX_ELEVATION_DEG - 1e-3;
+                let view = ScreenView::new(&pose, viewport);
+                assert!(
+                    hit.framed(&view, step),
+                    "{viewport}: step {step} ball at {:?}",
+                    view.screen(hit.ball_at(step))
+                );
+                if step >= hit.landing_step() {
+                    assert!(view.in_view(hit.marker));
+                }
+            }
+            assert!(capped, "{viewport}: the cap holds the camera at some point");
+        }
+    }
+
+    #[test]
+    fn the_return_ends_before_the_next_windup_without_changing_rule_timing() {
+        assert_eq!(READY_DWELL_STEPS, 150);
+        assert_eq!(RESULT_LINGER_STEPS, 90);
+        assert_eq!(FLIGHT_PLAYBACK_RATE, 3);
+        let hits = swept_hits();
+        let longest = hits
+            .iter()
+            .max_by_key(|hit| hit.cue.shown.len())
+            .expect("hits");
+        assert!(
+            longest.cue.replay_end_step() + RETURN_STEPS <= longest.next_windup,
+            "{}: the return ends at {} after the windup at {}",
+            longest.context,
+            longest.cue.replay_end_step() + RETURN_STEPS,
+            longest.next_windup
+        );
+        for hit in &hits {
+            let end = hit.cue.replay_end_step();
+            assert!(end + RETURN_STEPS <= hit.next_windup, "{}", hit.context);
+            for aspect in [REFERENCE_ASPECT, 4.0 / 3.0] {
+                assert!(
+                    matches!(hit.inputs(end, false).shot(), PlateShot::Return { back } if back == 0.0)
+                        || end < hit.meet + FOLLOW_HOLD_STEPS,
+                    "{}: the return begins at the replay's end",
+                    hit.context
+                );
+                assert_eq!(
+                    hit.inputs(end + RETURN_STEPS, false).pose(aspect),
+                    PlateViewPose::pitch_shot(aspect),
+                    "{}: back at the pitch shot",
+                    hit.context
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_cuts_to_one_still_shot_of_the_whole_hit() {
+        let hits = swept_hits();
+        let range = REDUCED_MOTION_FOV_RANGE;
+        let mut failures = Failures::default();
+        for hit in hits.iter().step_by(7) {
+            for viewport in FOLLOW_VIEWPORTS {
+                let aspect = viewport.x / viewport.y;
+                let hold_end = hit.meet + FOLLOW_HOLD_STEPS;
+                assert_eq!(
+                    hit.inputs(hold_end - 1, true).pose(aspect),
+                    PlateViewPose::pitch_shot(aspect),
+                    "{}: the contact hold first",
+                    hit.context
+                );
+                let still = hit.inputs(hold_end, true).pose(aspect);
+                assert_eq!(still.eye, REDUCED_MOTION_EYE);
+                for step in [hold_end + 1, hit.cue.replay_end_step(), hit.next_windup] {
+                    assert_eq!(
+                        hit.inputs(step, true).pose(aspect),
+                        still,
+                        "{}",
+                        hit.context
+                    );
+                }
+                if !range.contains(&still.vertical_fov_deg) {
+                    failures.add(format!("{}: fov {}", hit.context, still.vertical_fov_deg));
+                }
+                let view = ScreenView::new(&still, viewport);
+                for &point in hit.cue.shown.iter().chain([&hit.marker]) {
+                    if !in_band(&view, point) {
+                        failures.add(format!(
+                            "{} {viewport}: {point} at {:?}",
+                            hit.context,
+                            view.screen(point)
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+        failures.check("reduced motion");
+    }
+
+    #[test]
+    fn the_pose_is_the_same_for_the_same_inputs_and_the_pitch_shot_without_a_hit() {
+        let hits = swept_hits();
+        let hit = &hits[hits.len() / 2];
+        for step in hit.meet..hit.cue.replay_end_step() + RETURN_STEPS {
+            for reduced_motion in [false, true] {
+                let inputs = hit.inputs(step, reduced_motion);
+                assert_eq!(inputs.pose(REFERENCE_ASPECT), inputs.pose(REFERENCE_ASPECT));
+            }
+        }
+        // After a restart, the title, or the next pre-pitch pause the app clears the cues.
+        for (meet_step, step) in [
+            (None, 0),
+            (None, hit.meet + 40),
+            (Some(hit.meet), hit.meet + 40),
+        ] {
+            let inputs = PlateViewInputs {
+                step,
+                meet_step,
+                hit: None,
+                reduced_motion: false,
+            };
+            assert_eq!(inputs.shot(), PlateShot::Pitch);
+            assert_eq!(inputs.pose(4.0 / 3.0), PlateViewPose::pitch_shot(4.0 / 3.0));
         }
     }
 }

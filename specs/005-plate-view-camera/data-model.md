@@ -74,7 +74,7 @@ Which shot applies, worked out each frame from the rule step and the cues. Times
 | Shot | Pose |
 |------|------|
 | `Pitch` | The still pitch shot (R3). Also used for misses, no-swings, the title, and menus |
-| `Follow { rise }` | Eye eased from the pitch eye to `FOLLOW_EYE` by `rise` = smoothstep((step - meet - HOLD) / RISE_STEPS); look-at blended from the pitch look-at to the lagged ball aim by the same `rise`; zoom by aim distance (R5) |
+| `Follow { rise }` | Eye eased from the pitch eye to `FOLLOW_EYE` by `rise` = smoothstep((step - meet - HOLD) / RISE_STEPS); the view turns from the pitch shot toward the lagged ball as a tracking camera with limited, gradually changing turn and zoom speeds; zoom by aim distance, widened to frame the ball (R5, R15) |
 | `Return { back }` | The follow's last pose eased back to the pitch shot by `back` = smoothstep((step - replay_end) / RETURN_STEPS) (R6) |
 | `ReducedStill` | One still pose fitted to the whole `shown` path and the landing marker (R7) |
 
