@@ -1,8 +1,12 @@
 name: Deploy to GitHub Pages
 
+# Deploys only for a release, not for every push to main (ci.yml checks those). Publish a
+# GitHub Release (for example tag v0.2.0) to rebuild the site, or run this by hand from the
+# Actions tab. The release's tag must be allowed by the github-pages environment's deployment
+# rules (Settings > Environments > github-pages).
 on:
-  push:
-    branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TRUNK_VERSION: 0.22.2
+  # The release tag (v0.2.0), or the run number for a hand-started deploy.
+  BUILD_VERSION: ${{ github.event.release.tag_name || github.run_number }}
 
 jobs:
   build:
@@ -53,12 +59,12 @@ jobs:
       # Record the source revision for troubleshooting and give each release its own offline cache.
       - name: Stamp source revision
         run: |
-          echo "build_version=${GITHUB_RUN_NUMBER}" > dist/version.txt
+          echo "build_version=${BUILD_VERSION}" > dist/version.txt
           echo "source_revision=${GITHUB_SHA}" >> dist/version.txt
-          sed -i "s/content=development name=derby-build-version/content=${GITHUB_RUN_NUMBER} name=derby-build-version/" dist/index.html
+          sed -i "s/content=development name=derby-build-version/content=${BUILD_VERSION} name=derby-build-version/" dist/index.html
           sed -i "s/content=unknown name=derby-source-revision/content=${GITHUB_SHA} name=derby-source-revision/" dist/index.html
           sed -i "s/const CACHE_VERSION = \"dev\";/const CACHE_VERSION = \"${GITHUB_SHA::12}\";/" dist/service-worker.js
-          grep -q "content=${GITHUB_RUN_NUMBER} name=derby-build-version" dist/index.html
+          grep -q "content=${BUILD_VERSION} name=derby-build-version" dist/index.html
           grep -q "content=${GITHUB_SHA} name=derby-source-revision" dist/index.html
           grep -q "CACHE_VERSION = \"${GITHUB_SHA::12}\"" dist/service-worker.js
 
