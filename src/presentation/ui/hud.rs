@@ -3034,6 +3034,41 @@ mod tests {
         assert_eq!(app.world().resource::<SwingRequests>().0, 1, "one swing");
     }
 
+    /// Presses the right mouse button at `at` and keeps it held for one frame.
+    fn right_press_at(app: &mut App, at: Vec2) {
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .set_physical_cursor_position(Some(at.as_dvec2()));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.update();
+    }
+
+    #[test]
+    fn a_right_click_on_the_pause_control_mid_pitch_starts_no_load() {
+        let (mut app, centre) = phone_input_app();
+        run_until_pitch_in_flight(&mut app);
+        right_press_at(&mut app, centre);
+        assert_eq!(app.world().resource::<LoadControl>().started_step(), None);
+    }
+
+    #[test]
+    fn a_right_click_away_from_the_pause_control_mid_pitch_starts_a_load() {
+        let (mut app, _) = phone_input_app();
+        run_until_pitch_in_flight(&mut app);
+        right_press_at(&mut app, Vec2::new(400.0, 300.0));
+        assert!(
+            app.world()
+                .resource::<LoadControl>()
+                .started_step()
+                .is_some()
+        );
+    }
+
     // --- Spec 006 US3: touch wording, reminder (T033) ---------------------------------------
 
     use super::{TOUCH_REMINDER_LEFT_LOADS, TOUCH_REMINDER_RIGHT_LOADS, controls_reminder};

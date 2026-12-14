@@ -86,10 +86,15 @@ Migration: versions 1, 2 and 3 load with `touch_zones = "left_loads"` and every 
 | Screen | Normal (unchanged) | Compact |
 |--------|--------------------|---------|
 | Settings | one column of rows beside a preview panel | rows in two columns (first half, second half, in order); no preview; Back and Restore defaults in one row |
-| Results | one table of 10 swings | two tables side by side: swings 1–5 and 6–10, same columns |
+| Results | one table of 10 swings | unchanged: one full-width table; the results area scrolls (see note) |
 | Title | buttons above the controls list | buttons and controls list side by side |
 | Paused | buttons above the controls list | buttons and controls list side by side |
 | HUD | unchanged | unchanged (plus touch UI when shown) |
+
+**Note (after release):** Results first shipped as two tables side by side (swings 1–5 and 6–10).
+Playwright at 863x360 showed the half-width columns were too narrow: the headers ran into each other
+("Timing" into "Hit", "Direction" into "Load") and cells wrapped. The column widths were sized for a
+960-wide table (spec 003), so Results now keeps its one full-width table and scrolls.
 
 Keyboard focus order in compact layout follows reading order (left column top to bottom, then right).
 

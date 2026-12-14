@@ -124,7 +124,9 @@ the theme and the round state.
 windows start at 960x540, so PC layouts are unchanged (FR-017). In compact layout:
 
 - Settings lays its rows out in **two columns** and drops the preview panel.
-- Results shows the 10 swings as **two side-by-side tables** (swings 1–5 and 6–10).
+- ~~Results shows the 10 swings as **two side-by-side tables** (swings 1–5 and 6–10).~~ Reverted
+  after release: the half-width columns overlapped on a phone, so Results keeps one full-width
+  table and its area scrolls (contracts/touch-ui.md `Compact layout`).
 - Title and Paused put the controls list **beside** the buttons instead of below them.
 - The HUD is unchanged apart from the touch additions (R8); the scoreboard and score bug already fit.
 

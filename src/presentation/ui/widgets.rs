@@ -10,6 +10,7 @@
 
 use bevy::input::touch::Touches;
 use bevy::prelude::*;
+use bevy::ui::ComputedStackIndex;
 use bevy::window::PrimaryWindow;
 
 use super::UiScreen;
@@ -123,6 +124,7 @@ type HitTarget<'a> = (
     &'a UiButton,
     Has<Focusable>,
     &'a ComputedNode,
+    &'a ComputedStackIndex,
     &'a UiGlobalTransform,
     &'a InheritedVisibility,
     &'a mut WidgetState,
@@ -157,8 +159,11 @@ pub fn update_buttons(
     // Touches are logical pixels; the hit test is physical, as for the cursor.
     let scale = window.map_or(1.0, Window::scale_factor);
     let touches = touches.as_deref();
-    let mut fired = false;
-    for (entity, button, focusable, computed, transform, visibility, mut state) in &mut buttons {
+    // The pressed button drawn on top (highest stack index) fires, whatever the query order.
+    let mut topmost: Option<(u32, Entity, UiAction, bool)> = None;
+    for (entity, button, focusable, computed, stack, transform, visibility, mut state) in
+        &mut buttons
+    {
         let hit = |point: Vec2| is_hit(computed, transform, visibility, Some(point * scale));
         let hovered = is_hit(computed, transform, visibility, cursor);
         let touch_held = touches.is_some_and(|touches| {
@@ -179,13 +184,15 @@ pub fn update_buttons(
         };
         state.set_if_neq(next);
         let pressed_now = (hovered && mouse.just_pressed(MouseButton::Left)) || touch_started;
-        if pressed_now && !next.disabled && !fired {
-            fired = true;
-            if focusable && focus.focused != Some(entity) {
-                focus.focused = Some(entity);
-            }
-            actions.write(UiActionRequested(button.action));
+        if pressed_now && !next.disabled && topmost.is_none_or(|(top, ..)| stack.0 > top) {
+            topmost = Some((stack.0, entity, button.action, focusable));
         }
+    }
+    if let Some((_, entity, action, focusable)) = topmost {
+        if focusable && focus.focused != Some(entity) {
+            focus.focused = Some(entity);
+        }
+        actions.write(UiActionRequested(action));
     }
 }
 
@@ -616,6 +623,7 @@ mod tests {
     use super::update_buttons;
     use crate::presentation::touch::test_input;
     use crate::presentation::ui::input_map::UiActionRequested;
+    use bevy::ui::ComputedStackIndex;
 
     /// Physical pixels per logical pixel in these tests, so a missing scale shows up.
     const SCALE: f32 = 2.0;
@@ -723,6 +731,30 @@ mod tests {
         let fired = fired(&app);
         assert_eq!(fired.len(), 1, "{fired:?}");
         assert!(matches!(fired[0], UiAction::Start | UiAction::Resume));
+    }
+
+    #[test]
+    fn the_button_drawn_on_top_fires_whatever_order_they_were_made_in() {
+        for top_first in [true, false] {
+            let mut app = button_app();
+            let mut buttons = [(UiAction::Start, 7), (UiAction::Resume, 3)];
+            if !top_first {
+                buttons.reverse();
+            }
+            for (action, stack) in buttons {
+                let button = spawn_button(&mut app, action, WidgetState::default(), true);
+                app.world_mut()
+                    .entity_mut(button)
+                    .insert(ComputedStackIndex(stack));
+            }
+            test_input::start(&mut app, 1, INSIDE);
+            app.update();
+            assert_eq!(
+                fired(&app),
+                [UiAction::Start],
+                "top made first: {top_first}"
+            );
+        }
     }
 
     #[test]
