@@ -26,6 +26,8 @@ pub enum SurfaceRole {
     Accent,
     /// Second highlight, such as Broadcast's red tag blocks.
     Secondary,
+    /// Warning fill in the theme's danger red, such as the power column's over part.
+    Danger,
     /// Unlit bar segment: a flat raised-color block with no frame or rounding, so a row
     /// of them reads as an empty bar rather than as outlined glyphs.
     Track,
@@ -210,6 +212,7 @@ fn surface_colors(theme: &Theme, role: SurfaceRole) -> (Color, Color) {
         SurfaceRole::Raised => (palette.surface_raised, border),
         SurfaceRole::Accent => (palette.accent, palette.accent),
         SurfaceRole::Secondary => (palette.secondary, palette.secondary),
+        SurfaceRole::Danger => (palette.danger, palette.danger),
         SurfaceRole::Track => (palette.surface_raised, palette.surface_raised),
         SurfaceRole::Clear => (Color::NONE, Color::NONE),
     }

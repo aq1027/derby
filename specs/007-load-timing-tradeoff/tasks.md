@@ -119,16 +119,32 @@ including Perfect* and Crush, on desktop and on a phone.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T026 [P] [US3] In `src/presentation/ui/screens.rs`, test the Load column: None, Tap, Perfect, `Perfect*` (sweet spot), Over and Crush (FR-012)
-- [ ] T027 [P] [US3] In `src/presentation/ui/hud.rs`, test `meter_load_label` for all five kinds, and test that `shows_crush_badge` is true only for a fair crush, never with the sweet-spot badge, and false for a foul crush (FR-012a)
+- [X] T026 [P] [US3] In `src/presentation/ui/screens.rs`, test the Load column: None, Tap, Perfect, `Perfect*` (sweet spot), Over and Crush (FR-012)
+- [X] T027 [P] [US3] In `src/presentation/ui/hud.rs`, test `meter_load_label` for all five kinds, and test that `shows_crush_badge` is true only for a fair crush, never with the sweet-spot badge, and false for a foul crush (FR-012a)
 
 ### Implementation for User Story 3
 
-- [ ] T028 [US3] Make the Load cell in `src/presentation/ui/screens.rs` add `*` to Perfect for a sweet spot, replacing the old Full* rule (`SWEET_SPOT_MARK`)
-- [ ] T029 [US3] Add `CRUSH_BADGE = "CRUSHED!"` and `shows_crush_badge` in `src/presentation/ui/hud.rs`. Show the badge in the sweet-spot badge's slot on the accent surface, entering with the callout, and at once with reduced motion (research R10; data-model.md `Callout`)
-- [ ] T030 [US3] Run the Playwright smoke run (`cd tests/e2e && npm run build && npm test`) and check `tests/e2e/screenshots/android-phone/results.png`: the Load column's words do not touch the Distance column (spec US3 scenario 4)
+- [X] T028 [US3] Make the Load cell in `src/presentation/ui/screens.rs` add `*` to Perfect for a sweet spot, replacing the old Full* rule (`SWEET_SPOT_MARK`)
+- [X] T029 [US3] Add `CRUSH_BADGE = "CRUSHED!"` and `shows_crush_badge` in `src/presentation/ui/hud.rs`. Show the badge in the sweet-spot badge's slot on the accent surface, entering with the callout, and at once with reduced motion (research R10; data-model.md `Callout`)
+- [X] T030 [US3] Run the Playwright smoke run (`cd tests/e2e && npm run build && npm test`) and check `tests/e2e/screenshots/android-phone/results.png`: the Load column's words do not touch the Distance column (spec US3 scenario 4)
 
 **Checkpoint**: all three stories work.
+
+---
+
+## Phase 5b: Power column after the swing (US3 follow-up, FR-012b)
+
+**Goal**: The after-swing meter shows how far the load got, so the player need not watch the load meter
+mid-swing. Added after the owner's playtest of US2 (clarification 7).
+
+**Independent Test**: After a tap, a perfect load, an overswing and an unloaded swing, the PWR column
+lights 1–4, 5–8, 9–12 (with red over) and none.
+
+- [X] T035 [P] [US3] In `src/presentation/ui/hud.rs`, test `power_segment_surface` at every lit count (accent up to segment 8, red above, never striped), and add an app test: the meter holds a PWR column of 12 segments with notches after segments 4 and 8, lit from the contact cue's `load_held` after a loaded swing and empty after an unloaded one
+- [X] T036 [P] [US3] In `src/app.rs`, test that the contact cue records `load_held` for a loaded swing and `0` for an unloaded one or a load started after the swing
+- [X] T037 [US3] Add `load_held` to `ContactCue` in `src/app.rs`, set from `SwingRequested::valid_load_start`, and fill it in every `ContactCue` literal (`src/presentation/figures.rs`, `src/presentation/camera.rs` tests)
+- [X] T038 [US3] Add `SurfaceRole::Danger` in `src/presentation/ui/roles.rs`. Spawn the PWR column beside the timing bar in `spawn_meter` and fill it in `update_result_feedback` in `src/presentation/ui/hud.rs` (contracts/load-feedback.md `Power column`)
+- [X] T039 [US3] Run fmt, clippy, `cargo test` (the golden round hashes unchanged), the wasm check and the Playwright smoke run; check the column in the phone and desktop screenshots
 
 ---
 
