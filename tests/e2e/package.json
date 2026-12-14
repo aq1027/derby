@@ -1,0 +1,13 @@
+{
+  "name": "derby-e2e",
+  "private": true,
+  "description": "Playwright browser checks for the built game (see playwright.config.js)",
+  "scripts": {
+    "build": "cd ../.. && trunk build --release --dist target/e2e-dist",
+    "test": "playwright test",
+    "test:webkit": "DERBY_WEBKIT=1 playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

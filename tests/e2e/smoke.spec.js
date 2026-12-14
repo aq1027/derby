@@ -1,0 +1,204 @@
+// Smoke checks for phones, tablets and desktop (spec 006). The game draws everything on one
+// canvas, so these tests tap screen positions and save screenshots; there are no DOM buttons.
+
+const { test, expect } = require("./fixtures");
+const path = require("path");
+
+const TOUCH_PRIMARY = "(hover: none) and (pointer: coarse)";
+
+/** A screenshot normally takes under a second; a stalled GPU page (fixtures.js) fails fast and retries. */
+const SHOT = { timeout: 15_000 };
+
+/** Fails the test on any page error or console error; returns the list to check at the end. */
+function watchProblems(page) {
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") problems.push(`console error: ${message.text()}`);
+  });
+  return problems;
+}
+
+/** Opens the game and waits until the title has finished drawing. */
+async function openGame(page) {
+  const problems = watchProblems(page);
+  await page.goto("/");
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#loading")).toBeHidden({ timeout: 60_000 });
+  await waitForSettledCanvas(page);
+  return problems;
+}
+
+/**
+ * Waits until two screenshots a moment apart match, so the screen has finished drawing. Uses
+ * page screenshots: element screenshots of the WebGL canvas can stall the page on the GPU.
+ */
+async function waitForSettledCanvas(page, { timeout = 45_000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let previous = await page.screenshot({ ...SHOT, scale: "css" });
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(750);
+    const next = await page.screenshot({ ...SHOT, scale: "css" });
+    if (next.equals(previous)) return next;
+    previous = next;
+  }
+  return previous;
+}
+
+async function shot(page, testInfo, name) {
+  const file = path.join(__dirname, "screenshots", testInfo.project.name, `${name}.png`);
+  await page.screenshot({ ...SHOT, path: file });
+  return file;
+}
+
+/**
+ * Finds the filled yellow primary button (Start on the title, Play again on Results) in the
+ * default theme, as a point in CSS pixels, or null. Yellow text is thin, so only long runs of
+ * yellow along a row count as the button's fill. Done in the page so no image library is needed.
+ */
+async function findPrimaryButton(page) {
+  const png = (await page.screenshot({ ...SHOT, scale: "css" })).toString("base64");
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const { data: pixels, width, height } = context.getImageData(0, 0, image.width, image.height);
+    const yellow = (i) => pixels[i] > 220 && pixels[i + 1] > 160 && pixels[i + 1] < 220 && pixels[i + 2] < 90;
+    // Long yellow runs along each row, joined into blocks where runs on neighbouring rows overlap.
+    const minRun = 40;
+    const blocks = [];
+    let previousRow = [];
+    for (let y = 0; y < height; y++) {
+      const row = [];
+      let runStart = -1;
+      for (let x = 0; x <= width; x++) {
+        const isYellow = x < width && yellow((y * width + x) * 4);
+        if (isYellow && runStart < 0) runStart = x;
+        if (!isYellow && runStart >= 0) {
+          if (x - runStart >= minRun) {
+            const run = { start: runStart, end: x };
+            const above = previousRow.find((other) => other.start < run.end && run.start < other.end);
+            run.block = above ? above.block : blocks.push({ pixels: 0, sumX: 0, sumY: 0 }) - 1;
+            const block = blocks[run.block];
+            const length = run.end - run.start;
+            block.pixels += length;
+            block.sumX += ((run.start + run.end - 1) / 2) * length;
+            block.sumY += y * length;
+            row.push(run);
+          }
+          runStart = -1;
+        }
+      }
+      previousRow = row;
+    }
+    // The biggest block is the button: larger than the score digits and the NEW BEST badge.
+    const biggest = blocks.reduce((best, block) => (!best || block.pixels > best.pixels ? block : best), null);
+    return biggest && biggest.pixels > 400
+      ? { x: biggest.sumX / biggest.pixels, y: biggest.sumY / biggest.pixels }
+      : null;
+  }, png);
+}
+
+/** Taps the primary button, failing if there is none on screen. */
+async function tapPrimaryButton(page) {
+  const button = await findPrimaryButton(page);
+  expect(button, "a yellow primary button on screen").not.toBeNull();
+  await page.touchscreen.tap(button.x, button.y);
+  return button;
+}
+
+/**
+ * The page never scrolls or zooms, the canvas fills the visible screen, and the canvas is drawn
+ * at the screen's full pixel density (so the game sees the real screen size).
+ */
+async function expectFullScreenNoScroll(page) {
+  const layout = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const rect = canvas.getBoundingClientRect();
+    return {
+      canvas: { width: rect.width, height: rect.height },
+      pixels: { width: canvas.width, height: canvas.height },
+      ratio: window.devicePixelRatio,
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      scroll: { x: window.scrollX, y: window.scrollY },
+      scrollHeight: document.scrollingElement.scrollHeight,
+      zoom: window.visualViewport ? window.visualViewport.scale : 1,
+    };
+  });
+  expect(layout.scroll).toEqual({ x: 0, y: 0 });
+  expect(layout.zoom).toBe(1);
+  expect(layout.scrollHeight).toBeLessThanOrEqual(layout.viewport.height);
+  expect(layout.canvas.width).toBeCloseTo(layout.viewport.width, 0);
+  expect(layout.canvas.height).toBeCloseTo(layout.viewport.height, 0);
+  expect(Math.abs(layout.pixels.width - layout.canvas.width * layout.ratio)).toBeLessThanOrEqual(2);
+  expect(Math.abs(layout.pixels.height - layout.canvas.height * layout.ratio)).toBeLessThanOrEqual(2);
+}
+
+test("the title fills the screen with no page scroll", async ({ page }, testInfo) => {
+  const problems = await openGame(page);
+  const touchPrimary = await page.evaluate((query) => matchMedia(query).matches, TOUCH_PRIMARY);
+  expect(touchPrimary).toBe(testInfo.project.metadata.touch);
+  await expectFullScreenNoScroll(page);
+  await shot(page, testInfo, "title");
+  expect(problems).toEqual([]);
+});
+
+test(
+  "portrait shows the rotate message on phones and tablets only",
+  { tag: "@portrait" },
+  async ({ page }, testInfo) => {
+    // Chromium phones and tablets run this in their own portrait project; others turn here.
+    if (!testInfo.project.metadata.alreadyPortrait) {
+      const { width, height } = page.viewportSize();
+      await page.setViewportSize({ width: Math.min(width, height), height: Math.max(width, height) });
+    }
+    const problems = await openGame(page);
+    const size = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    expect(size.height).toBeGreaterThan(size.width);
+    await expectFullScreenNoScroll(page);
+    await shot(page, testInfo, "portrait");
+    expect(problems).toEqual([]);
+  },
+);
+
+test("a full round by touch: Start, ten pitches swung in the swing half, Results, Play again", async ({
+  page,
+}, testInfo) => {
+  test.skip(!testInfo.project.metadata.touch, "touch projects only");
+  const problems = await openGame(page);
+  const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+  // Right half swings by default (Touch zones: Left loads); stay clear of the top-right pause control.
+  const swingAt = { x: width * 0.75, y: height * 0.6 };
+
+  await tapPrimaryButton(page);
+  await page.waitForTimeout(1_500);
+  await shot(page, testInfo, "round-start");
+  expect(await findPrimaryButton(page), "the title's Start button is gone").toBeNull();
+
+  // Swing at every pitch until the round ends. A fresh browser has no saved best, so the first
+  // finished round always writes `derby.record`: a cheap signal that Results is up, where
+  // screenshots during play are slow with software rendering.
+  const deadline = Date.now() + 150_000;
+  let taps = 0;
+  let record = null;
+  while (Date.now() < deadline && !record) {
+    await page.touchscreen.tap(swingAt.x, swingAt.y);
+    taps++;
+    await page.waitForTimeout(400);
+    record = await page.evaluate(() => localStorage.getItem("derby.record"));
+  }
+  expect(record, `Results after ${taps} swing taps`).not.toBeNull();
+  await waitForSettledCanvas(page);
+  await shot(page, testInfo, "results");
+  await expectFullScreenNoScroll(page);
+
+  await tapPrimaryButton(page);
+  await page.waitForTimeout(1_500);
+  await shot(page, testInfo, "play-again");
+  expect(await findPrimaryButton(page), "the Results' Play again button is gone").toBeNull();
+  await expectFullScreenNoScroll(page);
+  expect(problems).toEqual([]);
+});
