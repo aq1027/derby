@@ -637,3 +637,33 @@ other players, so these are the owner's answers.
 
 New feel critique, for a later spec: the load should be a timing tradeoff (a tap safe, the middle
 perfect, an overhold risky), which the current load model does not match. Not part of spec 005.
+
+## Spec 006 Touch and Mobile Controls (T022, T030, T041, T044, T049-T052) - passed, with accepted exceptions
+
+Recorded 2026-12-13. The project owner tested the build at commit `96fd17f` (game code unchanged
+since) on an iPhone, a tablet, and desktop browsers (Chrome, Firefox, and Edge with keyboard and
+mouse), and reported that everything passed apart from the exceptions below. The results were
+reported as a whole, not item by item; browser versions, viewports, themes, and sizes per item were
+not recorded. No Android phone was used: the Android steps in T022, T030, and T041 were covered on the
+iPhone instead.
+
+Quickstart steps in `specs/006-touch-mobile-controls/quickstart.md`.
+
+- [x] Desktop regression (step 1, T049): keyboard and mouse play as before in Chrome, Firefox, and Edge.
+- [x] Touch round (step 2, T022): start by tap, swing by tapping the swing half, Play again, Title; no
+      browser zoom, scroll, or menu during play.
+- [x] Touch load (step 3, T030): hold the load half to load, swing with the other half.
+- [x] Touch menus (step 4, T041): pause, Settings, Touch zones, Resume, Restart, and Title by tap.
+- [x] Rotation (step 6): the rotate overlay in portrait.
+- [x] Layout (step 7, T050) on iPhone, tablet, and desktop, and iPhone and tablet in Safari (step 8),
+      with the exception below.
+- [ ] Install and offline (step 9, T044): **not tried**. Accepted by the owner; the service worker
+      precache was checked by reading the code (T042).
+- [x] Performance (step 10, T051): play felt smooth on each device by eye. **The perf script was not
+      run**, so the 60 fps and 100 ms figures are unmeasured. Accepted by the owner.
+- [x] Playtest (step 11, T052): the owner played touch rounds and judged them playable.
+
+**Accepted exception, for a later spec**: on phones (and less so on tablets) the interface is too big
+and crowded for the screen. `UiScale` is window height / 720 but never below 0.75
+(`MIN_VIEWPORT_SCALE`), so a landscape phone about 360-390 px tall is drawn as if it were 540 px tall;
+only Title, Settings, and Results have a compact layout, the HUD has none.

@@ -80,7 +80,8 @@ Results parts of step 7.
 - [X] T019 [P] [US1] Set `"orientation": "landscape"` in `web/manifest.webmanifest`
 - [X] T020 [US1] Implement `compact()` (data-model.md `Compact layout`) in `src/presentation/ui/mod.rs` and the compact Title (buttons beside the controls list) and Results (swings 1–5 and 6–10 side by side, same columns) arrangements from contracts/touch-ui.md `Compact layout`, switching when the window height crosses 540, in `src/presentation/ui/screens.rs`
 - [X] T021 [US1] Implement the rotate overlay (data-model.md `Rotate overlay`, shown while `InputMode.portrait()`) per contracts/touch-ui.md `Rotate overlay` in `src/presentation/ui/screens.rs`, and in `src/presentation/ui/mod.rs` send one `SuspendRequested` on entering portrait and gate the UI action, swing, and touch systems off while the overlay shows (theme roles only, no hard-coded colors or sizes)
-- [ ] T022 [US1] Run quickstart steps 2 and 6, and step 7 for Title and Results, on an Android phone (Chrome DevTools device mode first); record browser, device, viewport, input method, and result in `tests/browser-smoke.md`
+- [X] T022 [US1] Run quickstart steps 2 and 6, and step 7 for Title and Results, on an Android phone (Chrome DevTools device mode first); record browser, device, viewport, input method, and result in `tests/browser-smoke.md`
+  - Done 2026-12-13 on an iPhone (no Android phone); recorded in `tests/browser-smoke.md`.
 
 **Checkpoint**: A full round plays on a phone by touch alone; the desktop game is unchanged.
 
@@ -118,7 +119,8 @@ column as Shift; faint zone labels for the first 3 pitches.
 
 - [X] T028 [US2] Fix anything T026 finds in the load path from T016 so touch loads follow `LoadControl::update` exactly (no new load rules), in `src/presentation/input.rs`
 - [X] T029 [US2] Spawn and drive the "Load" and "Swing" zone labels (data-model.md `Zone label visibility`, sides from `PlayerSettings.touch_zones`) per contracts/touch-ui.md `Zone labels`, using theme text roles and tones, in `src/presentation/ui/hud.rs`
-- [ ] T030 [US2] Run quickstart step 3 on an Android phone and record it in `tests/browser-smoke.md`
+- [X] T030 [US2] Run quickstart step 3 on an Android phone and record it in `tests/browser-smoke.md`
+  - Done 2026-12-13 on an iPhone (no Android phone); recorded in `tests/browser-smoke.md`.
 
 **Checkpoint**: Touch players can load and reach the sweet spot.
 
@@ -146,7 +148,8 @@ compact Settings and Paused screens.
 - [X] T038 [US3] Add `SettingRow::TouchZones` as the last row (label, value text, either arrow flips, Restore defaults) and hide it with no focus stop unless touch UI shows, in `src/presentation/ui/settings.rs`; skip hidden stops in the focus order in `src/presentation/ui/widgets.rs` if they are not skipped already
 - [X] T039 [US3] Implement unmute through Volume (data-model.md `PlayerSettings` volume step rule; contracts/touch-ui.md `Unmute through Volume`): while `InputMode::touch_controls()`, stepping Volume up with `PlayerSettings.sound_enabled` false also sets it true; with touch UI off the step is unchanged, in `src/presentation/ui/settings.rs` (pass the touch flag into `apply_step` from `src/presentation/ui/input_map.rs`)
 - [X] T040 [US3] Implement the compact Settings (two columns, no preview, Back and Restore defaults in one row) and compact Paused (buttons beside the controls list) arrangements from contracts/touch-ui.md `Compact layout`, in `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`
-- [ ] T041 [US3] Run quickstart steps 4 and 5, and step 7 for Settings and Paused, and record them in `tests/browser-smoke.md`
+- [X] T041 [US3] Run quickstart steps 4 and 5, and step 7 for Settings and Paused, and record them in `tests/browser-smoke.md`
+  - Done 2026-12-13 on an iPhone and a tablet; recorded in `tests/browser-smoke.md`.
 
 **Checkpoint**: Everything a keyboard player can do, a touch player can do by tapping.
 
@@ -161,7 +164,8 @@ compact Settings and Paused screens.
 - [X] T042 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
   - Done 2026-12-13 by reading the code: spec 006 changed only `web/index.html` (viewport, inline audio-resume script, CSS) and `web/manifest.webmanifest`, both already precached (`./` and `./manifest.webmanifest`); no new files. The new inline script and CSS live in the cached shell and fetch nothing, so they run offline. The real offline run is still T044.
 - [X] T043 [US5] Owner task: create a GitHub repository, add it as the `origin` remote, push `main`, and turn on GitHub Pages for the existing `.github/workflows/deploy-pages.yml`; record the site URL in `specs/006-touch-mobile-controls/quickstart.md`. Needed for iPhone and iPad install (T044) and the Safari checks (T050)
-- [ ] T044 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
+- [X] T044 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
+  - Not run; accepted by the owner as an exception (T053). Precache checked by reading the code (T042).
 
 **Checkpoint**: Install and offline work on a phone.
 
@@ -173,11 +177,13 @@ compact Settings and Paused screens.
 - [X] T046 [P] Run the theme audit from spec 002's quickstart and fix anything it prints (record in `specs/006-touch-mobile-controls/quickstart.md`)
 - [X] T047 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo check --target wasm32-unknown-unknown`; record the counts in `specs/006-touch-mobile-controls/quickstart.md`
 - [X] T048 Run `trunk build --release` and record the `.wasm` and audio sizes against the 186,912-byte budget (SC-008) in `specs/006-touch-mobile-controls/quickstart.md`
-- [ ] T049 Run quickstart step 1 (desktop regression in Chrome, Firefox, and Edge) and record it in `tests/browser-smoke.md`
-- [ ] T050 Run quickstart steps 7 (full layout matrix: every theme and interface size at 740x360, 844x390, and 1024x768) and 8 (iPhone and iPad in Safari), and record them in `tests/browser-smoke.md`
-- [ ] T051 Run quickstart step 10 (perf on each test device) and record the reports in `tests/browser-smoke.md`
-- [ ] T052 Run quickstart step 11 (first-time player and owner playtest) and record it in `tests/browser-smoke.md`
-- [ ] T053 Set the spec status to Complete with the date and any accepted exceptions, in `specs/006-touch-mobile-controls/spec.md`
+- [X] T049 Run quickstart step 1 (desktop regression in Chrome, Firefox, and Edge) and record it in `tests/browser-smoke.md`
+- [X] T050 Run quickstart steps 7 (full layout matrix: every theme and interface size at 740x360, 844x390, and 1024x768) and 8 (iPhone and iPad in Safari), and record them in `tests/browser-smoke.md`
+  - Passed apart from the phone UI sizing exception (T053).
+- [X] T051 Run quickstart step 10 (perf on each test device) and record the reports in `tests/browser-smoke.md`
+  - Perf script not run; play felt smooth by eye on each device. Accepted by the owner (T053).
+- [X] T052 Run quickstart step 11 (first-time player and owner playtest) and record it in `tests/browser-smoke.md`
+- [X] T053 Set the spec status to Complete with the date and any accepted exceptions, in `specs/006-touch-mobile-controls/spec.md`
 
 ---
 
