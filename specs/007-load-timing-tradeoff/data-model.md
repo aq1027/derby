@@ -16,7 +16,7 @@ starting after the swing, or on the same step, is `None`).
 | `Over` | `held ≥ 84` | 1 | Never fades |
 
 Removed: `Building`, `Full`, `Stale`, `LOAD_FULL_STEPS`, `LOAD_HOLD_STEPS`, `LOAD_FADE_STEPS`,
-`LOAD_STALE_POWER_DROP`, and the load-quality spread (`LAUNCH_SD_MISLOAD_DEG`). Only `Tap` and `Stale` had
+`LOAD_STALE_POWER_DROP`, and the load-quality spread (`LAUNCH_SD_MISLOAD_DEG`). Only `Building` and `Stale` had
 load quality below 1, and the tap now uses the unloaded launch.
 
 Methods:

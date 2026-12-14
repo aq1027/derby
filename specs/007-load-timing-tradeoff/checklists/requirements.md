@@ -42,6 +42,9 @@
 - Plan fixes (2026-12-14): FR-015 corrected (the spec 003 golden round is all unloaded, so it stays
   frozen and a loaded round is added); the tap part covers every hold shorter than the perfect part;
   FR-012a limited to a fair crush. Re-validated: 16/16 items still pass.
+- Analysis (2026-12-14): fixed US1 scenario 6 (the average crush, not every crush, beats the longest
+  perfect swing) and US2 scenario 3 (the readout after the swing names the load). Re-validated: 16/16
+  items still pass.
 - "Rule steps", "1 in 8" and "0.3 s" are game-rule quantities the player experiences, not implementation
   choices.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`.
