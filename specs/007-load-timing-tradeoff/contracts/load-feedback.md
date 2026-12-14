@@ -45,6 +45,38 @@ The stale sag is removed.
 
 The timing meter's label row reads `Load: none | tap | perfect | over | crush`.
 
+## Power column (FR-012b)
+
+Beside the timing bar, at its right end, inside the after-swing meter: a small upright column of the same
+12 segments as the load meter, filled from the bottom, with the label `PWR` beside it.
+
+```text
+  [▒]  12   over part: red (danger)
+  [▒]  11
+  [▒]  10
+  [▒]   9
+  ═══       notch (perfect/over)
+  [■]   8   perfect part: accent
+  [■]   7
+  [■]   6
+  [■]   5
+  ═══       notch (tap/perfect)
+  [■]   4   tap part: accent
+  [ ]  ...
+  [ ]   1                       PWR
+```
+
+| Load at the swing | Column |
+|-------------------|--------|
+| None (or no swing) | empty |
+| Tap | 1–4 lit, accent |
+| Perfect | 5–8 lit, accent |
+| Over, Crush | 9–12 lit: 1–8 accent, the over segments red |
+
+- Lit count is `LoadGaugeReading::after(held)` for the hold at the swing, the live meter's own reading.
+- Solid segments, no stripes: the red and the notches mark over, and the readout's `Load:` word names it.
+- It shrinks to the timing bar's height; the timing bar keeps its size. It hides with the meter.
+
 ## Callout (FR-012a)
 
 | Hit | Headline | Badge |

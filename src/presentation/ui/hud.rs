@@ -21,10 +21,10 @@ use super::roles::{
 };
 use super::{load_timing_text, outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
-    Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot,
-    RuleClock, SwingLogEntry,
+    FigureCues, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END,
+    PresentationSnapshot, RuleClock, SwingLogEntry,
 };
-use crate::game::hitting::{HitType, LoadState, PERFECT_BAND_STEPS};
+use crate::game::hitting::{HitType, LoadState, LoadTiming, PERFECT_BAND_STEPS};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, TouchZones};
@@ -525,9 +525,30 @@ pub fn callout_detail(entry: &SwingLogEntry) -> String {
     }
 }
 
-/// The badge marks a sweet spot on any fair result.
+/// The badge marks a sweet spot, which only a perfect load earns, on any fair result.
 pub fn shows_sweet_spot_badge(entry: &SwingLogEntry) -> bool {
-    entry.sweet_spot && is_fair_hit(entry)
+    entry.sweet_spot && entry.load_timing == LoadTiming::Perfect && is_fair_hit(entry)
+}
+
+/// Shown on the accent surface, in the sweet spot badge's slot, beside the headline of a fair
+/// crush (spec 007 FR-012a, research R10).
+pub const CRUSH_BADGE: &str = "CRUSHED!";
+
+/// The crush badge marks a crush on a fair result; a foul crush reads FOUL with no badge.
+pub fn shows_crush_badge(entry: &SwingLogEntry) -> bool {
+    entry.load_timing == LoadTiming::Crush && is_fair_hit(entry)
+}
+
+/// The text of the callout's badge slot, if this result shows a badge. A sweet spot needs a
+/// perfect load and a crush is an overswing, so at most one applies.
+pub fn callout_badge(entry: &SwingLogEntry) -> Option<&'static str> {
+    if shows_crush_badge(entry) {
+        Some(CRUSH_BADGE)
+    } else if shows_sweet_spot_badge(entry) {
+        Some(SWEET_SPOT_BADGE)
+    } else {
+        None
+    }
 }
 
 /// The meter's load timing, on its label row.
@@ -580,16 +601,22 @@ pub fn banner_stats(entry: &SwingLogEntry) -> String {
     }
 }
 
-/// The `SWEET SPOT` text badge, shown only for a sweet spot.
+/// The callout's badge slot: `SWEET SPOT` for a sweet spot or `CRUSHED!` for a crush, hidden
+/// otherwise ([`callout_badge`]).
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SweetSpotBadge;
+pub struct CalloutBadge;
+
+/// The text inside a [`CalloutBadge`].
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalloutBadgeText;
 
 /// The `Load: ...` text on the meter's label row.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeterLoadLabel;
 
-/// A `SWEET SPOT` badge on the accent surface; it is text, so it never relies on color.
-fn sweet_spot_badge(parent: &mut ChildSpawnerCommands, size: TypeSize) {
+/// The callout's badge on the accent surface; it is text, so it never relies on color. It is a
+/// child of the callout, so it enters and scales with it (at once with reduced motion).
+fn callout_badge_slot(parent: &mut ChildSpawnerCommands, size: TypeSize) {
     widgets::panel(
         parent,
         SurfaceRole::Accent,
@@ -601,9 +628,10 @@ fn sweet_spot_badge(parent: &mut ChildSpawnerCommands, size: TypeSize) {
             ..default()
         },
     )
-    .insert((HudElement, SweetSpotBadge))
+    .insert((HudElement, CalloutBadge))
     .with_child((
         HudElement,
+        CalloutBadgeText,
         Text::new(SWEET_SPOT_BADGE),
         TextRole::new(size, TextTone::OnAccent, FaceRole::Heading),
     ));
@@ -736,7 +764,7 @@ fn spawn_banner(commands: &mut Commands) {
                         TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
                     ));
                 });
-                sweet_spot_badge(banner, TypeSize::Title);
+                callout_badge_slot(banner, TypeSize::Title);
             });
         });
 }
@@ -772,7 +800,7 @@ fn spawn_callout(commands: &mut Commands) {
                         FaceRole::Heading,
                     ),
                 ));
-                sweet_spot_badge(callout, TypeSize::Body);
+                callout_badge_slot(callout, TypeSize::Body);
                 callout.spawn((
                     HudElement,
                     CalloutField::Detail,
@@ -880,61 +908,76 @@ fn spawn_meter(commands: &mut Commands) {
                 SurfaceRole::Surface,
                 SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
                 Node {
-                    flex_direction: FlexDirection::Column,
+                    flex_direction: FlexDirection::Row,
                     width: Val::Percent(zones::METER_MAX_WIDTH),
                     ..default()
                 },
             )
             .insert(HudElement)
-            .with_children(|meter| {
-                // Side padding leaves room for markers pinned outside the window.
+            .with_children(|row| {
                 widgets::panel(
-                    meter,
+                    row,
                     SurfaceRole::Clear,
-                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
-                    Node::default(),
-                )
-                .insert(HudElement)
-                .with_children(|wrapper| {
-                    meter_track(wrapper, HudElement, MeterMarker);
-                });
-                widgets::panel(
-                    meter,
-                    SurfaceRole::Clear,
-                    SpacingRole::gap(SpaceSize::Sm),
+                    SpacingRole::gap(SpaceSize::Xs),
                     Node {
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        align_items: AlignItems::Baseline,
+                        flex_direction: FlexDirection::Column,
+                        flex_grow: 1.0,
                         ..default()
                     },
                 )
                 .insert(HudElement)
-                .with_children(|labels| {
-                    let caption = TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body);
-                    labels.spawn((HudElement, Text::new("EARLY"), caption));
+                .with_children(|meter| {
+                    // Side padding leaves room for markers pinned outside the window.
                     widgets::panel(
-                        labels,
+                        meter,
                         SurfaceRole::Clear,
-                        SpacingRole::gap(SpaceSize::Md),
+                        SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
+                        Node::default(),
+                    )
+                    .insert(HudElement)
+                    .with_children(|wrapper| {
+                        meter_track(wrapper, HudElement, MeterMarker);
+                    });
+                    widgets::panel(
+                        meter,
+                        SurfaceRole::Clear,
+                        SpacingRole::gap(SpaceSize::Sm),
                         Node {
                             flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Baseline,
                             ..default()
                         },
                     )
                     .insert(HudElement)
-                    .with_children(|center| {
-                        center.spawn((
-                            HudElement,
-                            MeterLabel,
-                            Text::new(""),
-                            TextRole::body(TextTone::Muted),
-                        ));
-                        center.spawn((HudElement, MeterLoadLabel, Text::new(""), caption));
+                    .with_children(|labels| {
+                        let caption =
+                            TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body);
+                        labels.spawn((HudElement, Text::new("EARLY"), caption));
+                        widgets::panel(
+                            labels,
+                            SurfaceRole::Clear,
+                            SpacingRole::gap(SpaceSize::Md),
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Baseline,
+                                ..default()
+                            },
+                        )
+                        .insert(HudElement)
+                        .with_children(|center| {
+                            center.spawn((
+                                HudElement,
+                                MeterLabel,
+                                Text::new(""),
+                                TextRole::body(TextTone::Muted),
+                            ));
+                            center.spawn((HudElement, MeterLoadLabel, Text::new(""), caption));
+                        });
+                        labels.spawn((HudElement, Text::new("LATE"), caption));
                     });
-                    labels.spawn((HudElement, Text::new("LATE"), caption));
                 });
+                power_column(row);
             });
         });
 }
@@ -976,7 +1019,18 @@ type MeterLabelQuery<'w, 's> = Query<
 type MarkerQuery<'w, 's> =
     Query<'w, 's, (&'static mut Node, &'static mut MarkerRole), With<MeterMarker>>;
 type BadgeQuery<'w, 's> =
-    Query<'w, 's, &'static mut Node, (With<SweetSpotBadge>, Without<MeterMarker>)>;
+    Query<'w, 's, &'static mut Node, (With<CalloutBadge>, Without<MeterMarker>)>;
+type BadgeTextQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<CalloutBadgeText>,
+        Without<CalloutField>,
+        Without<MeterLabel>,
+        Without<MeterLoadLabel>,
+    ),
+>;
 type LoadLabelQuery<'w, 's> = Query<
     'w,
     's,
@@ -1002,7 +1056,10 @@ pub fn update_result_feedback(
     mut labels: MeterLabelQuery,
     mut markers: MarkerQuery,
     mut badges: BadgeQuery,
+    mut badge_texts: BadgeTextQuery,
     mut load_labels: LoadLabelQuery,
+    cues: Res<FigureCues>,
+    mut power: Query<(&PowerSegment, &mut SurfaceRole)>,
 ) {
     let shown = shows_result_feedback(initialization.state(), &snapshot);
     let prefers_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
@@ -1022,6 +1079,12 @@ pub fn update_result_feedback(
     let Some(entry) = snapshot.last_result.filter(|_| shown) else {
         return;
     };
+    // Where the load meter stood at the swing; empty with no load or no swing.
+    let held = cues.contact.map_or(0, |cue| cue.load_held);
+    let power_reading = LoadGaugeReading::after(held);
+    for (segment, mut role) in &mut power {
+        role.set_if_neq(power_segment_surface(power_reading, segment.0));
+    }
     if !(snapshot.is_changed() || initialization.is_changed()) {
         return;
     }
@@ -1051,14 +1114,22 @@ pub fn update_result_feedback(
             role.tone = tone;
         }
     }
-    let badge = if shows_sweet_spot_badge(&entry) {
+    let badge = callout_badge(&entry);
+    let display = if badge.is_some() {
         Display::Flex
     } else {
         Display::None
     };
     for mut node in &mut badges {
-        if node.display != badge {
-            node.display = badge;
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    if let Some(badge) = badge {
+        for mut text in &mut badge_texts {
+            if text.0 != badge {
+                text.0 = badge.to_owned();
+            }
         }
     }
     let load = meter_load_label(&entry);
@@ -1174,6 +1245,112 @@ impl LoadGaugeReading {
         }
     }
 }
+
+/// The PWR column after the swing (spec 007 FR-012b).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerColumn;
+
+/// One PWR column segment, numbered from the bottom.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerSegment(pub usize);
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerNotch;
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PowerLabel;
+
+/// Surface for PWR segment `index` (from 0, the bottom): solid accent through the perfect part,
+/// red in the over part, as if maxed out. No stripes: the notches and the readout's load word
+/// mark over without color.
+pub fn power_segment_surface(reading: LoadGaugeReading, index: usize) -> SurfaceRole {
+    if index >= reading.lit {
+        SurfaceRole::Track
+    } else if index >= 2 * LOAD_PART_SEGMENTS {
+        SurfaceRole::Danger
+    } else {
+        SurfaceRole::Accent
+    }
+}
+
+/// Width of a PWR segment and of its notches, in logical pixels (`UiScale` scales them).
+const POWER_SEGMENT_WIDTH_PX: f32 = 10.0;
+const POWER_NOTCH_WIDTH_PX: f32 = 16.0;
+const POWER_NOTCH_HEIGHT_PX: f32 = 2.0;
+/// Space between PWR segments; the segments share the rest of the timing meter's height.
+const POWER_GAP_PX: f32 = 1.0;
+
+/// The PWR column beside the timing bar: the load gauge's 12 segments upright, filled from the
+/// bottom, with notches between the parts. It stretches to the meter's height, so the timing
+/// bar keeps its size.
+fn power_column(parent: &mut ChildSpawnerCommands) {
+    widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+    )
+    .insert((HudElement, PowerColumn))
+    .with_children(|column| {
+        column
+            .spawn((
+                HudElement,
+                Node {
+                    flex_direction: FlexDirection::ColumnReverse,
+                    align_items: AlignItems::Center,
+                    align_self: AlignSelf::Stretch,
+                    row_gap: Val::Px(POWER_GAP_PX),
+                    ..default()
+                },
+            ))
+            .with_children(|stack| {
+                for index in 0..zones::LOAD_GAUGE_SEGMENTS {
+                    if index > 0 && index % LOAD_PART_SEGMENTS == 0 {
+                        stack.spawn((
+                            HudElement,
+                            PowerNotch,
+                            SurfaceRole::Accent,
+                            Node {
+                                width: Val::Px(POWER_NOTCH_WIDTH_PX),
+                                height: Val::Px(POWER_NOTCH_HEIGHT_PX),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor::default(),
+                            BorderColor::default(),
+                        ));
+                    }
+                    stack.spawn((
+                        HudElement,
+                        PowerSegment(index),
+                        SurfaceRole::Track,
+                        Node {
+                            width: Val::Px(POWER_SEGMENT_WIDTH_PX),
+                            min_height: Val::Px(1.0),
+                            flex_grow: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            ..default()
+                        },
+                        BackgroundColor::default(),
+                        BorderColor::default(),
+                    ));
+                }
+            });
+        column.spawn((
+            HudElement,
+            PowerLabel,
+            Text::new(POWER_LABEL),
+            TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Heading),
+        ));
+    });
+}
+
+/// The PWR column's label: higher is more power.
+pub const POWER_LABEL: &str = "PWR";
 
 /// The gauge shows only while a load is held, before the swing resolves.
 pub fn shows_load_gauge(state: RoundState, load_started_step: Option<u64>) -> bool {
@@ -1876,7 +2053,8 @@ mod tests {
     // --- Spec 003 US4: callout, badge, and meter load label (T045) ------------------------
 
     use super::{
-        SWEET_SPOT_BADGE, banner_direction, banner_stats, meter_load_label, shows_sweet_spot_badge,
+        CRUSH_BADGE, SWEET_SPOT_BADGE, banner_direction, banner_stats, callout_badge,
+        meter_load_label, shows_crush_badge, shows_sweet_spot_badge,
     };
     use crate::game::hitting::{FieldZone, HitType};
 
@@ -1995,6 +2173,72 @@ mod tests {
     }
 
     #[test]
+    fn the_crushed_badge_marks_a_fair_crush_in_the_sweet_spot_slot() {
+        assert_eq!(CRUSH_BADGE, "CRUSHED!");
+        let crush = SwingLogEntry {
+            load_timing: LoadTiming::Crush,
+            ..fair(HitType::FlyBall, FieldZone::Center, 455, 120)
+        };
+        assert!(shows_crush_badge(&crush));
+        assert_eq!(callout_badge(&crush), Some(CRUSH_BADGE));
+        let homer = SwingLogEntry {
+            outcome: Outcome::HomeRun,
+            ..crush
+        };
+        assert!(shows_crush_badge(&homer));
+        assert_eq!(callout_headline(&homer), "HOME RUN!", "headline as usual");
+
+        let foul = SwingLogEntry {
+            outcome: Outcome::Foul,
+            zone: None,
+            ..crush
+        };
+        assert!(!shows_crush_badge(&foul), "a foul crush has no badge");
+        assert_eq!(callout_headline(&foul), "FOUL");
+        assert_eq!(callout_badge(&foul), None);
+
+        let sweet = SwingLogEntry {
+            sweet_spot: true,
+            load_timing: LoadTiming::Perfect,
+            ..crush
+        };
+        assert_eq!(callout_badge(&sweet), Some(SWEET_SPOT_BADGE));
+
+        // Never both badges, for any load, mark and outcome.
+        for load in [
+            LoadTiming::None,
+            LoadTiming::Tap,
+            LoadTiming::Perfect,
+            LoadTiming::Over,
+            LoadTiming::Crush,
+        ] {
+            for sweet_spot in [false, true] {
+                for outcome in [
+                    Outcome::InPlay,
+                    Outcome::HomeRun,
+                    Outcome::Foul,
+                    Outcome::Miss,
+                ] {
+                    let entry = SwingLogEntry {
+                        load_timing: load,
+                        sweet_spot,
+                        outcome,
+                        ..crush
+                    };
+                    let crushed = shows_crush_badge(&entry);
+                    assert_eq!(
+                        crushed,
+                        load == LoadTiming::Crush
+                            && matches!(outcome, Outcome::InPlay | Outcome::HomeRun),
+                        "{entry:?}"
+                    );
+                    assert!(!(crushed && shows_sweet_spot_badge(&entry)), "{entry:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_meter_label_row_names_the_load_timing() {
         for (load, text) in [
             (LoadTiming::None, "Load: none"),
@@ -2081,6 +2325,11 @@ mod tests {
 
     /// Plays to the ideal moment of the first pitch and swings.
     fn swing_ideal(app: &mut App) {
+        swing_ideal_loaded(app, None);
+    }
+
+    /// Plays to the ideal moment of the first pitch and swings, with the load held `held` steps.
+    fn swing_ideal_loaded(app: &mut App, held: Option<u64>) {
         assert_eq!(state(app), RoundState::Ready);
         assert_eq!(feedback_visible(app), (false, false), "nothing in Ready");
         for _ in 0..READY_DWELL_STEPS {
@@ -2095,7 +2344,7 @@ mod tests {
         let fixed_step = app.world().resource::<RuleClock>().step();
         app.world_mut().write_message(SwingRequested {
             fixed_step,
-            load_started_step: None,
+            load_started_step: held.map(|held| fixed_step - held),
         });
         app.update();
         assert_eq!(state(app), RoundState::Result);
@@ -2128,7 +2377,7 @@ mod tests {
             .clone();
         assert_eq!(load, "Load: none", "an unloaded swing");
         let badges: Vec<_> = world
-            .query_filtered::<&Node, With<super::SweetSpotBadge>>()
+            .query_filtered::<&Node, With<super::CalloutBadge>>()
             .iter(world)
             .map(|node| node.display)
             .collect();
@@ -2424,26 +2673,31 @@ mod tests {
         );
     }
 
-    /// How many segments come before each notch in the gauge's track, in track order.
-    fn notch_positions(app: &mut App) -> Vec<usize> {
+    /// How many `S` segments come before each `N` notch in their shared track, in track order.
+    fn marks_after<S: Component, N: Component>(app: &mut App) -> Vec<usize> {
         let world = app.world_mut();
-        let notch = world
-            .query_filtered::<&ChildOf, With<LoadGaugeNotch>>()
+        let track = world
+            .query_filtered::<&ChildOf, With<N>>()
             .iter(world)
             .next()
             .expect("a notch")
             .parent();
-        let children: Vec<Entity> = world.get::<Children>(notch).unwrap().to_vec();
+        let children: Vec<Entity> = world.get::<Children>(track).unwrap().to_vec();
         let mut positions = Vec::new();
         let mut segments = 0;
         for child in children {
-            if world.get::<LoadGaugeSegment>(child).is_some() {
+            if world.get::<S>(child).is_some() {
                 segments += 1;
-            } else if world.get::<LoadGaugeNotch>(child).is_some() {
+            } else if world.get::<N>(child).is_some() {
                 positions.push(segments);
             }
         }
         positions
+    }
+
+    /// How many segments come before each notch in the gauge's track, in track order.
+    fn notch_positions(app: &mut App) -> Vec<usize> {
+        marks_after::<LoadGaugeSegment, LoadGaugeNotch>(app)
     }
 
     fn lit_segments(app: &mut App) -> usize {
@@ -2501,6 +2755,88 @@ mod tests {
             .take_for_swing();
         app.update();
         assert!(!visible::<LoadGaugeRoot>(&mut app));
+    }
+
+    // --- Spec 007 Phase 5b: the PWR column after the swing (T035) --------------------------
+
+    use super::{PowerLabel, PowerNotch, PowerSegment, power_segment_surface};
+
+    #[test]
+    fn the_power_column_is_accent_up_to_perfect_and_red_above() {
+        for held in 0..=200 {
+            let reading = gauge(held);
+            for index in 0..SEGMENTS {
+                let segment = index + 1;
+                let expected = if segment > reading.lit {
+                    SurfaceRole::Track
+                } else if segment <= 8 {
+                    SurfaceRole::Accent
+                } else {
+                    SurfaceRole::Danger
+                };
+                assert_eq!(
+                    power_segment_surface(reading, index),
+                    expected,
+                    "held {held}, segment {segment}"
+                );
+            }
+        }
+        let column = |held| -> Vec<_> {
+            (0..SEGMENTS)
+                .map(|index| power_segment_surface(gauge(held), index))
+                .collect()
+        };
+        let (accent, red, track) = (SurfaceRole::Accent, SurfaceRole::Danger, SurfaceRole::Track);
+        assert_eq!(column(0), vec![track; SEGMENTS], "no load, empty");
+        let mut maxed = vec![accent; 8];
+        maxed.extend([red; 4]);
+        assert_eq!(column(500), maxed, "solid, no stripes");
+    }
+
+    /// Lit power segments after the last swing: (accent, red).
+    fn power_lit(app: &mut App) -> (usize, usize) {
+        let world = app.world_mut();
+        let roles: Vec<SurfaceRole> = world
+            .query_filtered::<&SurfaceRole, With<PowerSegment>>()
+            .iter(world)
+            .copied()
+            .collect();
+        assert_eq!(roles.len(), SEGMENTS);
+        let count = |role| roles.iter().filter(|r| **r == role).count();
+        (count(SurfaceRole::Accent), count(SurfaceRole::Danger))
+    }
+
+    #[test]
+    fn the_meter_shows_the_power_at_the_swing_in_its_pwr_column() {
+        let mut app = ui_app();
+        swing_ideal_loaded(&mut app, Some(50));
+        assert!(visible::<MeterRoot>(&mut app));
+        assert_eq!(
+            marks_after::<PowerSegment, PowerNotch>(&mut app),
+            [4, 8],
+            "notches after segments 4 and 8, from the bottom"
+        );
+        let world = app.world_mut();
+        let label = world
+            .query_filtered::<&Text, With<PowerLabel>>()
+            .single(world)
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(label, "PWR");
+        assert_eq!(power_lit(&mut app), (gauge(50).lit, 0), "a perfect load");
+
+        let mut app = ui_app();
+        swing_ideal_loaded(&mut app, Some(100));
+        assert_eq!(power_lit(&mut app), (8, gauge(100).lit - 8), "into the red");
+
+        let mut app = ui_app();
+        swing_ideal_loaded(&mut app, Some(20));
+        assert_eq!(power_lit(&mut app), (gauge(20).lit, 0), "a tap");
+
+        let mut app = ui_app();
+        swing_ideal(&mut app);
+        assert_eq!(power_lit(&mut app), (0, 0), "no load, empty");
     }
 
     #[test]

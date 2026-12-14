@@ -636,6 +636,7 @@ mod tests {
             meet_step: 500,
             point: PITCH_CONTACT_POSITION,
             kind: ContactKind::Contact,
+            load_held: 0,
         };
 
         // Mid-follow, the view is the plate view's pose for that step.

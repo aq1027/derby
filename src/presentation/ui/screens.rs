@@ -19,6 +19,7 @@ use super::{
 use bevy::window::PrimaryWindow;
 
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
+use crate::game::hitting::LoadTiming;
 use crate::platform::persistence::{PlayerSettings, StorageStatus, TouchZones};
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
@@ -297,10 +298,11 @@ fn hit_cell(entry: &SwingLogEntry) -> &'static str {
     }
 }
 
-/// The Load column: how the load was timed, with `Perfect*` for a sweet spot.
+/// The Load column: how the load was timed, with `Perfect*` for a sweet spot, which only a
+/// perfect load earns (spec 007 FR-012).
 fn load_cell(entry: &SwingLogEntry) -> String {
     let load = load_timing_text(entry.load_timing);
-    if entry.sweet_spot {
+    if entry.sweet_spot && entry.load_timing == LoadTiming::Perfect {
         format!("{load}{SWEET_SPOT_MARK}")
     } else {
         load.to_owned()
@@ -1350,6 +1352,19 @@ mod tests {
         let cells = row(sweet_spot);
         assert_eq!(cells[2], "Home run");
         assert_eq!(cells[4], "Perfect*", "a sweet spot is marked");
+        // Only a perfect swing earns the mark (FR-012); every other kind reads as its word.
+        for (load, text) in [
+            (LoadTiming::None, "None"),
+            (LoadTiming::Tap, "Tap"),
+            (LoadTiming::Over, "Over"),
+            (LoadTiming::Crush, "Crush"),
+        ] {
+            let marked = SwingLogEntry {
+                load_timing: load,
+                ..sweet_spot
+            };
+            assert_eq!(row(marked)[4], text, "{load:?}");
+        }
 
         let foul = SwingLogEntry {
             zone: None,

@@ -3231,6 +3231,7 @@ mod tests {
                 meet_step: press,
                 point: pitched_ball(PITCH_IDEAL_CONTACT_STEP),
                 kind: ContactKind::Contact,
+                load_held: 0,
             }),
         }
     }

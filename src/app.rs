@@ -210,6 +210,9 @@ pub struct ContactCue {
     /// Where the bat meets the ball: the pitch's position at `meet_step`.
     pub point: Vec3,
     pub kind: ContactKind,
+    /// Rule steps the load was held at the press; 0 with no load, or one started after the
+    /// press. It feeds the after-swing PWR column (spec 007 FR-012b) and stays out of the log.
+    pub load_held: u64,
 }
 
 /// The pitch's step (after launch) at which a swing at `contact_step` meets the ball: the same
@@ -1054,6 +1057,9 @@ fn resolve_swing_requests(
             meet_step: swing.fixed_step + (meet - contact_step),
             point: pitch.position_at(meet),
             kind,
+            load_held: swing
+                .valid_load_start()
+                .map_or(0, |started| swing.fixed_step - started),
         };
         if record_result(
             &mut session,
@@ -1755,6 +1761,7 @@ mod tests {
                 meet_step: swing_step + (meet - contact_step),
                 point: pitch.position_at(meet),
                 kind: ContactKind::Contact,
+                load_held: 0,
             };
             assert_eq!(
                 cues(&app).contact,
@@ -1897,6 +1904,32 @@ mod tests {
         );
     }
 
+    /// The contact cue's `load_held` for an ideal-step swing with the load started `before`
+    /// steps before the swing (negative is after it), or with no load.
+    fn load_held_for(before: Option<i64>) -> u64 {
+        let mut app = started_app();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        let contact = step(&app) + PITCH_IDEAL_CONTACT_STEP;
+        while step(&app) < contact {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: contact,
+            load_started_step: before.map(|before| (contact as i64 - before) as u64),
+        });
+        app.update();
+        cues(&app).contact.expect("the swing resolved").load_held
+    }
+
+    #[test]
+    fn the_contact_cue_records_how_long_the_load_was_held() {
+        assert_eq!(load_held_for(Some(50)), 50, "a perfect load");
+        assert_eq!(load_held_for(Some(100)), 100, "an overswing");
+        assert_eq!(load_held_for(Some(0)), 0, "pressed with the swing");
+        assert_eq!(load_held_for(None), 0, "no load");
+        assert_eq!(load_held_for(Some(-3)), 0, "a load started after the swing");
+    }
+
     #[test]
     fn a_swung_miss_carries_the_pitch_on_into_the_glove_and_holds_it() {
         let mut app = started_app();
@@ -1910,6 +1943,7 @@ mod tests {
                 meet_step: swing_step,
                 point: pitch.position_at(contact_step),
                 kind: ContactKind::Miss,
+                load_held: 0,
             })
         );
         assert_eq!(state(&app), RoundState::Result);

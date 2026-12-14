@@ -35,6 +35,10 @@ choice." (owner, 2026-12-13)
 - Q: Should a load button already held down before the next pitch is ready still not count? → A: Keep the
   rule for every input: the player presses the load fresh once the pitch is ready (the windup counts).
   This stops a resting thumb or a held Shift from loading every pitch by accident and overswinging.
+- Q: After the swing, how does the player see how far the load got, without watching the meter mid-swing?
+  → A: A small upright power column beside the timing bar, labeled PWR: the higher it is filled, the
+  more power. It shows where the load meter was at the swing, with the tap and perfect parts in the
+  accent color and the over part in red, as if maxed out.
 
 ## Background: the load today
 
@@ -140,6 +144,9 @@ per-swing readout name each one correctly, including a perfect swing and, by a f
    callout, and when the results show, its Load reads Crush.
 4. **Given** a phone held sideways, **When** the results show, **Then** the new words fit their column
    without overlapping the next one.
+5. **Given** a swing with a load held, **When** the hit resolves, **Then** a PWR column beside the timing bar
+   shows where the load meter was at the swing: low for a tap, between the notches for a perfect load,
+   and into the red over part for an overswing; an unloaded swing shows it empty.
 
 ---
 
@@ -195,6 +202,11 @@ per-swing readout name each one correctly, including a perfect swing and, by a f
 - **FR-012a**: A fair crush MUST show a "CRUSHED!" callout with the hit's result callout, in every theme
   and with reduced motion (where it appears without its entrance animation). A crush hit foul reads FOUL,
   and the results still name it Crush. It uses the existing hit sounds.
+- **FR-012b**: After each swing, the per-swing readout MUST show a power column beside the timing bar,
+  labeled PWR, filled from the bottom to where the load meter stood at the swing (empty with no load).
+  It MUST mark the tap/perfect and perfect/over boundaries with notches and show the over part in red,
+  in every theme and interface size. Without color it reads by its fill height against the notches and
+  by the readout's load word.
 - **FR-013**: The load controls MUST stay as they are: Shift or the right mouse button on a computer, the
   load half of the screen on touch.
 - **FR-014**: Scoring MUST stay unchanged: points still come from the hit's result and distance.

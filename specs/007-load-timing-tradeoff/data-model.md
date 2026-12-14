@@ -79,6 +79,14 @@ Gains `crush: bool` beside `sweet_spot` (at most one is true). `Launch::NONE.cru
 - `shows_crush_badge(entry)` is true for `entry.load_timing == Crush` on a fair hit. It uses the sweet
   spot badge's slot; the two are never true together.
 
+## Power column (presentation, new; FR-012b)
+
+- `ContactCue.load_held: u64` (`src/app.rs`): rule steps the load was held at the press, `0` with no load
+  (or a load started after the swing). Set by the rules with the contact cue, so it stays out of the
+  swing log and the golden log hashes are unchanged.
+- `SurfaceRole::Danger`: the palette's `danger` color, for lit over segments.
+- `power_segment_surface(reading, index)`: `Track` if unlit; lit segments 1–8 `Accent`, 9–12 `Danger`.
+
 ## Tuning constants (new or changed; all in `src/game/hitting.rs`)
 
 | Constant | Value | Research |
