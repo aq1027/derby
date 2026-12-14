@@ -30,10 +30,16 @@ cargo check --target wasm32-unknown-unknown
 Expected: the checks in [contracts/touch-input.md](contracts/touch-input.md) and
 [contracts/touch-ui.md](contracts/touch-ui.md) pass; every existing test passes unchanged.
 
+**Recorded (T047, 2026-12-13, commit 96fd17f)**: `cargo fmt --check` clean; `cargo clippy --all-targets
+-- -D warnings` no warnings; `cargo test` 419 passed, 1 ignored (402 lib + 17 `round_flow`; baseline
+321); `cargo check --target wasm32-unknown-unknown` clean.
+
 ## Theme Audit
 
 Unchanged from spec 002: the grep in
 [spec 002's quickstart](../002-unified-game-ui/quickstart.md#theme-audit-sc-001) must print nothing.
+
+**Recorded (T046, 2026-12-13, commit 96fd17f)**: no output; nothing to fix.
 
 ## Reaching the game from a phone (research R11)
 
@@ -104,3 +110,17 @@ trunk build --release
 
 Compare `dist/*.wasm` against 9,345,597 bytes: growth must be at most 186,912 bytes. Audio is
 unchanged.
+
+**Recorded (T048, 2026-12-13, commit 96fd17f, trunk 0.22.2 as in CI)**:
+
+| Measure | Baseline (`97c6c65`) | `main` rebuilt here (`fbb1046`) | This branch | Growth vs baseline |
+|---------|----------------------|---------------------------------|-------------|--------------------|
+| Release `.wasm` (`dist/*_bg.wasm`, gzip) | 9,345,597 bytes | 9,347,984 bytes | 9,386,951 bytes | +41,354 bytes |
+| Release `.wasm` unpacked | | 29,250,833 bytes | 29,394,255 bytes | |
+| Audio (`dist/assets/audio/*.wav`) | 109,188 bytes | 109,188 bytes | 109,188 bytes | 0 |
+
+Growth is 41,354 bytes (0.44% of the baseline), within the 186,912-byte budget (+38,967 against
+`main` rebuilt here). Note: with trunk 0.22, `data-compression-algorithm="gzip"` in `web/index.html`
+makes `dist/*_bg.wasm` a gzip file that the loader unpacks in the browser, so every recorded `.wasm`
+size here and in earlier specs is the gzipped size. Trunk 0.21 ignores that attribute and writes the
+raw ~29 MB wasm, which is not comparable; build with trunk 0.22.2 as CI does.
