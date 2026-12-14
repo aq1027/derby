@@ -98,13 +98,13 @@ theme.
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T022 [P] [US2] In `src/presentation/ui/hud.rs`, test `LoadGaugeReading::after` at holds 0, 1, 41, 42, 83, 84, 115, 116 and 500: phase and lit count per data-model.md `Load meter reading`. The meter's phase equals the phase of `LoadState::from_held` at every hold from 1 to 200 (at 0 the rules say None and the meter shows an empty Tap), and stripes appear only in the over part
-- [ ] T023 [P] [US2] In `src/presentation/ui/hud.rs`, add an app test: with a load held, the gauge shows two notches, after segments 4 and 8, and its label reads TAP, then PERFECT, then OVER as the rule clock advances
+- [X] T022 [P] [US2] In `src/presentation/ui/hud.rs`, test `LoadGaugeReading::after` at holds 0, 1, 41, 42, 83, 84, 115, 116 and 500: phase and lit count per data-model.md `Load meter reading`. The meter's phase equals the phase of `LoadState::from_held` at every hold from 1 to 200 (at 0 the rules say None and the meter shows an empty Tap), and stripes appear only in the over part
+- [X] T023 [P] [US2] In `src/presentation/ui/hud.rs`, add an app test: with a load held, the gauge shows two notches, after segments 4 and 8, and its label reads TAP, then PERFECT, then OVER as the rule clock advances
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Add `LOAD_METER_SPAN_STEPS = 126` beside `LOAD_GAUGE_SEGMENTS` in the `zones` module of `src/presentation/theme.rs`. Rewrite `LoadGaugeReading::after` and `segment_surface` in `src/presentation/ui/hud.rs` to the lit rule and over-only stripes in data-model.md `Load meter reading`
-- [ ] T025 [US2] Spawn two always-shown `LoadGaugeNotch` markers in `src/presentation/ui/hud.rs`, after segments 4 and 8, replacing the single FULL notch and `shows_notch`. Check that they read in every theme and interface size (contracts/load-feedback.md `Load meter`)
+- [X] T024 [US2] Add `LOAD_METER_SPAN_STEPS = 126` beside `LOAD_GAUGE_SEGMENTS` in the `zones` module of `src/presentation/theme.rs`. Rewrite `LoadGaugeReading::after` and `segment_surface` in `src/presentation/ui/hud.rs` to the lit rule and over-only stripes in data-model.md `Load meter reading`
+- [X] T025 [US2] Spawn two always-shown `LoadGaugeNotch` markers in `src/presentation/ui/hud.rs`, after segments 4 and 8, replacing the single FULL notch and `shows_notch`. Check that they read in every theme and interface size (contracts/load-feedback.md `Load meter`)
 
 **Checkpoint**: US1 and US2 both work; the player can see the perfect part coming.
 
