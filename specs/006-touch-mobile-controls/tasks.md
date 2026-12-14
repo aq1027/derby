@@ -158,7 +158,8 @@ compact Settings and Paused screens.
 
 **Independent Test**: quickstart step 9.
 
-- [ ] T042 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
+- [X] T042 [US5] Confirm `web/service-worker.js` still precaches every file the shell needs after T018 (no new assets or files are expected) and that the shell's inline scripts run offline
+  - Done 2026-12-13 by reading the code: spec 006 changed only `web/index.html` (viewport, inline audio-resume script, CSS) and `web/manifest.webmanifest`, both already precached (`./` and `./manifest.webmanifest`); no new files. The new inline script and CSS live in the cached shell and fetch nothing, so they run offline. The real offline run is still T044.
 - [X] T043 [US5] Owner task: create a GitHub repository, add it as the `origin` remote, push `main`, and turn on GitHub Pages for the existing `.github/workflows/deploy-pages.yml`; record the site URL in `specs/006-touch-mobile-controls/quickstart.md`. Needed for iPhone and iPad install (T044) and the Safari checks (T050)
 - [ ] T044 [US5] Run quickstart step 9 on Android through `chrome://inspect` port forwarding (and on iOS from the published site when it exists), and record it in `tests/browser-smoke.md`
 
@@ -168,10 +169,10 @@ compact Settings and Paused screens.
 
 ## Phase 8: Polish and Cross-Cutting Concerns
 
-- [ ] T045 [P] Teach the perf script touch: a touch `pointerdown` in the swing half (from `touch_zones` in `derby.settings`) counts as a swing input labelled "touch", one in the load half does not; read `touch_zones`; bump `SCRIPT_VERSION` to "spec 006"; add bookmarklet build instructions in a comment, in `tests/t062-perf-console.js`
-- [ ] T046 [P] Run the theme audit from spec 002's quickstart and fix anything it prints (record in `specs/006-touch-mobile-controls/quickstart.md`)
-- [ ] T047 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo check --target wasm32-unknown-unknown`; record the counts in `specs/006-touch-mobile-controls/quickstart.md`
-- [ ] T048 Run `trunk build --release` and record the `.wasm` and audio sizes against the 186,912-byte budget (SC-008) in `specs/006-touch-mobile-controls/quickstart.md`
+- [X] T045 [P] Teach the perf script touch: a touch `pointerdown` in the swing half (from `touch_zones` in `derby.settings`) counts as a swing input labelled "touch", one in the load half does not; read `touch_zones`; bump `SCRIPT_VERSION` to "spec 006"; add bookmarklet build instructions in a comment, in `tests/t062-perf-console.js`
+- [X] T046 [P] Run the theme audit from spec 002's quickstart and fix anything it prints (record in `specs/006-touch-mobile-controls/quickstart.md`)
+- [X] T047 Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `cargo check --target wasm32-unknown-unknown`; record the counts in `specs/006-touch-mobile-controls/quickstart.md`
+- [X] T048 Run `trunk build --release` and record the `.wasm` and audio sizes against the 186,912-byte budget (SC-008) in `specs/006-touch-mobile-controls/quickstart.md`
 - [ ] T049 Run quickstart step 1 (desktop regression in Chrome, Firefox, and Edge) and record it in `tests/browser-smoke.md`
 - [ ] T050 Run quickstart steps 7 (full layout matrix: every theme and interface size at 740x360, 844x390, and 1024x768) and 8 (iPhone and iPad in Safari), and record them in `tests/browser-smoke.md`
 - [ ] T051 Run quickstart step 10 (perf on each test device) and record the reports in `tests/browser-smoke.md`
