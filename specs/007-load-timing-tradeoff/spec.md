@@ -86,7 +86,7 @@ about 1 in 8 crushes.
 5. **Given** an overswing with good swing timing, **When** the hit resolves, **Then** it leaves the bat
    at least as hard as a perfect-load hit, and most such hits are grounders, choppers or pop flies.
 6. **Given** many well-timed overswings, **When** the results are counted, **Then** about 1 in 8 is a
-   crush that travels farther than any perfect swing can.
+   crush, and the average crush travels farther than the longest perfect swing.
 7. **Given** an overswing with poor swing timing (outside the good-contact window), **When** the hit
    resolves, **Then** it is never a crush.
 8. **Given** an unloaded swing, **When** it resolves, **Then** the result is exactly what it is today for
@@ -114,8 +114,8 @@ in grayscale, and on a phone.
    steadily and shows TAP, then PERFECT, then OVER as the hold crosses each part.
 2. **Given** the meter is showing, **When** the screen is viewed without color, **Then** the three parts
    and the current part can still be told apart.
-3. **Given** the load is released or the swing goes off, **When** the next frame draws, **Then** the
-   meter shows how the load was timed, as it does today after a swing.
+3. **Given** a load is held, **When** the swing goes off, **Then** the meter hides and the readout after
+   the swing names the load kind (none, tap, perfect, over or crush), as it does today after a swing.
 
 ---
 

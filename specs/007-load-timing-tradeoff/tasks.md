@@ -30,7 +30,7 @@ foundational rename.
 **Purpose**: Pin today's results before any rule changes, so FR-005 and FR-009 can be proven
 afterwards.
 
-- [ ] T001 Add the pinning test `unloaded_and_full_load_results_are_pinned` to `src/game/hitting.rs`. It resolves 31 offsets (−15 to +15) × 50 seeds with no load, and again with a load held exactly 60 steps (today's `Full`), then hashes each `SwingResult`'s launch, distance, points and timing class with FNV-1a, as `tests/round_flow.rs` does. Run it on the unchanged code and record the two hashes as constants. It must pass now (research R5, contracts/load-model.md `Unloaded unchanged`, `Perfect unchanged`)
+- [ ] T001 Add the pinning test `unloaded_and_full_load_results_are_pinned` to `src/game/hitting.rs`. It resolves 31 offsets (−15 to +15) × 50 seeds with no load, and again with a load held exactly 60 steps (today's `Full`), then hashes each `SwingResult`'s launch, distance, points and timing class with FNV-1a, as `tests/round_flow.rs` does. Hash the launch field by field (spray, angle, exit speed, both spins by `to_bits`, and the sweet-spot flag), not its `{:?}` text, so T006's new `crush` field cannot change the hash. Run it on the unchanged code and record the two hashes as constants. It must pass now (research R5, contracts/load-model.md `Unloaded unchanged`, `Perfect unchanged`)
 - [ ] T002 [P] Re-check the baseline in `specs/007-load-timing-tradeoff/quickstart.md`: the release `.wasm` size from `trunk build --release` and the `cargo test` counts on this branch. Correct the table if they differ
 
 **Checkpoint**: two pinned hashes, one for no load and one for today's full load, taken from the unchanged code.
@@ -82,7 +82,7 @@ kind, and a round played with each kind shows the expected hits.
 - [ ] T018 [US1] Implement the tap in `src/game/hitting.rs`: exit speed with `LOAD_POWER_GAIN × TAP_POWER`, launch via the unloaded formula (including the unloaded perfect-band path), never a sweet spot (research R2; data-model.md `Tuning constants` `TAP_POWER`, `TAP_EXTRA_IDEAL_STEPS`)
 - [ ] T019 [US1] Implement the overswing in `src/game/hitting.rs`. Draw the crush roll first. Exit speed uses the sweet-spot draw in the ideal band and the full-load formula outside it. The angle is low or high by the sign of `z`, with `spread = (OVER_SD_DEG + OVER_MISHIT_DEG × miss) × |z|` (research R3; data-model.md `Tuning constants` `OVER_LOW_DEG`, `OVER_HIGH_DEG`, `OVER_SD_DEG`, `OVER_MISHIT_DEG`)
 - [ ] T020 [US1] Implement the crush in `src/game/hitting.rs`: raw ideal band, not forced foul, roll below `CRUSH_CHANCE`. Speed is `CRUSH_SPEED_MIN`–`CRUSH_SPEED_MAX` × the loaded top, the angle is `CRUSH_LAUNCH_DEG`, the spray is ordinary, and `Launch.crush` is set (research R4; data-model.md `Tuning constants` `CRUSH_CHANCE`, `CRUSH_SPEED_MIN`, `CRUSH_SPEED_MAX`, `CRUSH_LAUNCH_DEG`; data-model.md `Launch.crush`)
-- [ ] T021 [US1] Run T013–T017. Tune only the constants listed in data-model.md `Tuning constants` until the statistical tests pass, and record any value changes in `specs/007-load-timing-tradeoff/research.md`. Then record the loaded round's log hash and checksum in `tests/round_flow.rs`, run it twice to confirm it is deterministic (FR-010), and confirm T001 and `spec_003_golden_round_is_unchanged` still pass
+- [ ] T021 [US1] Run T013–T017. Tune only the constants listed in data-model.md `Tuning constants` until the statistical tests pass. After any change, re-check the two thin margins first: tap good contact above None's (SC-002, 78.0% vs 76.1% in research) and over exit speed at least Perfect's (SC-004, 131.8 vs 131.0 ft/s), and record any value changes in `specs/007-load-timing-tradeoff/research.md`. Then record the loaded round's log hash and checksum in `tests/round_flow.rs`, run it twice to confirm it is deterministic (FR-010), and confirm T001 and `spec_003_golden_round_is_unchanged` still pass
 
 **Checkpoint**: US1 is playable. Every load kind behaves as specified, and the meter and results show the new words through the foundational rename.
 
@@ -98,7 +98,7 @@ theme.
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T022 [P] [US2] In `src/presentation/ui/hud.rs`, test `LoadGaugeReading::after` at holds 0, 1, 41, 42, 83, 84, 115, 116 and 500: phase and lit count per data-model.md `Load meter reading`. The meter's phase equals the phase of `LoadState::from_held` at every hold from 0 to 200, and stripes appear only in the over part
+- [ ] T022 [P] [US2] In `src/presentation/ui/hud.rs`, test `LoadGaugeReading::after` at holds 0, 1, 41, 42, 83, 84, 115, 116 and 500: phase and lit count per data-model.md `Load meter reading`. The meter's phase equals the phase of `LoadState::from_held` at every hold from 1 to 200 (at 0 the rules say None and the meter shows an empty Tap), and stripes appear only in the over part
 - [ ] T023 [P] [US2] In `src/presentation/ui/hud.rs`, add an app test: with a load held, the gauge shows two notches, after segments 4 and 8, and its label reads TAP, then PERFECT, then OVER as the rule clock advances
 
 ### Implementation for User Story 2
