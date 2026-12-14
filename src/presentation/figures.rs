@@ -946,11 +946,7 @@ pub fn pitcher_ball_position(anchor: Transform, pose: &Pose, pause_step: f32) ->
 
 // --- The batter's load (research R9; data-model.md `BatterState` Stance and Load) ---
 
-/// Share of the sag shown the moment the load goes stale, so the stage change shows on the
-/// gauge's own frame (SC-004a); the fade carries it the rest of the way.
-pub const STALE_SAG_AT_ONSET: f32 = 0.25;
-
-/// A full load: hands back, front knee lifted, shoulders turned in.
+/// A perfect load: hands back, front knee lifted, shoulders turned in.
 pub fn batter_coil() -> Pose {
     BatterKey {
         root: Vec3::new(-0.06, -0.12, 0.0),
@@ -967,25 +963,10 @@ pub fn batter_coil() -> Pose {
     .pose()
 }
 
-/// A stale load: knees straightened, hands dropped, shoulders open.
-pub fn batter_sag() -> Pose {
-    BatterKey {
-        root: Vec3::new(0.0, -0.03, 0.0),
-        feet: BATTER_STANCE_FEET,
-        pelvis_turn: -5.0,
-        spine_turn: 0.0,
-        lean: 8.0,
-        knob: Vec3::new(0.0, -0.14, 0.14),
-        bat: Vec3::new(0.18, 0.92, -0.34),
-    }
-    .pose()
-}
-
 /// The batter's key poses, built once.
 struct BatterKeys {
     stance: Pose,
     coil: Pose,
-    sag: Pose,
 }
 
 fn batter_keys() -> &'static BatterKeys {
@@ -993,25 +974,20 @@ fn batter_keys() -> &'static BatterKeys {
     KEYS.get_or_init(|| BatterKeys {
         stance: batter_stance(),
         coil: batter_coil(),
-        sag: batter_sag(),
     })
 }
 
 /// The batter's pose after holding the load control for `held` rule steps: the same
 /// `LoadState::from_held` the gauge reads, so the pose changes stage on the gauge's frame.
-/// Building blends the stance into the coil, full holds the coil, and stale sags it.
+/// A tap blends the stance into the coil; perfect and over hold the coil (spec 007 research R9).
 pub fn batter_load_pose(held: u64) -> Pose {
     let keys = batter_keys();
     match LoadState::from_held(held) {
         LoadState::None => keys.stance,
-        LoadState::Building { fraction } => {
+        LoadState::Tap { fraction } => {
             settle_load(Pose::lerp(&keys.stance, &keys.coil, smoothstep(fraction)))
         }
-        LoadState::Full => keys.coil,
-        LoadState::Stale { fade } => {
-            let sag = STALE_SAG_AT_ONSET + (1.0 - STALE_SAG_AT_ONSET) * smoothstep(fade);
-            settle_load(Pose::lerp(&keys.coil, &keys.sag, sag))
-        }
+        LoadState::Perfect | LoadState::Over => keys.coil,
     }
 }
 
@@ -2596,9 +2572,7 @@ mod tests {
     // --- T017: the batter's contact solve ---
 
     use crate::app::{PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PITCH_WINDOW_START, new_pitch};
-    use crate::game::hitting::{
-        IDEAL_BAND_STEPS, LOAD_FADE_STEPS, LOAD_FULL_STEPS, LOAD_HOLD_STEPS,
-    };
+    use crate::game::hitting::{IDEAL_BAND_STEPS, LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS};
 
     /// One ball radius (contracts/figures.md, SC-003).
     const BALL_RADIUS: f32 = 0.14;
@@ -2807,9 +2781,8 @@ mod tests {
 
     #[test]
     fn the_load_pose_changes_stage_on_the_same_step_as_the_gauge() {
-        let (stance, coil, sag) = (batter_stance(), batter_coil(), batter_sag());
+        let (stance, coil) = (batter_stance(), batter_coil());
         assert_ne!(stance, coil);
-        assert_ne!(coil, sag);
         let mut previous: Option<(LoadState, f32)> = None;
         for held in 0..=130 {
             let pose = batter_load_pose(held);
@@ -2818,33 +2791,23 @@ mod tests {
             let state = LoadState::from_held(held);
             let progress = match state {
                 LoadState::None => {
-                    assert_eq!(pose, stance, "{context}: stance before the load builds");
+                    assert_eq!(pose, stance, "{context}: stance before the load");
                     0.0
                 }
-                LoadState::Building { .. } => {
-                    assert!(pose != stance && pose != coil, "{context}: building");
+                LoadState::Tap { .. } => {
+                    assert!(pose != stance && pose != coil, "{context}: tap");
                     grip_progress(&pose, &stance, &coil)
                 }
-                LoadState::Full => {
-                    assert_eq!(pose, coil, "{context}: a full load holds the coil");
+                LoadState::Perfect | LoadState::Over => {
+                    assert_eq!(pose, coil, "{context}: perfect and over hold the coil");
                     1.0
-                }
-                LoadState::Stale { fade } => {
-                    assert_ne!(pose, coil, "{context}: stale leaves the coil at once");
-                    let sagged = grip_progress(&pose, &coil, &sag);
-                    assert!(
-                        sagged >= STALE_SAG_AT_ONSET - 1e-3,
-                        "{context}: fade {fade}, sag {sagged}"
-                    );
-                    1.0 + sagged
                 }
             };
             if let Some((previous_state, previous_progress)) = previous {
-                let same_phase =
-                    std::mem::discriminant(&previous_state) == std::mem::discriminant(&state);
-                let settled = matches!(state, LoadState::Stale { fade } if fade >= 1.0)
-                    && matches!(previous_state, LoadState::Stale { fade } if fade >= 1.0);
-                if same_phase && !settled && !matches!(state, LoadState::Full | LoadState::None) {
+                if matches!(
+                    (previous_state, state),
+                    (LoadState::Tap { .. }, LoadState::Tap { .. })
+                ) {
                     assert!(
                         progress > previous_progress,
                         "{context}: the pose keeps moving"
@@ -2858,19 +2821,17 @@ mod tests {
             previous = Some((state, progress));
         }
         assert_eq!(
-            batter_load_pose(LOAD_FULL_STEPS),
+            batter_load_pose(LOAD_PERFECT_FROM_STEPS),
             coil,
-            "full on the gauge's step"
+            "perfect on the gauge's step"
         );
-        assert_ne!(batter_load_pose(LOAD_FULL_STEPS - 1), coil);
-        let stale_at = LOAD_FULL_STEPS + LOAD_HOLD_STEPS;
-        assert_eq!(batter_load_pose(stale_at - 1), coil);
-        assert_ne!(
-            batter_load_pose(stale_at),
+        assert_ne!(batter_load_pose(LOAD_PERFECT_FROM_STEPS - 1), coil);
+        assert_eq!(
+            batter_load_pose(LOAD_OVER_FROM_STEPS),
             coil,
-            "stale on the gauge's step"
+            "over keeps the coil"
         );
-        assert_eq!(batter_load_pose(stale_at + LOAD_FADE_STEPS), sag);
+        assert_eq!(batter_load_pose(10_000), coil, "over never sags");
     }
 
     #[test]
@@ -3391,12 +3352,7 @@ mod tests {
         }
 
         // The load pose follows the gauge either way.
-        for held in [
-            0,
-            20,
-            LOAD_FULL_STEPS,
-            LOAD_FULL_STEPS + LOAD_HOLD_STEPS + 5,
-        ] {
+        for held in [0, 20, LOAD_PERFECT_FROM_STEPS, LOAD_OVER_FROM_STEPS + 5] {
             let load = BatterLoad::Held { held };
             for inputs in [calm(160, load, None), lively(calm(160, load, None))] {
                 let poses = pose_figures(&FigurePoses::default(), &cues, &inputs);

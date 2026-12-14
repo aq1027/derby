@@ -259,7 +259,7 @@ mod tests {
         load.update(HOLD, RoundState::PitchInFlight, 260);
         assert_eq!(load.take_for_swing(), Some(200));
         assert_eq!(load.started_step(), None);
-        assert_eq!(LoadState::at(260, Some(200)), LoadState::Full);
+        assert_eq!(LoadState::at(260, Some(200)), LoadState::Perfect);
     }
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
     // --- Spec 006 US4: mixed input on a touchscreen laptop (T024) ---------------------------
 
     use crate::app::PresentationSnapshot;
-    use crate::game::hitting::{LOAD_FULL_STEPS, LoadTiming};
+    use crate::game::hitting::{LOAD_PERFECT_FROM_STEPS, LoadTiming};
 
     fn press_key(app: &mut App, key: KeyCode) {
         app.world_mut()
@@ -531,12 +531,12 @@ mod tests {
         release_key(&mut app, KeyCode::ShiftLeft);
         end_frame(&mut app);
 
-        // Pitch 5: a load-half touch held to full, then a swing-half touch.
+        // Pitch 5: a load-half touch held to perfect, then a swing-half touch.
         next_pitch_in_flight(&mut app);
         let touch_from = step(&app);
         test_input::start(&mut app, 2, LOAD_HALF);
         app.update();
-        run_fixed_steps(&mut app, LOAD_FULL_STEPS);
+        run_fixed_steps(&mut app, LOAD_PERFECT_FROM_STEPS);
         let touch_swing_at = step(&app);
         tap(&mut app, 3, SWING_HALF);
         test_input::end(&mut app, 2, LOAD_HALF);
@@ -563,8 +563,8 @@ mod tests {
                 (1, true, LoadTiming::None),
                 (2, true, LoadTiming::None),
                 (3, true, LoadTiming::None),
-                (4, true, LoadTiming::Late),
-                (5, true, LoadTiming::Full),
+                (4, true, LoadTiming::Tap),
+                (5, true, LoadTiming::Perfect),
             ]
         );
     }
@@ -628,9 +628,13 @@ mod tests {
 
     #[test]
     fn a_touch_load_times_exactly_like_a_shift_load() {
-        // Late, full, and stale (Early): the stale load starts in Ready so the swing still
-        // lands in the pitch window.
-        for (held, lead) in [(10, 0), (LOAD_FULL_STEPS, 0), (LOAD_FULL_STEPS + 50, 72)] {
+        // Tap, perfect, and over: the over load starts in Ready so the swing still lands in
+        // the pitch window.
+        for (held, lead) in [
+            (10, 0),
+            (LOAD_PERFECT_FROM_STEPS, 0),
+            (LOAD_PERFECT_FROM_STEPS + 50, 72),
+        ] {
             let mut app = touch_app();
             let shift_from = load_and_swing(&mut app, false, held, lead);
             let shift_timing = last_load_timing(&app);
