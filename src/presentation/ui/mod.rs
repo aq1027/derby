@@ -285,9 +285,10 @@ pub fn zone_text(zone: FieldZone) -> &'static str {
 pub fn load_timing_text(load: LoadTiming) -> &'static str {
     match load {
         LoadTiming::None => "None",
-        LoadTiming::Early => "Early",
-        LoadTiming::Full => "Full",
-        LoadTiming::Late => "Late",
+        LoadTiming::Tap => "Tap",
+        LoadTiming::Perfect => "Perfect",
+        LoadTiming::Over => "Over",
+        LoadTiming::Crush => "Crush",
     }
 }
 

@@ -313,7 +313,9 @@ mod tests {
     };
 
     fn launch(spray_deg: f32, launch_deg: f32, speed: f32, backspin: f32, sidespin: f32) -> Launch {
-        Launch::new(spray_deg, launch_deg, speed, backspin, sidespin, false)
+        Launch::new(
+            spray_deg, launch_deg, speed, backspin, sidespin, false, false,
+        )
     }
 
     /// A spinless launch.

@@ -139,7 +139,12 @@ impl SwingResult {
         valid_window: RangeInclusive<u64>,
         seed: u64,
     ) -> Self {
-        let Some(contact) = Contact::new(contact_step, ideal_contact_step, &valid_window) else {
+        let Some(contact) = Contact::new(
+            contact_step,
+            ideal_contact_step,
+            &valid_window,
+            load.extra_ideal_steps(),
+        ) else {
             return Self::new(
                 TimingClass::Miss,
                 contact_step as i64 - ideal_contact_step as i64,
@@ -151,9 +156,10 @@ impl SwingResult {
         };
 
         let contact_offset = contact.offset;
+        // The label comes from the raw offset: a tap's wider band helps the hit, not the label.
         let timing_class = if contact.forced_foul {
             TimingClass::Foul
-        } else if contact.in_ideal_band {
+        } else if contact_offset.abs() <= hitting::IDEAL_BAND_STEPS {
             TimingClass::Ideal
         } else if contact_offset < 0 {
             TimingClass::Early
@@ -219,8 +225,13 @@ impl SwingResult {
         self.fair
     }
 
+    /// The load timing; `Crush` when the launch crushed.
     pub fn load_timing(&self) -> LoadTiming {
-        self.load_timing
+        if self.launch.crush() {
+            LoadTiming::Crush
+        } else {
+            self.load_timing
+        }
     }
 
     pub fn sweet_spot(&self) -> bool {
@@ -366,6 +377,21 @@ mod tests {
                 late < -9.0,
                 "seed {seed}: late lands right of center, got {late}"
             );
+        }
+    }
+
+    #[test]
+    fn a_tap_keeps_the_real_timing_label() {
+        use crate::game::hitting::LoadState;
+        let tap = LoadState::from_held(20);
+        for (step, class) in [
+            (66, TimingClass::Ideal),
+            (67, TimingClass::Late),
+            (68, TimingClass::Late),
+            (53, TimingClass::Early),
+        ] {
+            let result = SwingResult::resolve_loaded(1, step, tap, 60, 45..=75, 0);
+            assert_eq!(result.timing_class(), class, "step {step}");
         }
     }
 

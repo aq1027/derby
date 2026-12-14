@@ -563,7 +563,7 @@ mod tests {
     use super::test_view::{BALL_RADIUS, PITCH_SHOT_VIEWPORTS, ScreenView};
     use super::{PITCH_EYE, PITCH_FOV_DEG, PITCH_LOOK_AT, PlateViewPose, REFERENCE_ASPECT};
     use crate::app::{PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch};
-    use crate::game::hitting::{LOAD_FADE_STEPS, LOAD_FULL_STEPS, LOAD_HOLD_STEPS};
+    use crate::game::hitting::LOAD_OVER_FROM_STEPS;
     use crate::presentation::figures::{
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
@@ -585,7 +585,7 @@ mod tests {
     fn batter_poses_through_the_swing() -> Vec<Pose> {
         let pitch = new_pitch(0);
         let mut poses = vec![batter_stance()];
-        for held in 0..=LOAD_FULL_STEPS + LOAD_HOLD_STEPS + LOAD_FADE_STEPS + 12 {
+        for held in 0..=LOAD_OVER_FROM_STEPS + 12 {
             poses.push(batter_load_pose(held));
         }
         for step in PITCH_WINDOW_START..=PITCH_WINDOW_END {
@@ -691,7 +691,7 @@ mod tests {
         let pitch = new_pitch(0);
         let deepest = pitch.position_at(PITCH_WINDOW_END);
         let mut blockers = vec![batter_stance()];
-        for held in 0..=LOAD_FULL_STEPS + LOAD_HOLD_STEPS + LOAD_FADE_STEPS + 12 {
+        for held in 0..=LOAD_OVER_FROM_STEPS + 12 {
             blockers.push(batter_load_pose(held));
         }
         let blockers: Vec<_> = blockers.iter().map(batter_capsules).collect();
@@ -847,7 +847,7 @@ mod tests {
                 let load = if seed % 2 == 0 {
                     LoadState::None
                 } else {
-                    LoadState::Full
+                    LoadState::Perfect
                 };
                 let result = SwingResult::resolve_loaded(
                     seed % 10 + 1,

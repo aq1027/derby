@@ -1422,7 +1422,7 @@ mod tests {
         while app.world().resource::<RuleClock>().step() < contact {
             app.world_mut().run_schedule(FixedUpdate);
         }
-        // Held for 60 steps, so it went down before the pitch was released: a full load.
+        // Held for 60 steps, so it went down before the pitch was released: a perfect load.
         app.world_mut().write_message(SwingRequested {
             fixed_step: contact,
             load_started_step: Some(contact - 60),
@@ -1430,8 +1430,8 @@ mod tests {
         app.update();
 
         let entry = snapshot(&app).last_result.expect("the swing resolved");
-        assert_eq!(entry.load_timing, LoadTiming::Full);
-        assert!(entry.sweet_spot, "an ideal swing with a full load");
+        assert_eq!(entry.load_timing, LoadTiming::Perfect);
+        assert!(entry.sweet_spot, "an ideal swing with a perfect load");
     }
 
     #[test]
@@ -1654,17 +1654,17 @@ mod tests {
     }
 
     #[test]
-    fn a_load_started_at_the_release_is_full_and_one_at_the_windup_start_is_stale() {
+    fn a_load_started_at_the_release_is_perfect_and_one_at_the_windup_start_is_over() {
         for after in 0..=24 {
             assert_eq!(
                 load_timing_for(after),
-                LoadTiming::Full,
+                LoadTiming::Perfect,
                 "{after} steps after"
             );
         }
         let windup_start =
             crate::presentation::figures::WINDUP_START_STEP as i64 - READY_DWELL_STEPS as i64;
-        assert_eq!(load_timing_for(windup_start), LoadTiming::Early, "stale");
+        assert_eq!(load_timing_for(windup_start), LoadTiming::Over, "over");
     }
 
     #[test]
@@ -1794,7 +1794,7 @@ mod tests {
                 let load = if seed % 2 == 0 {
                     LoadState::None
                 } else {
-                    LoadState::Full
+                    LoadState::Perfect
                 };
                 let result = SwingResult::resolve_loaded(
                     seed % 10 + 1,

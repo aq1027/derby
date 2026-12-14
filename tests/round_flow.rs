@@ -643,6 +643,174 @@ fn the_golden_round_and_replay_are_the_same_in_both_views() {
     }
 }
 
+// --- Spec 007: a golden round with every load kind (FR-010, FR-015, research R6) -------------
+
+/// Seed of the loaded golden round, chosen so that pitch 5's well-timed overswing crushes.
+const LOADED_SEED: u64 = 11;
+
+/// The loaded round's swings: (offset from the ideal step, steps the load was held).
+const LOADED_SWINGS: [(i64, Option<u64>); 10] = [
+    (0, None),        // none
+    (0, Some(20)),    // tap
+    (0, Some(60)),    // perfect: a sweet spot
+    (2, Some(100)),   // over
+    (0, Some(90)),    // over: a crush
+    (7, Some(20)),    // a late tap, still in the tap's ideal band
+    (-10, Some(110)), // an over outside the band
+    (-5, Some(30)),   // tap
+    (9, Some(50)),    // a late perfect load, no sweet spot
+    (4, Some(120)),   // over
+];
+
+/// Plays the loaded round, swinging at the scripted steps with the load held as scripted. The
+/// load may start before the pitch is released, as a player loading in the windup would.
+fn play_loaded_round() -> PresentationSnapshot {
+    let mut app = build_app();
+    app.insert_resource(FixedRoundSeed(LOADED_SEED));
+    app.world_mut().write_message(AssetsReady);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+
+    for (offset, held) in LOADED_SWINGS {
+        let mut guard = 0;
+        while state(&app) != RoundState::PitchInFlight {
+            run_fixed_steps(&mut app, 1);
+            guard += 1;
+            assert!(guard < 2_000, "pitch never launched");
+        }
+        let contact = (rule_step(&app) as i64 + PITCH_IDEAL_CONTACT_STEP as i64 + offset) as u64;
+        while rule_step(&app) < contact {
+            run_fixed_steps(&mut app, 1);
+        }
+        app.world_mut().write_message(SwingRequested {
+            fixed_step: contact,
+            load_started_step: held.map(|held| contact - held),
+        });
+        app.update();
+        assert_eq!(state(&app), RoundState::Result);
+    }
+    run_until_complete(&mut app)
+}
+
+/// Checksum of the rules' flight path for every loaded swing.
+fn loaded_flight_checksum() -> (u64, usize) {
+    use derby::game::ball_flight::simulate_flight;
+    use derby::game::hitting::LoadState;
+    let mut hash = 0xCBF2_9CE4_8422_2325;
+    let mut points = 0;
+    for (index, (offset, held)) in LOADED_SWINGS.iter().enumerate() {
+        let result = SwingResult::resolve_loaded(
+            index as u64 + 1,
+            (PITCH_IDEAL_CONTACT_STEP as i64 + offset) as u64,
+            held.map_or(LoadState::None, LoadState::from_held),
+            PITCH_IDEAL_CONTACT_STEP,
+            57..=87,
+            LOADED_SEED,
+        );
+        let path = simulate_flight(&result.launch())
+            .map(|flight| flight.path)
+            .unwrap_or_default();
+        points += path.len();
+        for point in path {
+            for value in point.to_array() {
+                fnv1a(&mut hash, &value.to_bits().to_le_bytes());
+            }
+        }
+    }
+    (hash, points)
+}
+
+#[test]
+fn spec_007_loaded_round_is_unchanged() {
+    use derby::game::hitting::LoadTiming::{Crush, None as Unloaded, Over, Perfect, Tap};
+    let snapshot = play_loaded_round();
+    assert_eq!(
+        play_loaded_round(),
+        snapshot,
+        "the loaded round replays exactly"
+    );
+
+    let loads: Vec<_> = snapshot
+        .swing_log
+        .iter()
+        .map(|entry| (entry.load_timing, entry.sweet_spot))
+        .collect();
+    assert_eq!(
+        loads,
+        [
+            (Unloaded, false),
+            (Tap, false),
+            (Perfect, true),
+            (Over, false),
+            (Crush, false),
+            (Tap, false),
+            (Over, false),
+            (Tap, false),
+            (Perfect, false),
+            (Over, false),
+        ]
+    );
+    use Outcome::{HomeRun, InPlay};
+    use TimingClass::{Early, Ideal, Late};
+    let log: Vec<_> = snapshot
+        .swing_log
+        .iter()
+        .map(|entry| {
+            (
+                entry.timing,
+                entry.outcome,
+                entry.distance_feet,
+                entry.points,
+                entry.contact_offset,
+            )
+        })
+        .collect();
+    assert_eq!(
+        log,
+        [
+            (Ideal, HomeRun, 368, 191, 0),
+            (Ideal, HomeRun, 409, 202, 0),
+            (Ideal, HomeRun, 421, 205, 0),
+            (Ideal, InPlay, 133, 33, 2),
+            // The crush: the longest hit of the round.
+            (Ideal, HomeRun, 497, 224, 0),
+            // A +7 tap: labelled late, but inside the tap's band.
+            (Late, HomeRun, 347, 186, 7),
+            (Early, InPlay, 215, 53, -10),
+            (Ideal, HomeRun, 365, 191, -5),
+            (Late, InPlay, 309, 77, 9),
+            (Ideal, InPlay, 135, 33, 4),
+        ]
+    );
+    assert_eq!(
+        (
+            snapshot.score,
+            snapshot.home_runs,
+            snapshot.longest_hit_feet
+        ),
+        (1395, 6, 497)
+    );
+    let late_tap = &snapshot.swing_log[5];
+    assert_eq!(
+        late_tap.timing,
+        TimingClass::Late,
+        "the label keeps the real timing"
+    );
+
+    let mut log_hash = 0xCBF2_9CE4_8422_2325;
+    fnv1a(
+        &mut log_hash,
+        format!("{:?}", snapshot.swing_log).as_bytes(),
+    );
+    assert_eq!(log_hash, 0x2002_846b_b127_3e30, "loaded swing log changed");
+    assert_eq!(
+        loaded_flight_checksum(),
+        (0xa933_4469_5e9d_bc02, 5443),
+        "a loaded rule flight path changed"
+    );
+}
+
 // --- Spec 006 US1: a round played by touch (T013) --------------------------------------------
 //
 // The crate's touch test helper is test-only and not visible here, so these tests add Bevy's

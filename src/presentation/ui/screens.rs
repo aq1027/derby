@@ -59,7 +59,7 @@ const RESULTS_FACES: [FaceRole; RESULTS_COLUMN_COUNT] = [
     FaceRole::Numeral,
     FaceRole::Numeral,
 ];
-/// Marks the load of a sweet spot in the results table (`Full*`).
+/// Marks the load of a sweet spot in the results table (`Perfect*`).
 pub const SWEET_SPOT_MARK: &str = "*";
 
 /// Menus draw above the HUD so the paused scoreboard sits under the dim.
@@ -297,7 +297,7 @@ fn hit_cell(entry: &SwingLogEntry) -> &'static str {
     }
 }
 
-/// The Load column: how the load was timed, with `Full*` for a sweet spot.
+/// The Load column: how the load was timed, with `Perfect*` for a sweet spot.
 fn load_cell(entry: &SwingLogEntry) -> String {
     let load = load_timing_text(entry.load_timing);
     if entry.sweet_spot {
@@ -1327,9 +1327,10 @@ mod tests {
         }
         for (load, text) in [
             (LoadTiming::None, "None"),
-            (LoadTiming::Early, "Early"),
-            (LoadTiming::Full, "Full"),
-            (LoadTiming::Late, "Late"),
+            (LoadTiming::Tap, "Tap"),
+            (LoadTiming::Perfect, "Perfect"),
+            (LoadTiming::Over, "Over"),
+            (LoadTiming::Crush, "Crush"),
         ] {
             assert_eq!(
                 row(fair(HitType::FlyBall, FieldZone::Center, load))[4],
@@ -1340,11 +1341,15 @@ mod tests {
         let sweet_spot = SwingLogEntry {
             sweet_spot: true,
             outcome: Outcome::HomeRun,
-            ..fair(HitType::FlyBall, FieldZone::RightCenter, LoadTiming::Full)
+            ..fair(
+                HitType::FlyBall,
+                FieldZone::RightCenter,
+                LoadTiming::Perfect,
+            )
         };
         let cells = row(sweet_spot);
         assert_eq!(cells[2], "Home run");
-        assert_eq!(cells[4], "Full*", "a sweet spot is marked");
+        assert_eq!(cells[4], "Perfect*", "a sweet spot is marked");
 
         let foul = SwingLogEntry {
             zone: None,

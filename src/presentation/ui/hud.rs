@@ -1103,28 +1103,28 @@ const LOAD_NOTCH_SIZE: SizeRole = SizeRole {
 /// What the load gauge shows; each phase has its own text and pattern, so it reads without color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadGaugePhase {
-    /// Filling toward the FULL mark (also the first step, before any fill).
-    Building,
-    /// Every segment lit, with the notch at the FULL mark.
-    Full,
-    /// Striped, shrinking back toward half.
-    Stale,
+    /// A short load (also the first step, before any fill).
+    Tap,
+    /// The perfect part.
+    Perfect,
+    /// Held too long: striped.
+    Over,
 }
 
 impl LoadGaugePhase {
     pub fn text(self) -> &'static str {
         match self {
-            LoadGaugePhase::Building => "LOAD",
-            LoadGaugePhase::Full => "FULL",
-            LoadGaugePhase::Stale => "STALE",
+            LoadGaugePhase::Tap => "TAP",
+            LoadGaugePhase::Perfect => "PERFECT",
+            LoadGaugePhase::Over => "OVER",
         }
     }
 
     fn tone(self) -> TextTone {
         match self {
-            LoadGaugePhase::Building => TextTone::Muted,
-            LoadGaugePhase::Full => TextTone::Accent,
-            LoadGaugePhase::Stale => TextTone::Primary,
+            LoadGaugePhase::Tap => TextTone::Muted,
+            LoadGaugePhase::Perfect => TextTone::Accent,
+            LoadGaugePhase::Over => TextTone::Primary,
         }
     }
 }
@@ -1145,30 +1145,30 @@ impl LoadGaugeReading {
         let share = |power: f32| (power * segments as f32).floor() as usize;
         match LoadState::from_held(held) {
             LoadState::None => Self {
-                phase: LoadGaugePhase::Building,
+                phase: LoadGaugePhase::Tap,
                 lit: 0,
             },
-            // Rounded down, so the track is only ever all lit once the load is full.
-            LoadState::Building { fraction } => Self {
-                phase: LoadGaugePhase::Building,
+            // Rounded down, so the track is only ever all lit once the load is perfect.
+            LoadState::Tap { fraction } => Self {
+                phase: LoadGaugePhase::Tap,
                 lit: share(fraction).min(segments - 1),
             },
-            LoadState::Full => Self {
-                phase: LoadGaugePhase::Full,
+            LoadState::Perfect => Self {
+                phase: LoadGaugePhase::Perfect,
                 lit: segments,
             },
-            stale @ LoadState::Stale { .. } => Self {
-                phase: LoadGaugePhase::Stale,
-                lit: share(stale.power()).max(segments / 2),
+            LoadState::Over => Self {
+                phase: LoadGaugePhase::Over,
+                lit: segments,
             },
         }
     }
 
-    /// Surface for segment `index`: lit segments take the accent; a stale gauge leaves every
+    /// Surface for segment `index`: lit segments take the accent; an over gauge leaves every
     /// other lit segment unlit, so it reads as striped.
     pub fn segment_surface(self, index: usize) -> SurfaceRole {
         let lit = index < self.lit;
-        let stripe_gap = self.phase == LoadGaugePhase::Stale && index % 2 == 1;
+        let stripe_gap = self.phase == LoadGaugePhase::Over && index % 2 == 1;
         if lit && !stripe_gap {
             SurfaceRole::Accent
         } else {
@@ -1177,7 +1177,7 @@ impl LoadGaugeReading {
     }
 
     pub fn shows_notch(self) -> bool {
-        self.phase == LoadGaugePhase::Full
+        self.phase == LoadGaugePhase::Perfect
     }
 }
 
@@ -1267,10 +1267,10 @@ pub fn spawn_load_gauge(mut commands: Commands) {
                 gauge.spawn((
                     HudElement,
                     LoadGaugeLabel,
-                    Text::new(LoadGaugePhase::Building.text()),
+                    Text::new(LoadGaugePhase::Tap.text()),
                     TextRole::new(
                         TypeSize::Caption,
-                        LoadGaugePhase::Building.tone(),
+                        LoadGaugePhase::Tap.tone(),
                         FaceRole::Heading,
                     ),
                 ));
@@ -1985,7 +1985,7 @@ mod tests {
         assert!(SWEET_SPOT_BADGE.is_ascii() && !SWEET_SPOT_BADGE.is_empty());
         let sweet = SwingLogEntry {
             sweet_spot: true,
-            load_timing: LoadTiming::Full,
+            load_timing: LoadTiming::Perfect,
             ..fair(HitType::LineDrive, FieldZone::Center, 380, 95)
         };
         assert!(shows_sweet_spot_badge(&sweet));
@@ -2008,9 +2008,10 @@ mod tests {
     fn the_meter_label_row_names_the_load_timing() {
         for (load, text) in [
             (LoadTiming::None, "Load: none"),
-            (LoadTiming::Early, "Load: early"),
-            (LoadTiming::Full, "Load: full"),
-            (LoadTiming::Late, "Load: late"),
+            (LoadTiming::Tap, "Load: tap"),
+            (LoadTiming::Perfect, "Load: perfect"),
+            (LoadTiming::Over, "Load: over"),
+            (LoadTiming::Crush, "Load: crush"),
         ] {
             let entry = SwingLogEntry {
                 load_timing: load,
@@ -2281,13 +2282,12 @@ mod tests {
         LoadGaugeLabel, LoadGaugeNotch, LoadGaugePhase, LoadGaugeReading, LoadGaugeRoot,
         LoadGaugeSegment, shows_load_gauge,
     };
-    use crate::game::hitting::{LOAD_FADE_STEPS, LOAD_FULL_STEPS, LOAD_HOLD_STEPS, LoadState};
+    use crate::game::hitting::{LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS, LoadState};
     use crate::presentation::input::{LoadButtons, LoadControl};
     use crate::presentation::theme::zones::LOAD_GAUGE_SEGMENTS;
     use crate::presentation::ui::roles::SurfaceRole;
 
     const SEGMENTS: usize = LOAD_GAUGE_SEGMENTS;
-    const STALE_AT: u64 = LOAD_FULL_STEPS + LOAD_HOLD_STEPS;
 
     fn gauge(held: u64) -> LoadGaugeReading {
         LoadGaugeReading::after(held)
@@ -2301,80 +2301,76 @@ mod tests {
 
     #[test]
     fn load_gauge_phases_follow_the_rule_load_state_at_every_boundary() {
-        assert_eq!((LOAD_FULL_STEPS, STALE_AT), (42, 78), "data-model.md");
-        let building = |lit| LoadGaugeReading {
-            phase: LoadGaugePhase::Building,
+        assert_eq!(
+            (LOAD_PERFECT_FROM_STEPS, LOAD_OVER_FROM_STEPS),
+            (42, 84),
+            "data-model.md"
+        );
+        let tap = |lit| LoadGaugeReading {
+            phase: LoadGaugePhase::Tap,
             lit,
         };
-        assert_eq!(gauge(0), building(0), "the first step shows an empty track");
-        assert_eq!(gauge(1), building(0));
-        assert_eq!(gauge(21), building(SEGMENTS / 2));
-        assert_eq!(
-            gauge(41),
-            building(SEGMENTS - 1),
-            "never all lit before full"
-        );
-        for held in [42, 60, 77] {
-            assert_eq!(gauge(held).phase, LoadGaugePhase::Full, "{held}");
+        assert_eq!(gauge(0), tap(0), "the first step shows an empty track");
+        assert_eq!(gauge(1), tap(0));
+        assert_eq!(gauge(21), tap(SEGMENTS / 2));
+        assert_eq!(gauge(41), tap(SEGMENTS - 1), "never all lit before perfect");
+        for held in [42, 60, 83] {
+            assert_eq!(gauge(held).phase, LoadGaugePhase::Perfect, "{held}");
             assert_eq!(gauge(held).lit, SEGMENTS, "{held}");
             assert!(gauge(held).shows_notch());
         }
-        assert_eq!(gauge(78).phase, LoadGaugePhase::Stale);
-        assert_eq!(gauge(78).lit, SEGMENTS, "stale starts from full");
-        assert_eq!(gauge(STALE_AT + LOAD_FADE_STEPS).lit, SEGMENTS / 2);
-        assert_eq!(gauge(10_000).lit, SEGMENTS / 2, "never below half");
+        for held in [84, 10_000] {
+            assert_eq!(gauge(held).phase, LoadGaugePhase::Over, "{held}");
+            assert_eq!(gauge(held).lit, SEGMENTS, "over never fades");
+        }
 
         // Every step agrees with the rules' load state, so the gauge at the swing tells the truth.
         for held in 0..300 {
             let expected = match LoadState::from_held(held) {
-                LoadState::None | LoadState::Building { .. } => LoadGaugePhase::Building,
-                LoadState::Full => LoadGaugePhase::Full,
-                LoadState::Stale { .. } => LoadGaugePhase::Stale,
+                LoadState::None | LoadState::Tap { .. } => LoadGaugePhase::Tap,
+                LoadState::Perfect => LoadGaugePhase::Perfect,
+                LoadState::Over => LoadGaugePhase::Over,
             };
             assert_eq!(gauge(held).phase, expected, "{held}");
-            assert_eq!(gauge(held).shows_notch(), expected == LoadGaugePhase::Full);
+            assert_eq!(
+                gauge(held).shows_notch(),
+                expected == LoadGaugePhase::Perfect
+            );
         }
-        let lit: Vec<_> = (0..LOAD_FULL_STEPS).map(|held| gauge(held).lit).collect();
-        assert!(
-            lit.windows(2).all(|pair| pair[0] <= pair[1]),
-            "building only grows"
-        );
-        let stale: Vec<_> = (STALE_AT..STALE_AT + LOAD_FADE_STEPS + 10)
+        let lit: Vec<_> = (0..LOAD_PERFECT_FROM_STEPS)
             .map(|held| gauge(held).lit)
             .collect();
         assert!(
-            stale.windows(2).all(|pair| pair[0] >= pair[1]),
-            "stale only fades"
+            lit.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the tap part only grows"
         );
     }
 
     #[test]
     fn each_load_gauge_phase_has_its_own_text_and_pattern() {
         let texts = [
-            LoadGaugePhase::Building.text(),
-            LoadGaugePhase::Full.text(),
-            LoadGaugePhase::Stale.text(),
+            LoadGaugePhase::Tap.text(),
+            LoadGaugePhase::Perfect.text(),
+            LoadGaugePhase::Over.text(),
         ];
-        assert_eq!(texts, ["LOAD", "FULL", "STALE"]);
+        assert_eq!(texts, ["TAP", "PERFECT", "OVER"]);
 
         let accent = SurfaceRole::Accent;
         let track = SurfaceRole::Track;
-        let building = pattern(gauge(21));
-        assert!(building[..SEGMENTS / 2].iter().all(|role| *role == accent));
-        assert!(building[SEGMENTS / 2..].iter().all(|role| *role == track));
+        let tap = pattern(gauge(21));
+        assert!(tap[..SEGMENTS / 2].iter().all(|role| *role == accent));
+        assert!(tap[SEGMENTS / 2..].iter().all(|role| *role == track));
         assert!(
             pattern(gauge(50)).iter().all(|role| *role == accent),
-            "full"
+            "perfect"
         );
-        // Stale is striped across its lit span: lit and unlit segments alternate.
-        let stale = pattern(gauge(STALE_AT));
-        for (index, role) in stale.iter().enumerate() {
+        // Over is striped across its lit span: lit and unlit segments alternate.
+        let over = pattern(gauge(LOAD_OVER_FROM_STEPS));
+        for (index, role) in over.iter().enumerate() {
             let expected = if index % 2 == 0 { accent } else { track };
             assert_eq!(*role, expected, "segment {index}");
         }
-        let faded = pattern(gauge(STALE_AT + LOAD_FADE_STEPS));
-        assert!(faded[SEGMENTS / 2..].iter().all(|role| *role == track));
-        assert_ne!(pattern(gauge(STALE_AT)), pattern(gauge(50)));
+        assert_ne!(pattern(gauge(LOAD_OVER_FROM_STEPS)), pattern(gauge(50)));
     }
 
     #[test]
@@ -2424,7 +2420,7 @@ mod tests {
         hold_load(&mut app, true);
         app.update();
         assert!(visible::<LoadGaugeRoot>(&mut app));
-        assert_eq!(gauge_label(&mut app), "LOAD");
+        assert_eq!(gauge_label(&mut app), "TAP");
         assert!(!visible::<LoadGaugeNotch>(&mut app));
 
         for _ in 0..50 {
@@ -2432,7 +2428,7 @@ mod tests {
         }
         hold_load(&mut app, false);
         app.update();
-        assert_eq!(gauge_label(&mut app), "FULL");
+        assert_eq!(gauge_label(&mut app), "PERFECT");
         assert!(visible::<LoadGaugeNotch>(&mut app));
         let world = app.world_mut();
         let lit = world

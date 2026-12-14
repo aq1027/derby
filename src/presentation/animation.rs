@@ -902,7 +902,7 @@ mod tests {
             swung: true,
             hit_type: Some(crate::game::hitting::HitType::FlyBall),
             zone: None,
-            load_timing: LoadTiming::Full,
+            load_timing: LoadTiming::Perfect,
             sweet_spot: true,
             landing: None,
         }
