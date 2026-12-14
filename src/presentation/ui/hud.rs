@@ -1094,7 +1094,7 @@ const LOAD_SEGMENT_SIZE: SizeRole = SizeRole {
     width: Some(SpaceSize::Md),
     height: Some(SpaceSize::Md),
 };
-/// The notch at the FULL mark: thin, and taller than a segment so it stands out of the track.
+/// A notch at a part boundary: thin, and taller than a segment so it stands out of the track.
 const LOAD_NOTCH_SIZE: SizeRole = SizeRole {
     width: Some(SpaceSize::Xs),
     height: Some(SpaceSize::Lg),
@@ -1137,47 +1137,41 @@ pub struct LoadGaugeReading {
     pub lit: usize,
 }
 
+/// Segments in each of the gauge's three parts: tap, perfect and over.
+const LOAD_PART_SEGMENTS: usize = zones::LOAD_GAUGE_SEGMENTS / 3;
+
 impl LoadGaugeReading {
     /// Reads the same load state the rules compute for a swing now, so the gauge at the swing
-    /// matches the load the swing gets.
+    /// matches the load the swing gets. The track covers [`zones::LOAD_METER_SPAN_STEPS`], one
+    /// segment per 10.5 steps from one lit segment, so each part starts on its first segment and
+    /// the reading never runs ahead of the rules (data-model.md `Load meter reading`).
     pub fn after(held: u64) -> Self {
         let segments = zones::LOAD_GAUGE_SEGMENTS;
-        let share = |power: f32| (power * segments as f32).floor() as usize;
-        match LoadState::from_held(held) {
-            LoadState::None => Self {
-                phase: LoadGaugePhase::Tap,
-                lit: 0,
-            },
-            // Rounded down, so the track is only ever all lit once the load is perfect.
-            LoadState::Tap { fraction } => Self {
-                phase: LoadGaugePhase::Tap,
-                lit: share(fraction).min(segments - 1),
-            },
-            LoadState::Perfect => Self {
-                phase: LoadGaugePhase::Perfect,
-                lit: segments,
-            },
-            LoadState::Over => Self {
-                phase: LoadGaugePhase::Over,
-                lit: segments,
-            },
-        }
+        let phase = match LoadState::from_held(held) {
+            LoadState::None | LoadState::Tap { .. } => LoadGaugePhase::Tap,
+            LoadState::Perfect => LoadGaugePhase::Perfect,
+            LoadState::Over => LoadGaugePhase::Over,
+        };
+        let lit = if held == 0 {
+            0
+        } else {
+            let filled = held.saturating_mul(segments as u64) / zones::LOAD_METER_SPAN_STEPS;
+            (filled as usize).saturating_add(1).min(segments)
+        };
+        Self { phase, lit }
     }
 
-    /// Surface for segment `index`: lit segments take the accent; an over gauge leaves every
-    /// other lit segment unlit, so it reads as striped.
+    /// Surface for segment `index` (from 0): lit segments take the accent. In the over part an
+    /// over gauge leaves every other lit segment unlit, so over reads as striped without color.
     pub fn segment_surface(self, index: usize) -> SurfaceRole {
         let lit = index < self.lit;
-        let stripe_gap = self.phase == LoadGaugePhase::Over && index % 2 == 1;
+        let in_over_part = index >= 2 * LOAD_PART_SEGMENTS;
+        let stripe_gap = self.phase == LoadGaugePhase::Over && in_over_part && index % 2 == 1;
         if lit && !stripe_gap {
             SurfaceRole::Accent
         } else {
             SurfaceRole::Track
         }
-    }
-
-    pub fn shows_notch(self) -> bool {
-        self.phase == LoadGaugePhase::Perfect
     }
 }
 
@@ -1243,6 +1237,19 @@ pub fn spawn_load_gauge(mut commands: Commands) {
                 .insert(HudElement)
                 .with_children(|track| {
                     for index in 0..zones::LOAD_GAUGE_SEGMENTS {
+                        // A notch closes the tap and perfect parts, always shown while the
+                        // gauge is, so the perfect part is visible before it is reached.
+                        if index > 0 && index % LOAD_PART_SEGMENTS == 0 {
+                            track.spawn((
+                                HudElement,
+                                LoadGaugeNotch,
+                                SurfaceRole::Accent,
+                                LOAD_NOTCH_SIZE,
+                                Node::default(),
+                                BackgroundColor::default(),
+                                BorderColor::default(),
+                            ));
+                        }
                         track.spawn((
                             HudElement,
                             LoadGaugeSegment(index),
@@ -1253,16 +1260,6 @@ pub fn spawn_load_gauge(mut commands: Commands) {
                             BorderColor::default(),
                         ));
                     }
-                    track.spawn((
-                        HudElement,
-                        LoadGaugeNotch,
-                        SurfaceRole::Accent,
-                        LOAD_NOTCH_SIZE,
-                        Node::default(),
-                        BackgroundColor::default(),
-                        BorderColor::default(),
-                        Visibility::Hidden,
-                    ));
                 });
                 gauge.spawn((
                     HudElement,
@@ -1284,13 +1281,10 @@ type LoadGaugeRootQuery<'w, 's> = Query<
     &'static mut Visibility,
     (
         With<LoadGaugeRoot>,
-        Without<LoadGaugeNotch>,
         Without<CalloutRoot>,
         Without<MeterRoot>,
     ),
 >;
-type LoadGaugeNotchQuery<'w, 's> =
-    Query<'w, 's, &'static mut Visibility, (With<LoadGaugeNotch>, Without<LoadGaugeRoot>)>;
 type LoadGaugeLabelQuery<'w, 's> = Query<
     'w,
     's,
@@ -1308,7 +1302,6 @@ pub fn update_load_gauge(
     clock: Res<RuleClock>,
     load: Res<LoadControl>,
     mut roots: LoadGaugeRootQuery,
-    mut notches: LoadGaugeNotchQuery,
     mut segments: Query<(&LoadGaugeSegment, &mut SurfaceRole)>,
     mut labels: LoadGaugeLabelQuery,
 ) {
@@ -1323,9 +1316,6 @@ pub fn update_load_gauge(
     let reading = LoadGaugeReading::after(clock.step().saturating_sub(started));
     for (segment, mut role) in &mut segments {
         role.set_if_neq(reading.segment_surface(segment.0));
-    }
-    for mut visibility in &mut notches {
-        set_visible(&mut visibility, reading.shows_notch());
     }
     for (mut text, mut role) in &mut labels {
         let value = reading.phase.text();
@@ -2284,7 +2274,7 @@ mod tests {
     };
     use crate::game::hitting::{LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS, LoadState};
     use crate::presentation::input::{LoadButtons, LoadControl};
-    use crate::presentation::theme::zones::LOAD_GAUGE_SEGMENTS;
+    use crate::presentation::theme::zones::{LOAD_GAUGE_SEGMENTS, LOAD_METER_SPAN_STEPS};
     use crate::presentation::ui::roles::SurfaceRole;
 
     const SEGMENTS: usize = LOAD_GAUGE_SEGMENTS;
@@ -2299,55 +2289,69 @@ mod tests {
             .collect()
     }
 
+    /// The segments each load part lights (data-model.md `Load meter reading`).
+    fn part_range(phase: LoadGaugePhase) -> std::ops::RangeInclusive<usize> {
+        match phase {
+            LoadGaugePhase::Tap => 1..=4,
+            LoadGaugePhase::Perfect => 5..=8,
+            LoadGaugePhase::Over => 9..=12,
+        }
+    }
+
     #[test]
-    fn load_gauge_phases_follow_the_rule_load_state_at_every_boundary() {
+    fn load_meter_lights_one_part_per_load_kind_at_every_boundary() {
         assert_eq!(
-            (LOAD_PERFECT_FROM_STEPS, LOAD_OVER_FROM_STEPS),
-            (42, 84),
+            (
+                LOAD_PERFECT_FROM_STEPS,
+                LOAD_OVER_FROM_STEPS,
+                LOAD_METER_SPAN_STEPS
+            ),
+            (42, 84, 126),
             "data-model.md"
         );
-        let tap = |lit| LoadGaugeReading {
-            phase: LoadGaugePhase::Tap,
-            lit,
-        };
-        assert_eq!(gauge(0), tap(0), "the first step shows an empty track");
-        assert_eq!(gauge(1), tap(0));
-        assert_eq!(gauge(21), tap(SEGMENTS / 2));
-        assert_eq!(gauge(41), tap(SEGMENTS - 1), "never all lit before perfect");
-        for held in [42, 60, 83] {
-            assert_eq!(gauge(held).phase, LoadGaugePhase::Perfect, "{held}");
-            assert_eq!(gauge(held).lit, SEGMENTS, "{held}");
-            assert!(gauge(held).shows_notch());
-        }
-        for held in [84, 10_000] {
-            assert_eq!(gauge(held).phase, LoadGaugePhase::Over, "{held}");
-            assert_eq!(gauge(held).lit, SEGMENTS, "over never fades");
+        let reading = |phase, lit| LoadGaugeReading { phase, lit };
+        let (tap, perfect, over) = (
+            LoadGaugePhase::Tap,
+            LoadGaugePhase::Perfect,
+            LoadGaugePhase::Over,
+        );
+        for (held, expected) in [
+            (0, reading(tap, 0)),
+            (1, reading(tap, 1)),
+            (41, reading(tap, 4)),
+            (42, reading(perfect, 5)),
+            (83, reading(perfect, 8)),
+            (84, reading(over, 9)),
+            (115, reading(over, 11)),
+            (116, reading(over, 12)),
+            (500, reading(over, 12)),
+        ] {
+            assert_eq!(gauge(held), expected, "held {held}");
         }
 
-        // Every step agrees with the rules' load state, so the gauge at the swing tells the truth.
-        for held in 0..300 {
+        // The meter reads the rules' own load state, so at the swing it shows the load the
+        // swing gets, and each part lights only its own segments.
+        for held in 1..=200 {
             let expected = match LoadState::from_held(held) {
-                LoadState::None | LoadState::Tap { .. } => LoadGaugePhase::Tap,
-                LoadState::Perfect => LoadGaugePhase::Perfect,
-                LoadState::Over => LoadGaugePhase::Over,
+                LoadState::None => panic!("held {held} is a load"),
+                LoadState::Tap { .. } => tap,
+                LoadState::Perfect => perfect,
+                LoadState::Over => over,
             };
-            assert_eq!(gauge(held).phase, expected, "{held}");
-            assert_eq!(
-                gauge(held).shows_notch(),
-                expected == LoadGaugePhase::Perfect
-            );
+            let reading = gauge(held);
+            assert_eq!(reading.phase, expected, "held {held}");
+            assert!(part_range(expected).contains(&reading.lit), "held {held}");
         }
-        let lit: Vec<_> = (0..LOAD_PERFECT_FROM_STEPS)
-            .map(|held| gauge(held).lit)
-            .collect();
+        assert_eq!(LoadState::from_held(0), LoadState::None);
+        let lit: Vec<_> = (0..=500).map(|held| gauge(held).lit).collect();
         assert!(
             lit.windows(2).all(|pair| pair[0] <= pair[1]),
-            "the tap part only grows"
+            "the meter only fills"
         );
     }
 
     #[test]
-    fn each_load_gauge_phase_has_its_own_text_and_pattern() {
+    fn load_meter_stripes_only_the_over_part() {
         let texts = [
             LoadGaugePhase::Tap.text(),
             LoadGaugePhase::Perfect.text(),
@@ -2355,22 +2359,31 @@ mod tests {
         ];
         assert_eq!(texts, ["TAP", "PERFECT", "OVER"]);
 
+        let over_part = part_range(LoadGaugePhase::Over);
+        for held in 0..=200 {
+            let reading = gauge(held);
+            for (index, role) in pattern(reading).into_iter().enumerate() {
+                let segment = index + 1;
+                let lit = segment <= reading.lit;
+                let striped = reading.phase == LoadGaugePhase::Over
+                    && over_part.contains(&segment)
+                    && segment % 2 == 0;
+                let expected = if lit && !striped {
+                    SurfaceRole::Accent
+                } else {
+                    SurfaceRole::Track
+                };
+                assert_eq!(role, expected, "held {held}, segment {segment}");
+            }
+        }
         let accent = SurfaceRole::Accent;
         let track = SurfaceRole::Track;
-        let tap = pattern(gauge(21));
-        assert!(tap[..SEGMENTS / 2].iter().all(|role| *role == accent));
-        assert!(tap[SEGMENTS / 2..].iter().all(|role| *role == track));
-        assert!(
-            pattern(gauge(50)).iter().all(|role| *role == accent),
-            "perfect"
-        );
-        // Over is striped across its lit span: lit and unlit segments alternate.
-        let over = pattern(gauge(LOAD_OVER_FROM_STEPS));
-        for (index, role) in over.iter().enumerate() {
-            let expected = if index % 2 == 0 { accent } else { track };
-            assert_eq!(*role, expected, "segment {index}");
-        }
-        assert_ne!(pattern(gauge(LOAD_OVER_FROM_STEPS)), pattern(gauge(50)));
+        let mut full = vec![accent; 8];
+        full.extend([accent, track, accent, track]);
+        assert_eq!(pattern(gauge(500)), full, "solid, solid, then striped");
+        let mut perfect = vec![accent; 8];
+        perfect.extend([track; 4]);
+        assert_eq!(pattern(gauge(83)), perfect, "a full perfect part is solid");
     }
 
     #[test]
@@ -2411,8 +2424,48 @@ mod tests {
         );
     }
 
+    /// How many segments come before each notch in the gauge's track, in track order.
+    fn notch_positions(app: &mut App) -> Vec<usize> {
+        let world = app.world_mut();
+        let notch = world
+            .query_filtered::<&ChildOf, With<LoadGaugeNotch>>()
+            .iter(world)
+            .next()
+            .expect("a notch")
+            .parent();
+        let children: Vec<Entity> = world.get::<Children>(notch).unwrap().to_vec();
+        let mut positions = Vec::new();
+        let mut segments = 0;
+        for child in children {
+            if world.get::<LoadGaugeSegment>(child).is_some() {
+                segments += 1;
+            } else if world.get::<LoadGaugeNotch>(child).is_some() {
+                positions.push(segments);
+            }
+        }
+        positions
+    }
+
+    fn lit_segments(app: &mut App) -> usize {
+        let world = app.world_mut();
+        world
+            .query::<(&LoadGaugeSegment, &SurfaceRole)>()
+            .iter(world)
+            .filter(|(_, role)| **role == SurfaceRole::Accent)
+            .count()
+    }
+
+    /// Holds the load through `steps` more rule steps and refreshes the HUD.
+    fn keep_holding(app: &mut App, steps: u64) {
+        for _ in 0..steps {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        hold_load(app, false);
+        app.update();
+    }
+
     #[test]
-    fn the_hud_load_gauge_fills_from_the_rule_clock_and_hides_on_the_swing() {
+    fn the_hud_load_gauge_marks_its_parts_and_names_the_current_one() {
         let mut app = ui_app();
         app.update();
         assert!(!visible::<LoadGaugeRoot>(&mut app), "no load, no gauge");
@@ -2420,23 +2473,27 @@ mod tests {
         hold_load(&mut app, true);
         app.update();
         assert!(visible::<LoadGaugeRoot>(&mut app));
+        assert_eq!(notch_positions(&mut app), [4, 8], "after segments 4 and 8");
+        assert!(
+            visible::<LoadGaugeNotch>(&mut app),
+            "notches show from the start"
+        );
         assert_eq!(gauge_label(&mut app), "TAP");
-        assert!(!visible::<LoadGaugeNotch>(&mut app));
 
-        for _ in 0..50 {
-            app.world_mut().run_schedule(FixedUpdate);
-        }
-        hold_load(&mut app, false);
-        app.update();
+        // Everything here happens in Ready (150 steps), so no pitch ends the load.
+        keep_holding(&mut app, 20);
+        assert_eq!(gauge_label(&mut app), "TAP");
+        assert!((1..=4).contains(&lit_segments(&mut app)));
+
+        keep_holding(&mut app, 30);
         assert_eq!(gauge_label(&mut app), "PERFECT");
         assert!(visible::<LoadGaugeNotch>(&mut app));
-        let world = app.world_mut();
-        let lit = world
-            .query::<(&LoadGaugeSegment, &SurfaceRole)>()
-            .iter(world)
-            .filter(|(_, role)| **role == SurfaceRole::Accent)
-            .count();
-        assert_eq!(lit, SEGMENTS);
+        assert!((5..=8).contains(&lit_segments(&mut app)));
+
+        keep_holding(&mut app, 50);
+        assert_eq!(gauge_label(&mut app), "OVER");
+        assert!(visible::<LoadGaugeNotch>(&mut app));
+        assert_eq!(notch_positions(&mut app), [4, 8]);
 
         // The swing takes the load, so the gauge goes away before the result shows.
         app.world_mut()

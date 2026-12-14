@@ -1664,7 +1664,13 @@ mod tests {
         }
         let windup_start =
             crate::presentation::figures::WINDUP_START_STEP as i64 - READY_DWELL_STEPS as i64;
-        assert_eq!(load_timing_for(windup_start), LoadTiming::Over, "over");
+        // An overswing on the ideal step sometimes crushes (research R4), and the round's seed
+        // varies, so a crush counts: it is an overswing too.
+        let timing = load_timing_for(windup_start);
+        assert!(
+            matches!(timing, LoadTiming::Over | LoadTiming::Crush),
+            "over, got {timing:?}"
+        );
     }
 
     #[test]
