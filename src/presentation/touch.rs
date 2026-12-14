@@ -220,6 +220,9 @@ pub struct GameplayTouch {
     pub signals: TouchSignals,
     /// The rotate overlay is up: gameplay ignores touch, mouse and keyboard alike.
     pub blocked: bool,
+    /// The mouse cursor is over a visible touch control, so a click there presses the control
+    /// and is not a swing (FR-006), as a touch on it is not.
+    pub cursor_on_control: bool,
 }
 
 /// Everything `map_swing_input` needs to turn Bevy's touches into gameplay signals.
@@ -251,20 +254,24 @@ impl TouchGameplayInput<'_, '_> {
         };
         let mode = self.mode.as_deref().copied().unwrap_or_default();
         let blocked = mode.portrait(window.size());
+        let controls = &self.controls;
+        let on_control = |point: Option<Vec2>| {
+            controls.iter().any(|(computed, transform, visibility)| {
+                is_hit(computed, transform, visibility, point)
+            })
+        };
+        // A hidden control (no touch UI) is never hit, so desktop clicks are unchanged.
+        let cursor_on_control = on_control(window.physical_cursor_position());
         let Some(touches) = self.touches.as_deref() else {
             return GameplayTouch {
                 blocked,
+                cursor_on_control,
                 ..default()
             };
         };
         // Touches are logical pixels; nodes are hit-tested in physical pixels, as for the mouse.
         let scale = window.scale_factor();
-        let controls = &self.controls;
-        let frame = TouchFrame::from_touches(touches, |start| {
-            controls.iter().any(|(computed, transform, visibility)| {
-                is_hit(computed, transform, visibility, Some(start * scale))
-            })
-        });
+        let frame = TouchFrame::from_touches(touches, |start| on_control(Some(start * scale)));
         let layout = ZoneLayout {
             zones: self
                 .settings
@@ -277,6 +284,7 @@ impl TouchGameplayInput<'_, '_> {
         GameplayTouch {
             signals: self.gestures.step(&frame, layout),
             blocked,
+            cursor_on_control,
         }
     }
 }

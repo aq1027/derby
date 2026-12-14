@@ -2988,6 +2988,52 @@ mod tests {
         assert_eq!(state(&app), RoundState::Paused);
     }
 
+    /// Clicks the left mouse button at `at` (physical pixels) for one frame.
+    fn click_at(app: &mut App, at: Vec2) {
+        let world = app.world_mut();
+        let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+        windows
+            .single_mut(world)
+            .unwrap()
+            .set_physical_cursor_position(Some(at.as_dvec2()));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        mouse.release(MouseButton::Left);
+        mouse.clear();
+        app.update();
+    }
+
+    fn run_until_pitch_in_flight(app: &mut App) {
+        while state(app) == RoundState::Ready {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(state(app), RoundState::PitchInFlight);
+    }
+
+    #[test]
+    fn a_click_on_the_pause_control_mid_pitch_pauses_with_no_swing() {
+        // A touchscreen laptop or an iPad with a trackpad shows the pause control after its first
+        // touch; a mouse click on it pauses, like a touch, and is not also a swing (FR-006).
+        let (mut app, centre) = phone_input_app();
+        run_until_pitch_in_flight(&mut app);
+        click_at(&mut app, centre);
+        assert_eq!(state(&app), RoundState::Paused);
+        assert_eq!(app.world().resource::<SwingRequests>().0, 0, "no swing");
+    }
+
+    #[test]
+    fn a_click_away_from_the_pause_control_mid_pitch_still_swings() {
+        let (mut app, _) = phone_input_app();
+        run_until_pitch_in_flight(&mut app);
+        click_at(&mut app, Vec2::new(400.0, 300.0));
+        assert_ne!(state(&app), RoundState::Paused);
+        assert_eq!(app.world().resource::<SwingRequests>().0, 1, "one swing");
+    }
+
     // --- Spec 006 US3: touch wording, reminder (T033) ---------------------------------------
 
     use super::{TOUCH_REMINDER_LEFT_LOADS, TOUCH_REMINDER_RIGHT_LOADS, controls_reminder};

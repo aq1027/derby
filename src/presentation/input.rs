@@ -92,7 +92,8 @@ fn map_swing_input(
             LoadButtons::read(&keyboard, &mouse).with_touch(touch.signals),
             should_request_swing(
                 keyboard.just_pressed(KeyCode::Space),
-                mouse.just_pressed(MouseButton::Left),
+                // A click on the pause control pauses; it is not also a swing.
+                mouse.just_pressed(MouseButton::Left) && !touch.cursor_on_control,
                 touch.signals.swing_pressed,
             ),
         )
