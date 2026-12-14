@@ -32,10 +32,16 @@ pub struct LoadButtons {
 }
 
 impl LoadButtons {
-    pub fn read(keyboard: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> Self {
+    /// A right-click on the touch pause control (`cursor_on_control`) is not a load press.
+    pub fn read(
+        keyboard: &ButtonInput<KeyCode>,
+        mouse: &ButtonInput<MouseButton>,
+        cursor_on_control: bool,
+    ) -> Self {
         let keys = [KeyCode::ShiftLeft, KeyCode::ShiftRight];
+        let right_click = mouse.just_pressed(MouseButton::Right) && !cursor_on_control;
         Self {
-            just_pressed: keyboard.any_just_pressed(keys) || mouse.just_pressed(MouseButton::Right),
+            just_pressed: keyboard.any_just_pressed(keys) || right_click,
             held: keyboard.any_pressed(keys) || mouse.pressed(MouseButton::Right),
         }
     }
@@ -89,7 +95,7 @@ fn map_swing_input(
         (LoadButtons::default(), false)
     } else {
         (
-            LoadButtons::read(&keyboard, &mouse).with_touch(touch.signals),
+            LoadButtons::read(&keyboard, &mouse, touch.cursor_on_control).with_touch(touch.signals),
             should_request_swing(
                 keyboard.just_pressed(KeyCode::Space),
                 // A click on the pause control pauses; it is not also a swing.
@@ -152,25 +158,48 @@ mod tests {
         for key in [KeyCode::ShiftLeft, KeyCode::ShiftRight] {
             let mut keyboard = ButtonInput::<KeyCode>::default();
             keyboard.press(key);
-            let buttons = LoadButtons::read(&keyboard, &ButtonInput::default());
+            let buttons = LoadButtons::read(&keyboard, &ButtonInput::default(), false);
             assert_eq!(buttons, PRESS, "{key:?}");
         }
         let mut mouse = ButtonInput::<MouseButton>::default();
         mouse.press(MouseButton::Right);
-        assert_eq!(LoadButtons::read(&ButtonInput::default(), &mouse), PRESS);
+        assert_eq!(
+            LoadButtons::read(&ButtonInput::default(), &mouse, false),
+            PRESS
+        );
 
         // Pressing a held key again (key repeat) is not a fresh press.
         let mut keyboard = ButtonInput::<KeyCode>::default();
         keyboard.press(KeyCode::ShiftLeft);
         keyboard.clear();
         keyboard.press(KeyCode::ShiftLeft);
-        assert_eq!(LoadButtons::read(&keyboard, &ButtonInput::default()), HOLD);
+        assert_eq!(
+            LoadButtons::read(&keyboard, &ButtonInput::default(), false),
+            HOLD
+        );
         // The left button and Space are swings, not loads.
         let mut mouse = ButtonInput::<MouseButton>::default();
         mouse.press(MouseButton::Left);
         let mut keyboard = ButtonInput::<KeyCode>::default();
         keyboard.press(KeyCode::Space);
-        assert_eq!(LoadButtons::read(&keyboard, &mouse), RELEASE);
+        assert_eq!(LoadButtons::read(&keyboard, &mouse, false), RELEASE);
+    }
+
+    #[test]
+    fn a_right_click_on_the_pause_control_is_not_a_load_press() {
+        let mut mouse = ButtonInput::<MouseButton>::default();
+        mouse.press(MouseButton::Right);
+        assert_eq!(
+            LoadButtons::read(&ButtonInput::default(), &mouse, true),
+            HOLD
+        );
+        let mut load = LoadControl::default();
+        load.update(HOLD, RoundState::PitchInFlight, 100);
+        assert_eq!(
+            load.started_step(),
+            None,
+            "a held button with no fresh press starts nothing"
+        );
     }
 
     #[test]

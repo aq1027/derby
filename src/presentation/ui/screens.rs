@@ -84,8 +84,6 @@ pub enum CompactPart {
     StackedActions,
     /// Full width normally; shares the row equally when compact.
     Half,
-    /// Shown only when compact (the second results table's header).
-    CompactOnly,
 }
 
 impl CompactPart {
@@ -114,7 +112,6 @@ impl CompactPart {
                     node.flex_basis = basis;
                 }
             }
-            CompactPart::CompactOnly => set_display(node, compact),
         }
     }
 }
@@ -680,9 +677,6 @@ fn record_summary(summary: &mut ChildSpawnerCommands) {
     );
 }
 
-/// Rows per results table in the compact arrangement, which shows two tables side by side.
-const RESULTS_ROWS_PER_HALF: usize = RESULTS_ROWS / 2;
-
 fn results_header<'a>(table: &'a mut ChildSpawnerCommands) -> EntityCommands<'a> {
     let header = RESULTS_HEADER
         .iter()
@@ -698,38 +692,37 @@ fn results_header<'a>(table: &'a mut ChildSpawnerCommands) -> EntityCommands<'a>
     widgets::table_row(table, header, false)
 }
 
-/// Swings 1-5 and 6-10 as two halves: stacked under one header normally (the spec 005 table),
-/// side by side with a header each when compact.
+/// The 10 swings in one full-width table on every screen. Two half-width tables side by side
+/// (spec 006 as first built) left the columns too narrow on a phone: headers and cells ran into
+/// each other. On a short screen the table scrolls instead, inside the results area.
 fn results_table(parent: &mut ChildSpawnerCommands) {
-    side_by_side(parent, SpaceSize::Xs, AlignItems::Stretch).with_children(|tables| {
-        let rows = results_rows(&[]);
-        for (index, rows) in rows.chunks(RESULTS_ROWS_PER_HALF).enumerate() {
-            half(tables, SpaceSize::Xs, AlignItems::Stretch).with_children(|table| {
-                let mut header = results_header(table);
-                if index > 0 {
-                    header
-                        .insert(CompactPart::CompactOnly)
-                        .entry::<Node>()
-                        .and_modify(|mut node| node.display = Display::None);
-                }
-                for (offset, contents) in rows.iter().enumerate() {
-                    let row = index * RESULTS_ROWS_PER_HALF + offset;
-                    let cells = contents
-                        .cells
-                        .clone()
-                        .into_iter()
-                        .zip(zones::RESULTS_COLUMNS)
-                        .enumerate()
-                        .map(|(column, (text, width_percent))| TableCell {
-                            text,
-                            tone: cell_tone(column, contents.timing),
-                            face: RESULTS_FACES[column],
-                            width_percent,
-                            marker: ResultsCell { row, column },
-                        });
-                    widgets::table_row(table, cells, row.is_multiple_of(2));
-                }
-            });
+    widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Stretch,
+            width: Val::Percent(zones::FULL),
+            ..default()
+        },
+    )
+    .with_children(|table| {
+        results_header(table);
+        for (row, contents) in results_rows(&[]).into_iter().enumerate() {
+            let cells = contents
+                .cells
+                .into_iter()
+                .zip(zones::RESULTS_COLUMNS)
+                .enumerate()
+                .map(|(column, (text, width_percent))| TableCell {
+                    text,
+                    tone: cell_tone(column, contents.timing),
+                    face: RESULTS_FACES[column],
+                    width_percent,
+                    marker: ResultsCell { row, column },
+                });
+            widgets::table_row(table, cells, row.is_multiple_of(2));
         }
     });
 }
@@ -1591,38 +1584,36 @@ mod tests {
                     };
                     assert_eq!(node.width, expected, "{screen:?} {size}");
                 }
-                CompactPart::CompactOnly => {
-                    let expected = if compact {
-                        Display::Flex
-                    } else {
-                        Display::None
-                    };
-                    assert_eq!(node.display, expected, "{screen:?} {size}");
-                }
             }
         }
     }
 
     #[test]
-    fn title_and_results_use_the_compact_arrangement_only_on_short_screens() {
+    fn the_title_uses_the_compact_arrangement_only_on_short_screens() {
         for (width, height) in [(740, 360), (844, 390)] {
             let mut app = layout_app(width, height);
-            for screen in [UiScreen::Title, UiScreen::Results] {
-                assert_arrangement(&mut app, screen, true, &format!("{width}x{height}"));
-            }
+            assert_arrangement(
+                &mut app,
+                UiScreen::Title,
+                true,
+                &format!("{width}x{height}"),
+            );
         }
         for (width, height) in [(960, 540), (1024, 768), (1280, 720), (1920, 1080)] {
             let mut app = layout_app(width, height);
-            for screen in [UiScreen::Title, UiScreen::Results] {
-                assert_arrangement(&mut app, screen, false, &format!("{width}x{height}"));
-            }
+            assert_arrangement(
+                &mut app,
+                UiScreen::Title,
+                false,
+                &format!("{width}x{height}"),
+            );
         }
     }
 
     #[test]
     fn the_arrangement_switches_when_the_height_crosses_540() {
         let mut app = layout_app(960, 540);
-        assert_arrangement(&mut app, UiScreen::Results, false, "960x540");
+        assert_arrangement(&mut app, UiScreen::Title, false, "960x540");
         let world = app.world_mut();
         let mut windows = world.query::<&mut Window>();
         windows
@@ -1631,7 +1622,7 @@ mod tests {
             .resolution
             .set(960.0, 500.0);
         app.update();
-        assert_arrangement(&mut app, UiScreen::Results, true, "960x500");
+        assert_arrangement(&mut app, UiScreen::Title, true, "960x500");
         let world = app.world_mut();
         let mut windows = world.query::<&mut Window>();
         windows
@@ -1640,35 +1631,38 @@ mod tests {
             .resolution
             .set(960.0, 600.0);
         app.update();
-        assert_arrangement(&mut app, UiScreen::Results, false, "960x600");
+        assert_arrangement(&mut app, UiScreen::Title, false, "960x600");
     }
 
     #[test]
-    fn the_compact_results_keep_ten_rows_in_two_tables_of_five() {
-        let mut app = layout_app(844, 390);
-        let world = app.world_mut();
-        let halves: Vec<Entity> = world
-            .query::<(Entity, &CompactPart)>()
-            .iter(world)
-            .filter(|(_, part)| **part == CompactPart::Half)
-            .map(|(entity, _)| entity)
-            .collect();
-        let mut rows_per_half: Vec<Vec<usize>> = halves
-            .iter()
-            .map(|half| {
-                let mut rows: Vec<usize> = descendants(world, *half)
-                    .into_iter()
-                    .filter_map(|entity| world.get::<ResultsCell>(entity))
-                    .filter(|cell| cell.column == 0)
-                    .map(|cell| cell.row)
-                    .collect();
-                rows.sort_unstable();
-                rows
-            })
-            .filter(|rows| !rows.is_empty())
-            .collect();
-        rows_per_half.sort();
-        assert_eq!(rows_per_half, [vec![0, 1, 2, 3, 4], vec![5, 6, 7, 8, 9]]);
+    fn the_results_keep_one_full_width_table_of_ten_rows_on_every_screen() {
+        // Two half-width tables were too narrow on a phone: the headers ran into each other.
+        for (width, height) in [(740, 360), (844, 390), (960, 540), (1280, 720)] {
+            let mut app = layout_app(width, height);
+            assert!(
+                compact_parts(&mut app, UiScreen::Results).is_empty(),
+                "{width}x{height}: Results has no compact arrangement"
+            );
+            let world = app.world_mut();
+            let mut rows: Vec<usize> = world
+                .query::<&ResultsCell>()
+                .iter(world)
+                .filter(|cell| cell.column == 0)
+                .map(|cell| cell.row)
+                .collect();
+            rows.sort_unstable();
+            assert_eq!(
+                rows,
+                (0..RESULTS_ROWS).collect::<Vec<_>>(),
+                "{width}x{height}"
+            );
+            let headers = world
+                .query::<&Text>()
+                .iter(world)
+                .filter(|text| text.0 == RESULTS_HEADER[1])
+                .count();
+            assert_eq!(headers, 1, "{width}x{height}: one header row");
+        }
     }
 
     // --- Spec 006 US1: rotate overlay (T015) ------------------------------------------------
@@ -1981,9 +1975,6 @@ mod tests {
                             Val::Percent(crate::presentation::theme::zones::FULL),
                             "{size}"
                         );
-                    }
-                    CompactPart::CompactOnly => {
-                        assert_eq!(node.display, Display::None, "{size}");
                     }
                 }
             }
