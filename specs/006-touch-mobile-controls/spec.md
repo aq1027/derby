@@ -4,7 +4,11 @@
 
 **Created**: 2026-12-13
 
-**Status**: Draft
+**Status**: Complete (2026-12-13; all tasks done, release gates pass (wasm +41,354 bytes gzipped, within
+budget), and the owner's checks on an iPhone, a tablet, and Chrome, Firefox, and Edge are recorded in
+`tests/browser-smoke.md`. Accepted exceptions: the interface is too big and crowded on phone screens,
+for a later spec; install and offline (quickstart step 9) were not tried; the perf script was not run,
+play felt smooth by eye; no Android phone was used)
 
 **Input**: User description: "would be nice to get touch/mobile controls but also account for pc player on browser too"
 
