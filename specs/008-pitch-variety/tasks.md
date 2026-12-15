@@ -174,11 +174,11 @@ habit. Lay off the pitches outside the zone: none of them uses a swing.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T067 [P] Add short "superseded by spec 008" notes, pointing to `specs/008-pitch-variety/contracts/`, where the single pitch, the round of 10 pitches or the load times are described: `specs/003-hitting-model/contracts/hitting-model.md`, `specs/004-player-models/contracts/contact-display.md`, `specs/005-plate-view-camera/contracts/plate-view.md` and `specs/007-load-timing-tradeoff/contracts/load-model.md`
-- [ ] T068 Run the release gates in `specs/008-pitch-variety/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth ≤ 187,798 bytes. Record the results there (SC-012)
-- [ ] T069 Owner playtest, step 15 of `specs/008-pitch-variety/quickstart.md`: every theme, reduced motion, the side view and pausing during a pitch, on desktop and a phone, recorded in `tests/browser-smoke.md`
-- [ ] T070 Ask the owner whether hints in Starter and Medium are worth a later spec (spec.md `Out of Scope`), and record the answer in `specs/008-pitch-variety/spec.md`
-- [ ] T071 Set the status in `specs/008-pitch-variety/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
+- [X] T067 [P] Add short "superseded by spec 008" notes, pointing to `specs/008-pitch-variety/contracts/`, where the single pitch, the round of 10 pitches or the load times are described: `specs/003-hitting-model/contracts/hitting-model.md`, `specs/004-player-models/contracts/contact-display.md`, `specs/005-plate-view-camera/contracts/plate-view.md` and `specs/007-load-timing-tradeoff/contracts/load-model.md`
+- [X] T068 Run the release gates in `specs/008-pitch-variety/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth ≤ 187,798 bytes. Record the results there (SC-012)
+- [X] T069 Owner playtest, step 15 of `specs/008-pitch-variety/quickstart.md`: every theme, reduced motion, the side view and pausing during a pitch, on desktop and a phone, recorded in `tests/browser-smoke.md`
+- [X] T070 Ask the owner whether hints in Starter and Medium are worth a later spec (spec.md `Out of Scope`), and record the answer in `specs/008-pitch-variety/spec.md`
+- [X] T071 Set the status in `specs/008-pitch-variety/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
 
 ---
 

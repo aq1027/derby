@@ -77,3 +77,23 @@ The constants in [data-model.md](data-model.md) are the knobs for anything that 
 - `cargo test`, fmt, clippy and the wasm check clean.
 - Playwright smoke passes.
 - The playtest above recorded in `tests/browser-smoke.md`.
+
+**Recorded (T068, 2026-12-15, commit `a0813bc`, trunk 0.22.2 as in CI)**:
+
+| Gate | Result |
+|------|--------|
+| `cargo fmt --check` | clean |
+| `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test` | 528 lib + 25 `round_flow` passed, 1 ignored (the `report_distribution` report) |
+| `cargo check --target wasm32-unknown-unknown` | clean |
+| Release `.wasm` | 9,421,369 bytes: +31,460 (0.34%), budget 187,798 |
+| Playwright smoke | 14 passed, 1 skipped (the touch round on desktop) |
+| Frame rate, computer | 60.00 fps, no frame over 16.8 ms, in Arcade and Ballpark |
+| Frame rate, phone | **not measured on a real phone**, accepted by the owner (2026-12-15). Emulated Pixel 7 on its side: 60.00 fps, no frame over 16.8 ms |
+| Playtest, steps 1 to 14 | accepted by the owner, in `tests/browser-smoke.md` |
+| Playtest, step 15 | accepted by the owner, in `tests/browser-smoke.md` |
+
+Frame rates are from `tests/t062-perf-console.js`: a minute of Hard for each theme, swings and pitches let go mixed, after
+a short warm-up, in headless Chromium on this PC's graphics card (RTX 3050 through WSL2). The slowest swing was drawn in
+32.8 ms on the computer and 63.6 ms on the emulated phone, against 100 ms. The emulated phone uses the PC's graphics card,
+so its numbers say nothing about a real phone.
