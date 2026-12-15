@@ -89,7 +89,7 @@ pub(crate) struct LandingMarkerLatch {
 
 impl LandingMarkerLatch {
     /// Returns whether the marker shows: from the moment the last hit's replay reaches its
-    /// landing index (`reached`) until the next pitch is thrown. Never for a miss or a no-swing.
+    /// landing index (`reached`) until the next pitch is thrown. Never for a miss or a pitch let go.
     pub(crate) fn update(
         &mut self,
         results: usize,
@@ -101,11 +101,7 @@ impl LandingMarkerLatch {
             self.results = results;
             self.landed = false;
         }
-        if last
-            .filter(|entry| entry.swung)
-            .and_then(|entry| entry.landing)
-            .is_none()
-        {
+        if last.and_then(|entry| entry.landing).is_none() {
             return false;
         }
         if reached {
@@ -869,13 +865,12 @@ mod tests {
     #[test]
     fn result_sounds_distinguish_contact_foul_home_run_and_miss() {
         let entry = |timing, outcome| SwingLogEntry {
-            pitch_number: 1,
+            swing_number: 1,
             timing,
             outcome,
             distance_feet: 0,
             points: 0,
             contact_offset: 0,
-            swung: true,
             hit_type: None,
             zone: None,
             load_timing: LoadTiming::None,
@@ -899,13 +894,12 @@ mod tests {
 
     fn sweet(outcome: Outcome) -> SwingLogEntry {
         SwingLogEntry {
-            pitch_number: 1,
+            swing_number: 1,
             timing: TimingClass::Ideal,
             outcome,
             distance_feet: 410,
             points: 200,
             contact_offset: 0,
-            swung: true,
             hit_type: Some(crate::game::hitting::HitType::FlyBall),
             zone: None,
             load_timing: LoadTiming::Perfect,
@@ -1015,13 +1009,12 @@ mod tests {
 
     fn logged(outcome: Outcome, landing: Option<Vec3>) -> SwingLogEntry {
         SwingLogEntry {
-            pitch_number: 1,
+            swing_number: 1,
             timing: TimingClass::Ideal,
             outcome,
             distance_feet: 0,
             points: 0,
             contact_offset: 0,
-            swung: true,
             hit_type: None,
             zone: None,
             load_timing: LoadTiming::None,
@@ -1051,15 +1044,15 @@ mod tests {
     }
 
     #[test]
-    fn the_marker_is_hidden_for_a_miss_or_no_swing() {
+    fn the_marker_is_hidden_for_a_miss_or_a_pitch_let_go() {
         let mut latch = LandingMarkerLatch::default();
         let miss = logged(Outcome::Miss, None);
         assert!(!latch.update(1, Some(&miss), true, RoundState::Result));
-        let no_swing = SwingLogEntry {
-            swung: false,
-            ..miss
-        };
-        assert!(!latch.update(2, Some(&no_swing), true, RoundState::Result));
+        // A hit lands and its marker shows; then the next pitch is let go, which adds no result.
+        let hit = logged(Outcome::InPlay, Some(Vec3::Z));
+        assert!(latch.update(2, Some(&hit), true, RoundState::Result));
+        assert!(!latch.update(2, None, false, RoundState::Result));
+        assert!(!latch.update(2, None, false, RoundState::Ready));
     }
 
     #[test]
@@ -1403,13 +1396,14 @@ mod tests {
             (transform.translation, *visibility)
         };
         let state = |app: &App| app.world().resource::<crate::app::Initialization>().state();
-        while state(&app) != RoundState::Result {
+        while state(&app) != RoundState::PitchInFlight {
             app.world_mut().run_schedule(FixedUpdate);
             app.update();
         }
+        // The ball is past the glove before the pitch is let go, so it is followed from the release.
         let mut deepest = f32::INFINITY;
         let mut hidden_frames = 0;
-        while state(&app) == RoundState::Result {
+        while state(&app) != RoundState::Ready {
             let (position, visibility) = drawn(&mut app);
             if visibility == Visibility::Hidden {
                 hidden_frames += 1;
@@ -1478,5 +1472,99 @@ mod tests {
         let (visibility, transform) = flash.single(app.world()).unwrap();
         assert_eq!(*visibility, Visibility::Visible);
         assert_eq!(transform.translation, contact.point);
+    }
+
+    // --- Spec 008 T029: a pitch let go replays nothing of the swing before it ---
+
+    #[derive(Resource, Default)]
+    struct Heard(Vec<SoundCue>);
+
+    fn listen(mut sounds: MessageReader<super::PlaySound>, mut heard: ResMut<Heard>) {
+        heard.0.extend(sounds.read().map(|sound| sound.0));
+    }
+
+    #[test]
+    fn a_pitch_let_go_replays_no_sound_flash_or_marker_from_the_hit_before_it() {
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(7));
+        app.init_resource::<PlayerSettings>()
+            .init_resource::<super::TimingFeedback>()
+            .init_resource::<Heard>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_message::<super::PlaySound>()
+            .add_systems(
+                Startup,
+                (
+                    super::spawn_timing_feedback_visuals,
+                    super::spawn_landing_marker,
+                ),
+            )
+            .add_systems(
+                Update,
+                (
+                    super::emit_sound_cues,
+                    listen,
+                    super::trigger_timing_feedback,
+                    super::update_landing_marker,
+                )
+                    .chain()
+                    .after(GameRulesSet),
+            );
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let state = |app: &App| app.world().resource::<crate::app::Initialization>().state();
+        let step = |app: &mut App| {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        };
+        let marker_shown = |app: &mut App| {
+            let mut query = app
+                .world_mut()
+                .query_filtered::<&Visibility, With<LandingMarker>>();
+            *query.single(app.world()).unwrap() != Visibility::Hidden
+        };
+        for _ in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+            step(&mut app);
+        }
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
+        app.update();
+        assert!(
+            app.world()
+                .resource::<super::TimingFeedback>()
+                .flash_remaining
+                > 0.0,
+            "the hit flashes"
+        );
+        while state(&app) != RoundState::PitchInFlight {
+            step(&mut app);
+        }
+        assert!(app.world().resource::<Heard>().0.contains(&SoundCue::Pitch));
+
+        // The second pitch is let go. Nothing of the first pitch's hit comes back.
+        app.world_mut().resource_mut::<Heard>().0.clear();
+        app.world_mut()
+            .resource_mut::<super::TimingFeedback>()
+            .flash_remaining = 0.0;
+        let mut results = 0;
+        while state(&app) != RoundState::PitchInFlight || results == 0 {
+            step(&mut app);
+            results += u32::from(state(&app) == RoundState::Result);
+            let context = format!("{:?}", state(&app));
+            assert!(!marker_shown(&mut app), "{context}: no marker");
+            let feedback = app.world().resource::<super::TimingFeedback>();
+            assert_eq!(feedback.flash_remaining, 0.0, "{context}: no flash");
+        }
+        assert_eq!(
+            app.world().resource::<Heard>().0,
+            [SoundCue::Pitch],
+            "only the next pitch makes a sound"
+        );
     }
 }

@@ -881,4 +881,60 @@ mod tests {
         projection.update(viewport.x, viewport.y);
         projection.get_clip_from_view()
     }
+
+    // --- Spec 008 T029: a pitch let go moves nothing ---
+
+    #[test]
+    fn the_camera_neither_shakes_nor_follows_after_a_pitch_let_go() {
+        use crate::app::{
+            AssetsReady, Initialization, PITCH_IDEAL_CONTACT_STEP, READY_DWELL_STEPS, RuleClock,
+            build_app,
+        };
+        use crate::game::{StartRound, SwingRequested, state::RoundState};
+        for camera_view in [CameraView::Plate, CameraView::Side] {
+            let mut app = build_app();
+            app.add_plugins(super::GameplayCameraPlugin);
+            app.world_mut().resource_mut::<PlayerSettings>().camera_view = camera_view;
+            app.world_mut().write_message(AssetsReady);
+            app.update();
+            app.world_mut().write_message(StartRound);
+            app.update();
+            let state = |app: &App| app.world().resource::<Initialization>().state();
+            let step = |app: &mut App| {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            };
+            let pose = |app: &mut App| {
+                let mut query = app
+                    .world_mut()
+                    .query_filtered::<&Transform, With<GameplayCamera>>();
+                *query.single(app.world()).unwrap()
+            };
+            let still = pose(&mut app);
+            for _ in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+                step(&mut app);
+            }
+            let fixed_step = app.world().resource::<RuleClock>().step();
+            app.world_mut().write_message(SwingRequested {
+                fixed_step,
+                load_started_step: None,
+            });
+            app.update();
+            assert!(app.world().resource::<CameraShake>().remaining > 0.0);
+            while state(&app) != RoundState::PitchInFlight {
+                step(&mut app);
+            }
+
+            app.world_mut().resource_mut::<CameraShake>().remaining = 0.0;
+            let mut results = 0;
+            while state(&app) != RoundState::PitchInFlight || results == 0 {
+                step(&mut app);
+                results += u32::from(state(&app) == RoundState::Result);
+                let shake = app.world().resource::<CameraShake>().remaining;
+                assert_eq!(shake, 0.0, "{camera_view:?}: no shake");
+                let moved = pose(&mut app).translation.distance(still.translation);
+                assert!(moved < 1e-3, "{camera_view:?}: moved {moved}");
+            }
+        }
+    }
 }

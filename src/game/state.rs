@@ -55,7 +55,10 @@ use super::swing::SwingResult;
 #[derive(Debug, Clone)]
 pub struct Round {
     swing_limit: u32,
+    /// Hits, fouls and swinging misses. Pitches let go are not swings.
     swings_taken: u32,
+    /// Every pitch thrown this round, swung at or not.
+    pitches_thrown: u32,
     home_runs: u32,
     score: u32,
     longest_hit: Feet,
@@ -78,6 +81,7 @@ impl Round {
         Self {
             swing_limit: Self::SWING_LIMIT,
             swings_taken: 0,
+            pitches_thrown: 0,
             home_runs: 0,
             score: 0,
             longest_hit: Feet::ZERO,
@@ -107,6 +111,7 @@ impl Round {
         }
 
         self.active_pitch = Some(pitch_id);
+        self.pitches_thrown += 1;
         self.state = RoundState::PitchInFlight;
         true
     }
@@ -123,6 +128,16 @@ impl Round {
             self.longest_hit = result.distance();
         }
         self.last_result = Some(result);
+        self.state = RoundState::Result;
+        true
+    }
+
+    /// The pitch in flight passed without a swing: it ends with no result and no swing used.
+    pub fn let_go(&mut self) -> bool {
+        if self.state != RoundState::PitchInFlight || self.active_pitch.take().is_none() {
+            return false;
+        }
+
         self.state = RoundState::Result;
         true
     }
@@ -191,6 +206,10 @@ impl Round {
         self.swings_taken
     }
 
+    pub fn pitches_thrown(&self) -> u32 {
+        self.pitches_thrown
+    }
+
     pub fn home_runs(&self) -> u32 {
         self.home_runs
     }
@@ -221,6 +240,7 @@ impl Round {
 
     fn reset_values(&mut self) {
         self.swings_taken = 0;
+        self.pitches_thrown = 0;
         self.home_runs = 0;
         self.score = 0;
         self.longest_hit = Feet::ZERO;
@@ -315,5 +335,98 @@ mod tests {
         assert!(round.advance_after_result());
         assert_eq!(round.state(), RoundState::Ready);
         assert!(round.set_active_pitch(2));
+    }
+
+    // --- Spec 008 T017: pitches let go ---
+
+    use super::{Round, RoundState as State};
+    use crate::game::swing::SwingResult;
+
+    /// Throws the next pitch and swings at its ideal moment.
+    fn swing_once(round: &mut Round, id: u64) {
+        assert!(round.set_active_pitch(id));
+        assert!(round.record_result(SwingResult::resolve(id, 60, 60, 45..=75, 0)));
+        assert!(round.advance_after_result());
+    }
+
+    #[test]
+    fn a_pitch_let_go_changes_nothing_but_the_pitch_count() {
+        let mut round = Round::new();
+        round.start();
+        for id in 1..=9 {
+            swing_once(&mut round, id);
+        }
+        let before = (
+            round.swings_taken(),
+            round.score(),
+            round.home_runs(),
+            round.longest_hit(),
+        );
+        assert_eq!(before.0, 9);
+        for id in 10..40 {
+            assert!(round.set_active_pitch(id));
+            assert!(round.let_go());
+            assert_eq!(round.state(), State::Result);
+            assert_eq!(round.active_pitch(), None);
+            let after = (
+                round.swings_taken(),
+                round.score(),
+                round.home_runs(),
+                round.longest_hit(),
+            );
+            assert_eq!(after, before);
+            assert!(round.advance_after_result());
+            assert_eq!(round.state(), State::Ready, "nine swings do not end it");
+        }
+        assert_eq!(round.pitches_thrown(), 39);
+        swing_once(&mut round, 40);
+        assert_eq!(round.state(), State::Complete, "the tenth swing does");
+        assert_eq!(round.pitches_thrown(), 40);
+    }
+
+    #[test]
+    fn only_a_pitch_in_flight_can_be_let_go() {
+        let mut round = Round::new();
+        assert!(!round.let_go(), "on the title");
+        round.start();
+        assert!(!round.let_go(), "before the pitch");
+        assert_eq!(round.state(), State::Ready);
+        round.set_active_pitch(1);
+        round.pause();
+        assert!(!round.let_go(), "paused");
+        assert_eq!(round.active_pitch(), Some(1), "the pitch is kept");
+        round.resume();
+        assert!(round.let_go());
+        assert!(!round.let_go(), "only once");
+        assert_eq!(round.state(), State::Result);
+        assert!(!round.record_result(SwingResult::resolve(1, 60, 60, 45..=75, 0)));
+        round.advance_after_result();
+        for id in 2..=11 {
+            swing_once(&mut round, id);
+        }
+        assert_eq!(round.state(), State::Complete);
+        assert!(!round.let_go(), "after the round");
+        assert_eq!(round.state(), State::Complete);
+    }
+
+    #[test]
+    fn the_pitch_count_resets_with_the_round() {
+        let mut round = Round::new();
+        round.start();
+        assert_eq!(round.pitches_thrown(), 0);
+        round.set_active_pitch(1);
+        assert_eq!(round.pitches_thrown(), 1, "counted when it is thrown");
+        assert!(!round.set_active_pitch(2));
+        assert_eq!(round.pitches_thrown(), 1, "a refused pitch is not thrown");
+        round.let_go();
+        round.advance_after_result();
+        swing_once(&mut round, 2);
+        assert_eq!(round.pitches_thrown(), 2);
+        round.pause();
+        round.restart();
+        assert_eq!(round.pitches_thrown(), 0);
+        round.set_active_pitch(3);
+        round.abandon();
+        assert_eq!(round.pitches_thrown(), 0);
     }
 }

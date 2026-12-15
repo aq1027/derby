@@ -5,6 +5,8 @@ use bevy::math::Vec3;
 use super::Feet;
 use super::ball_flight::{Flight, simulate_flight};
 use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadState, LoadTiming};
+use super::pitch::Pitch;
+use super::pitching::Location;
 use super::scoring::calculate_points;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,16 +93,38 @@ impl SwingResult {
         self
     }
 
-    /// Resolves an unloaded swing; see `resolve_loaded`.
+    /// Resolves a swing at `pitch` `contact_step` steps after its release: the pitch gives the
+    /// ideal moment, the window and the location. `swing_number` (1 to 10 within the round) and
+    /// the round `seed` choose the swing's random stream, so the same inputs always give the same
+    /// result, however many pitches were let go before it.
+    pub fn resolve_pitch(
+        swing_number: u64,
+        contact_step: u64,
+        load: LoadState,
+        pitch: &Pitch,
+        seed: u64,
+    ) -> Self {
+        Self::resolve_at(
+            swing_number,
+            contact_step,
+            load,
+            pitch.ideal_contact_step(),
+            pitch.valid_window(),
+            pitch.plan().location,
+            seed,
+        )
+    }
+
+    /// Resolves an unloaded swing at a pitch over the middle; see `resolve_loaded`.
     pub fn resolve(
-        pitch_number: u64,
+        swing_number: u64,
         contact_step: u64,
         ideal_contact_step: u64,
         valid_window: RangeInclusive<u64>,
         seed: u64,
     ) -> Self {
         Self::resolve_loaded(
-            pitch_number,
+            swing_number,
             contact_step,
             LoadState::None,
             ideal_contact_step,
@@ -109,34 +133,34 @@ impl SwingResult {
         )
     }
 
-    /// Resolves a swing with the load state it carried. `pitch_number` (1 to 10 within the
-    /// round) and the round `seed` choose the pitch's random stream, so the same inputs always
-    /// give the same result.
+    /// Resolves a swing at a pitch over the middle, with the load state it carried; see
+    /// `resolve_pitch`.
     pub fn resolve_loaded(
-        pitch_number: u64,
+        swing_number: u64,
         contact_step: u64,
         load: LoadState,
         ideal_contact_step: u64,
         valid_window: RangeInclusive<u64>,
         seed: u64,
     ) -> Self {
-        Self::resolve_contact(
-            pitch_number,
+        Self::resolve_at(
+            swing_number,
             contact_step,
             load,
             ideal_contact_step,
             valid_window,
+            Location::MIDDLE,
             seed,
         )
-        .with_load_timing(load.timing())
     }
 
-    fn resolve_contact(
-        pitch_number: u64,
+    fn resolve_at(
+        swing_number: u64,
         contact_step: u64,
         load: LoadState,
         ideal_contact_step: u64,
         valid_window: RangeInclusive<u64>,
+        location: Location,
         seed: u64,
     ) -> Self {
         let Some(contact) = Contact::new(
@@ -152,7 +176,8 @@ impl SwingResult {
                 Feet::ZERO,
                 false,
                 0,
-            );
+            )
+            .with_load_timing(load.timing());
         };
 
         let contact_offset = contact.offset;
@@ -167,10 +192,11 @@ impl SwingResult {
             TimingClass::Late
         };
 
-        let mut rng = HitRng::for_pitch(seed, pitch_number);
-        let launch = hitting::launch(&contact, load, &mut rng);
+        let mut rng = HitRng::for_pitch(seed, swing_number);
+        let launch = hitting::launch(&contact, load, location, &mut rng);
         let Some(flight) = simulate_flight(&launch) else {
-            return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0);
+            return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0)
+                .with_load_timing(load.timing());
         };
         let distance = flight.scored_distance;
         let points = calculate_points(distance, flight.crossed_fence);
@@ -184,6 +210,7 @@ impl SwingResult {
             points,
         )
         .with_flight(&flight)
+        .with_load_timing(load.timing())
     }
 
     pub fn timing_class(&self) -> TimingClass {

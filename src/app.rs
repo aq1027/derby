@@ -14,8 +14,8 @@ use crate::game::{
     SuspendRequested, SwingRequested,
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
     hitting::{FieldZone, HitType, LoadState, LoadTiming, mix64},
-    pitch::{CONTACT_WINDOW_STEPS, Pitch},
-    pitching::{Difficulty, PitchPlan},
+    pitch::{CONTACT_WINDOW_STEPS, LET_GO_STEPS, Pitch},
+    pitching::{Difficulty, Location, PitchPlan, PitchType, choose, pitch_rng},
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
@@ -25,6 +25,7 @@ use crate::presentation::{
     camera::GameplayCameraPlugin,
     figures::FiguresPlugin,
     input::GameplayInputPlugin,
+    pitch_view::PitchViewPlugin,
     stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
     touch::TouchPlugin,
@@ -76,20 +77,19 @@ impl Outcome {
     }
 }
 
-/// One resolved pitch of the current round, as shown in the results table and timing meter.
+/// One swing of the current round, as shown in the results table and timing meter. A pitch let go
+/// has no entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwingLogEntry {
-    pub pitch_number: u32,
+    pub swing_number: u32,
     pub timing: TimingClass,
     pub outcome: Outcome,
     pub distance_feet: u32,
     pub points: u32,
     pub contact_offset: i64,
-    /// `false` when the pitch window expired without a swing.
-    pub swung: bool,
-    /// `None` for a miss or no-swing.
+    /// `None` for a miss.
     pub hit_type: Option<HitType>,
-    /// `None` for a miss, no-swing, or foul.
+    /// `None` for a miss or foul.
     pub zone: Option<FieldZone>,
     pub load_timing: LoadTiming,
     pub sweet_spot: bool,
@@ -98,15 +98,14 @@ pub struct SwingLogEntry {
 }
 
 impl SwingLogEntry {
-    fn new(pitch_number: u32, result: &SwingResult, swung: bool) -> Self {
+    fn new(swing_number: u32, result: &SwingResult) -> Self {
         Self {
-            pitch_number,
+            swing_number,
             timing: result.timing_class(),
             outcome: Outcome::of(result),
             distance_feet: result.distance().value().round() as u32,
             points: result.points(),
             contact_offset: result.contact_offset(),
-            swung,
             hit_type: result.hit_type(),
             zone: result.zone(),
             load_timing: result.load_timing(),
@@ -116,16 +115,50 @@ impl SwingLogEntry {
     }
 }
 
+/// The pitch that just ended, swung at or let go. Nothing in it is published while the pitch is on
+/// its way, so nothing can name it early (spec 008 FR-013).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PitchReview {
+    pub kind: PitchType,
+    /// The speed shown, in miles per hour.
+    pub mph: u32,
+    pub location: Location,
+    /// The pitch itself, for the line of its path.
+    pub path: Pitch,
+    /// `None` for a pitch let go.
+    pub swing: Option<SwingLogEntry>,
+    /// The swing came after the pitch's window had closed.
+    pub too_late: bool,
+}
+
+impl PitchReview {
+    pub fn new(pitch: &Pitch, swing: Option<SwingLogEntry>) -> Self {
+        let late_limit = *pitch.valid_window().end() as i64 - pitch.ideal_contact_step() as i64;
+        Self {
+            kind: pitch.plan().kind,
+            mph: pitch.mph(),
+            location: pitch.plan().location,
+            path: *pitch,
+            swing,
+            too_late: swing.is_some_and(|swing| swing.contact_offset > late_limit),
+        }
+    }
+}
+
 /// Rule-owned values for presentation; UI code never recalculates them.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct PresentationSnapshot {
-    /// The pitch being played or just played (1-10); 0 outside a round.
-    pub pitch_number: u32,
+    /// The swing to come or just taken (1-10); 0 outside a round.
+    pub swing_number: u32,
     pub swing_limit: u32,
     pub score: u32,
     pub home_runs: u32,
     pub longest_hit_feet: u32,
+    /// The last pitch's swing: kept through the next pitch until it resolves, and `None` once a
+    /// pitch was let go, so an older swing is never shown again.
     pub last_result: Option<SwingLogEntry>,
+    /// The pitch that just resolved; cleared when the next pre-pitch pause starts.
+    pub last_pitch: Option<PitchReview>,
     pub swing_log: Vec<SwingLogEntry>,
     pub is_new_local_record: bool,
     pub local_best_score: Option<u32>,
@@ -134,12 +167,13 @@ pub struct PresentationSnapshot {
 impl Default for PresentationSnapshot {
     fn default() -> Self {
         Self {
-            pitch_number: 0,
+            swing_number: 0,
             swing_limit: Round::SWING_LIMIT,
             score: 0,
             home_runs: 0,
             longest_hit_feet: 0,
             last_result: None,
+            last_pitch: None,
             swing_log: Vec::new(),
             is_new_local_record: false,
             local_best_score: None,
@@ -148,21 +182,27 @@ impl Default for PresentationSnapshot {
 }
 
 impl PresentationSnapshot {
-    /// Results recorded this round; increases by one per resolved pitch.
+    /// Results recorded this round; increases by one per swing, and not for a pitch let go.
     pub fn results_recorded(&self) -> usize {
         self.swing_log.len()
     }
 }
 
-/// Pitch shown to the player: the upcoming or in-flight pitch before a result, the resolved pitch
-/// after it, and whichever applied when the round was paused.
-pub fn pitch_number(state: RoundState, paused_from: Option<RoundState>, swings_taken: u32) -> u32 {
+/// Swing shown to the player: the one to come before a result or after a pitch `let_go`, the one
+/// just taken after a swing, and whichever applied when the round was paused.
+pub fn swing_number(
+    state: RoundState,
+    paused_from: Option<RoundState>,
+    swings_taken: u32,
+    let_go: bool,
+) -> u32 {
     match state {
         RoundState::Ready | RoundState::PitchInFlight => swings_taken + 1,
+        RoundState::Result if let_go => swings_taken + 1,
         RoundState::Result | RoundState::Complete => swings_taken,
         RoundState::Paused => match paused_from {
             Some(previous) if previous != RoundState::Paused => {
-                pitch_number(previous, None, swings_taken)
+                swing_number(previous, None, swings_taken, let_go)
             }
             _ => swings_taken,
         },
@@ -213,7 +253,8 @@ pub struct ContactCue {
     /// Rule step the bat meets the ball: the press, or for contact further out front than the
     /// batter reaches from the box, the step the pitch comes on to the bat.
     pub meet_step: u64,
-    /// Where the bat meets the ball: the pitch's position at `meet_step`.
+    /// Where the bat meets the ball: the pitch's position at `meet_step`, held at
+    /// `CONTACT_HEIGHT_MIN` or higher for a hit and no farther back than the glove for a miss.
     pub point: Vec3,
     pub kind: ContactKind,
     /// Rule steps the load was held at the press; 0 with no load, or one started after the
@@ -226,12 +267,25 @@ pub struct ContactCue {
 /// the pitch comes on along its path to the bat (research R5).
 pub fn meet_contact_step(pitch: &Pitch, contact_step: u64) -> u64 {
     use crate::presentation::figures::{BATTER_ANCHOR, batter_reach_ahead};
-    let reach = BATTER_ANCHOR.z + batter_reach_ahead();
+    let out_of_reach = |step| {
+        let ball = pitch.position_at(step);
+        ball.z > BATTER_ANCHOR.z + batter_reach_ahead(ball)
+    };
     let mut step = contact_step;
-    while pitch.position_at(step).z > reach && step < contact_step + pitch.valid_window().end() {
+    while out_of_reach(step) && step < contact_step + pitch.valid_window().end() {
         step += 1;
     }
     step
+}
+
+/// Lowest scene height a hit is met at: the lowest point in view at the deepest contact (spec 008
+/// research R2). A low pitch has dropped below it by the time a late swing meets it.
+pub const CONTACT_HEIGHT_MIN: f32 = 0.45;
+
+/// Where the bat meets `pitch` for a hit `step` steps after the launch.
+pub fn met_point(pitch: &Pitch, step: u64) -> Vec3 {
+    let position = pitch.position_at(step);
+    position.with_y(position.y.max(CONTACT_HEIGHT_MIN))
 }
 
 /// Read-only timing cues for the figures, published after the rules run each step (research
@@ -417,6 +471,10 @@ struct GameplaySession {
     flight_elapsed_steps: u64,
     /// Invariant: one entry per result recorded in `round`; cleared whenever the round resets.
     swing_log: Vec<SwingLogEntry>,
+    /// The last pitch's swing; `None` before the first and after a pitch let go.
+    last_swing: Option<SwingLogEntry>,
+    /// The pitch that just resolved; `None` from the next pre-pitch pause.
+    last_pitch: Option<PitchReview>,
     /// Rule step the current pre-pitch pause began; `None` outside a round.
     pause_started_step: Option<u64>,
     /// The current pitch's resolved swing, if any.
@@ -426,7 +484,7 @@ struct GameplaySession {
     /// The current hit's shown flight for the camera, if it is a hit (spec 005 R5).
     hit_cue: Option<HitFlightCue>,
     /// The pitch carrying on: to the bat out front before an early hit leaves, or to the
-    /// catcher's glove after a swung miss or a no-swing.
+    /// catcher's glove after a swung miss or a pitch let go.
     carry: Option<Pitch>,
     /// Rule steps left before an early hit's ball reaches the bat and its flight starts.
     meet_wait: u64,
@@ -448,6 +506,8 @@ impl Default for GameplaySession {
             flight_path: Vec::new(),
             flight_elapsed_steps: 0,
             swing_log: Vec::new(),
+            last_swing: None,
+            last_pitch: None,
             pause_started_step: None,
             contact: None,
             flight_display: None,
@@ -478,6 +538,12 @@ impl GameplaySession {
         };
     }
 
+    /// Forgets the round's swings when it starts, restarts or is left.
+    fn clear_swings(&mut self) {
+        self.swing_log.clear();
+        self.last_swing = None;
+    }
+
     /// The current pitch once its ball is past the plate, unless it was hit (`FigureCues.passed`).
     fn passed_pitch(&self) -> Option<Pitch> {
         // With a flight path the carried pitch is an early hit's, on its way to the bat.
@@ -491,6 +557,7 @@ impl GameplaySession {
     /// the round's state has changed, so a new pre-pitch pause starts here when it is `Ready`.
     fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
         self.pause_started_step = (self.round.state() == RoundState::Ready).then_some(step);
+        self.last_pitch = None;
         self.contact = None;
         self.flight_display = None;
         self.hit_cue = None;
@@ -558,6 +625,7 @@ pub fn build_render_app() -> App {
         GameplayCameraPlugin,
         FiguresPlugin,
         GameplayAnimationPlugin,
+        PitchViewPlugin,
         GameplayInputPlugin,
         TouchPlugin,
         GameplayUiPlugin,
@@ -722,6 +790,8 @@ fn configure_fixed_step(mut fixed_time: ResMut<Time<Fixed>>) {
 pub const PITCH_IDEAL_CONTACT_STEP: u64 = Difficulty::Starter.fastball_steps();
 pub const PITCH_WINDOW_START: u64 = PITCH_IDEAL_CONTACT_STEP - CONTACT_WINDOW_STEPS;
 pub const PITCH_WINDOW_END: u64 = PITCH_IDEAL_CONTACT_STEP + CONTACT_WINDOW_STEPS;
+/// The last step a swing at it still counts; on the next it was let go.
+pub const PITCH_LET_GO_STEP: u64 = PITCH_IDEAL_CONTACT_STEP + LET_GO_STEPS;
 /// The pre-pitch pause: a 0.25 s set and the pitcher's fixed 1.0 s windup, released at the launch
 /// (spec 004 research R3; was 90).
 pub const READY_DWELL_STEPS: u64 = 150;
@@ -757,15 +827,17 @@ fn advance_rules(
     match state {
         RoundState::Ready if phase_elapsed >= READY_DWELL_STEPS => {
             let pitch_id = session.next_pitch_id;
+            // The pitches thrown before this one number the pitcher's draws and the script.
+            let thrown = session.round.pitches_thrown();
             if session.round.set_active_pitch(pitch_id) {
                 session.next_pitch_id += 1;
-                // Every pitch still adds a swing, so the swings count the pitches thrown until
-                // pitches can be let go (spec 008 T021, T024).
-                let thrown = session.round.swings_taken() as usize;
-                session.pitch = Some(script.and_then(|script| script.plan(thrown)).map_or_else(
-                    || new_pitch(pitch_id),
-                    |plan| Pitch::new(pitch_id, Difficulty::Starter, plan),
-                ));
+                let difficulty = Difficulty::Starter;
+                let plan = script
+                    .and_then(|script| script.plan(thrown as usize))
+                    .unwrap_or_else(|| {
+                        choose(difficulty, &mut pitch_rng(session.round_seed.0, thrown))
+                    });
+                session.pitch = Some(Pitch::new(pitch_id, difficulty, plan));
                 session.launch_step = step;
                 session.begin_phase(step);
                 *ball = BallPresentation::Pitch {
@@ -779,24 +851,16 @@ fn advance_rules(
                 return;
             };
             pitch.advance();
+            // The pitch stays open a moment after the catch: the ball waits in the glove.
             *ball = BallPresentation::Pitch {
-                position: pitch.position_at(pitch.elapsed_steps()),
+                position: carried_pitch_position(pitch, pitch.elapsed_steps()),
             };
             if pitch.is_expired() {
-                let pitch = *pitch;
-                let miss = SwingResult::resolve(
-                    u64::from(session.round.swings_taken()) + 1,
-                    pitch.elapsed_steps(),
-                    pitch.ideal_contact_step(),
-                    pitch.valid_window(),
-                    session.round_seed.0,
-                );
-                record_result(
+                end_pitch(
                     &mut session,
                     &mut initialization,
                     &mut ball,
                     &mut pitch_resolved,
-                    miss,
                     None,
                     step,
                 );
@@ -838,36 +902,44 @@ fn advance_rules(
     }
 }
 
-fn record_result(
+/// Ends the pitch in flight: with the swing that resolved it and where the bat met the ball, or
+/// with `None` once it was let go, which records no result (FR-002).
+fn end_pitch(
     session: &mut GameplaySession,
     initialization: &mut Initialization,
     ball: &mut BallPresentation,
     pitch_resolved: &mut MessageWriter<PitchResolved>,
-    result: SwingResult,
-    contact: Option<ContactCue>,
+    swing: Option<(SwingResult, ContactCue)>,
     step: u64,
 ) -> bool {
-    let swung = contact.is_some();
     let Some(pitch_id) = session.round.active_pitch() else {
         return false;
     };
-    // The same launch the rules flew, so the replayed ball lands where it was scored.
-    let flight_path = simulate_flight(&result.launch())
-        .map(|flight| flight.path)
-        .unwrap_or_default();
-    if !session.round.record_result(result) {
+    let ended = match swing {
+        Some((result, _)) => session.round.record_result(result),
+        None => session.round.let_go(),
+    };
+    if !ended {
         return false;
     }
-    let pitch_number = session.round.swings_taken();
-    session
-        .swing_log
-        .push(SwingLogEntry::new(pitch_number, &result, swung));
+    // The same launch the rules flew, so the replayed ball lands where it was scored.
+    let flight_path = swing
+        .and_then(|(result, _)| simulate_flight(&result.launch()))
+        .map(|flight| flight.path)
+        .unwrap_or_default();
+    let swing_number = session.round.swings_taken();
+    session.last_swing = swing.map(|(result, _)| SwingLogEntry::new(swing_number, &result));
+    let entry = session.last_swing;
+    session.swing_log.extend(entry);
 
     let pitch = session.pitch.take();
+    session.last_pitch = pitch.map(|pitch| PitchReview::new(&pitch, entry));
+    let contact = swing.map(|(_, contact)| contact);
+    let landing = swing.and_then(|(result, _)| result.landing());
     session.contact = contact;
     session.flight_display = contact
         .filter(|cue| cue.kind == ContactKind::Contact && !flight_path.is_empty())
-        .map(|cue| FlightDisplay::new(cue.point, &flight_path, result.landing()));
+        .map(|cue| FlightDisplay::new(cue.point, &flight_path, landing));
     // An early hit's ball comes on to the bat first; the dwell after it lands is unchanged.
     session.meet_wait = session
         .flight_display
@@ -923,7 +995,7 @@ fn apply_asset_loading_result(
     if assets_ready.read().next().is_some() {
         initialization.state = RoundState::Title;
         session.round.abandon();
-        session.swing_log.clear();
+        session.clear_swings();
     }
 }
 
@@ -945,7 +1017,7 @@ fn apply_start_round_requests(
     ) && session.round.start()
     {
         session.choose_round_seed(fixed_seed.as_deref());
-        session.swing_log.clear();
+        session.clear_swings();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -989,7 +1061,7 @@ fn apply_restart_requests(
 
     if session.round.restart() {
         session.choose_round_seed(fixed_seed.as_deref());
-        session.swing_log.clear();
+        session.clear_swings();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -1011,7 +1083,7 @@ fn apply_return_to_title_requests(
         RoundState::Paused | RoundState::Complete
     ) && session.round.abandon()
     {
-        session.swing_log.clear();
+        session.clear_swings();
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -1032,7 +1104,7 @@ fn resolve_swing_requests(
 
     for swing in swing_requests.read() {
         let launch_step = session.launch_step;
-        let pitch_number = u64::from(session.round.swings_taken()) + 1;
+        let swing_number = u64::from(session.round.swings_taken()) + 1;
         let seed = session.round_seed.0;
         let Some(pitch) = session.pitch.as_mut() else {
             break;
@@ -1045,14 +1117,7 @@ fn resolve_swing_requests(
         pitch.try_swing(contact_step);
         // The load is timed on the rule clock, so it may have started before the pitch.
         let load = LoadState::at(swing.fixed_step, swing.valid_load_start());
-        let result = SwingResult::resolve_loaded(
-            pitch_number,
-            contact_step,
-            load,
-            pitch.ideal_contact_step(),
-            pitch.valid_window(),
-            seed,
-        );
+        let result = SwingResult::resolve_pitch(swing_number, contact_step, load, pitch, seed);
         // Where the bat meets the ball (contracts/contact-display.md): where it is at the
         // press, or out front at the bat's reach for a very early hit.
         let kind = if Outcome::of(&result) == Outcome::Miss {
@@ -1060,26 +1125,28 @@ fn resolve_swing_requests(
         } else {
             ContactKind::Contact
         };
-        let meet = match kind {
-            ContactKind::Contact => meet_contact_step(pitch, contact_step),
-            ContactKind::Miss => contact_step,
+        let (meet, point) = match kind {
+            ContactKind::Contact => {
+                let meet = meet_contact_step(pitch, contact_step);
+                (meet, met_point(pitch, meet))
+            }
+            ContactKind::Miss => (contact_step, carried_pitch_position(pitch, contact_step)),
         };
         let contact = ContactCue {
             step: swing.fixed_step,
             meet_step: swing.fixed_step + (meet - contact_step),
-            point: pitch.position_at(meet),
+            point,
             kind,
             load_held: swing
                 .valid_load_start()
                 .map_or(0, |started| swing.fixed_step - started),
         };
-        if record_result(
+        if end_pitch(
             &mut session,
             &mut initialization,
             &mut ball,
             &mut pitch_resolved,
-            result,
-            Some(contact),
+            Some((result, contact)),
             clock.step,
         ) {
             break;
@@ -1131,10 +1198,13 @@ fn synchronize_snapshot(
     mut session: ResMut<GameplaySession>,
     mut local_best: ResMut<LocalBest>,
 ) {
-    snapshot.pitch_number = pitch_number(
+    snapshot.swing_number = swing_number(
         session.round.state(),
         session.round.paused_from(),
         session.round.swings_taken(),
+        session
+            .last_pitch
+            .is_some_and(|pitch| pitch.swing.is_none()),
     );
     snapshot.swing_limit = session.round.swing_limit();
     snapshot.score = session.round.score();
@@ -1143,7 +1213,8 @@ fn synchronize_snapshot(
     if snapshot.swing_log != session.swing_log {
         snapshot.swing_log.clone_from(&session.swing_log);
     }
-    snapshot.last_result = session.swing_log.last().copied();
+    snapshot.last_result = session.last_swing;
+    snapshot.last_pitch = session.last_pitch;
 
     let is_complete = matches!(session.round.state(), RoundState::Complete);
     // Only a completed round is eligible, and it is judged exactly once.
@@ -1174,8 +1245,9 @@ mod tests {
     use super::{
         AssetLoadOutcome, AssetsFailed, AssetsReady, FLIGHT_PLAYBACK_RATE, FigureCues,
         FixedRoundSeed, GameplaySession, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP,
-        PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RetryLoading, RoundSeed,
-        RuleClock, StartRound, SwingLogEntry, build_app, combine_load_states, pitch_number,
+        PITCH_LET_GO_STEP, PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RetryLoading,
+        RoundSeed, RuleClock, StartRound, SwingLogEntry, build_app, combine_load_states,
+        swing_number,
     };
     use crate::game::hitting::{FieldZone, LoadTiming};
     use crate::game::state::RoundState;
@@ -1208,7 +1280,7 @@ mod tests {
         app
     }
 
-    /// Plays one pitch: swings at the ideal step, or lets the window expire.
+    /// Plays one pitch: swings at the middle pitch's ideal step, or lets the pitch go.
     fn play_pitch(app: &mut App, swing: bool) {
         run_fixed_until(app, RoundState::PitchInFlight);
         if swing {
@@ -1222,7 +1294,7 @@ mod tests {
             });
             app.update();
         } else {
-            for _ in 0..=PITCH_WINDOW_END {
+            while state(app) == RoundState::PitchInFlight {
                 app.world_mut().run_schedule(FixedUpdate);
             }
         }
@@ -1238,77 +1310,85 @@ mod tests {
 
     #[test]
     fn pitch_number_follows_each_state() {
-        assert_eq!(pitch_number(RoundState::Title, None, 0), 0);
-        assert_eq!(pitch_number(RoundState::Loading, None, 0), 0);
-        assert_eq!(pitch_number(RoundState::LoadFailure, None, 0), 0);
-        assert_eq!(pitch_number(RoundState::Ready, None, 0), 1);
-        assert_eq!(pitch_number(RoundState::PitchInFlight, None, 0), 1);
-        assert_eq!(pitch_number(RoundState::Result, None, 1), 1);
-        assert_eq!(pitch_number(RoundState::Ready, None, 1), 2);
-        assert_eq!(pitch_number(RoundState::Complete, None, 10), 10);
-        assert_eq!(
-            pitch_number(RoundState::Paused, Some(RoundState::PitchInFlight), 3),
-            4
-        );
-        assert_eq!(
-            pitch_number(RoundState::Paused, Some(RoundState::Ready), 3),
-            4
-        );
-        assert_eq!(
-            pitch_number(RoundState::Paused, Some(RoundState::Result), 3),
-            3
-        );
+        use RoundState::*;
+        for (state, paused_from, swings, let_go, expected) in [
+            (Title, None, 0, false, 0),
+            (Loading, None, 0, false, 0),
+            (LoadFailure, None, 0, false, 0),
+            (Ready, None, 0, false, 1),
+            (PitchInFlight, None, 0, false, 1),
+            (Result, None, 1, false, 1),
+            (Ready, None, 1, false, 2),
+            (Complete, None, 10, false, 10),
+            (Paused, Some(PitchInFlight), 3, false, 4),
+            (Paused, Some(Ready), 3, false, 4),
+            (Paused, Some(Result), 3, false, 3),
+            // After a pitch let go the same swing is still to come.
+            (Result, None, 0, true, 1),
+            (Result, None, 3, true, 4),
+            (Paused, Some(Result), 3, true, 4),
+        ] {
+            assert_eq!(
+                swing_number(state, paused_from, swings, let_go),
+                expected,
+                "{state:?} from {paused_from:?}, {swings} swings, let go {let_go}"
+            );
+        }
     }
 
     #[test]
-    fn snapshot_reads_pitch_one_of_ten_before_the_first_pitch() {
+    fn snapshot_reads_swing_one_of_ten_before_the_first_pitch() {
         let mut app = started_app();
         assert_eq!(state(&app), RoundState::Ready);
         let ready = snapshot(&app);
-        assert_eq!((ready.pitch_number, ready.swing_limit), (1, 10));
+        assert_eq!((ready.swing_number, ready.swing_limit), (1, 10));
         assert_eq!(ready.last_result, None);
 
         play_pitch(&mut app, true);
-        assert_eq!(snapshot(&app).pitch_number, 1);
+        assert_eq!(snapshot(&app).swing_number, 1);
         run_fixed_until(&mut app, RoundState::Ready);
-        assert_eq!(snapshot(&app).pitch_number, 2);
+        assert_eq!(snapshot(&app).swing_number, 2);
 
         app.world_mut().write_message(PauseRequested);
         app.update();
         assert_eq!(state(&app), RoundState::Paused);
-        assert_eq!(snapshot(&app).pitch_number, 2);
+        assert_eq!(snapshot(&app).swing_number, 2);
     }
 
     #[test]
-    fn swing_log_matches_swings_taken_and_records_swung() {
+    fn swing_log_matches_swings_taken_and_skips_pitches_let_go() {
         let mut app = started_app();
         assert_log_invariant(&app);
 
         play_pitch(&mut app, true);
         assert_log_invariant(&app);
         let swung = snapshot(&app).last_result.expect("first result");
-        assert!(swung.swung);
-        assert_eq!(swung.pitch_number, 1);
+        assert_eq!(swung.swing_number, 1);
         assert_eq!(swung.timing, TimingClass::Ideal);
 
         play_pitch(&mut app, false);
         assert_log_invariant(&app);
-        let taken = snapshot(&app).last_result.expect("second result");
-        assert!(!taken.swung, "an expired window is not a swing");
-        assert_eq!(taken.timing, TimingClass::Miss);
-        assert_eq!(taken.pitch_number, 2);
+        let after = snapshot(&app);
+        assert_eq!(
+            after.last_result, None,
+            "the older swing is not shown again"
+        );
+        assert_eq!(after.swing_log, [swung]);
+        assert_eq!(after.swing_number, 2, "the second swing is still to come");
+        run_fixed_until(&mut app, RoundState::Ready);
+        assert_eq!(snapshot(&app).swing_number, 2);
+        assert_eq!(snapshot(&app).last_result, None);
 
-        for _ in 2..10 {
-            play_pitch(&mut app, false);
+        for _ in 1..10 {
+            play_pitch(&mut app, true);
             assert_log_invariant(&app);
         }
         run_fixed_until(&mut app, RoundState::Complete);
         assert_log_invariant(&app);
-        assert_eq!(snapshot(&app).swing_log.len(), 10);
         let numbers: Vec<_> = snapshot(&app)
             .swing_log
             .iter()
-            .map(|entry| entry.pitch_number)
+            .map(|entry| entry.swing_number)
             .collect();
         assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
     }
@@ -1333,12 +1413,12 @@ mod tests {
         app.update();
         assert_eq!(state(&app), RoundState::Title);
         assert!(snapshot(&app).swing_log.is_empty());
-        assert_eq!(snapshot(&app).pitch_number, 0);
+        assert_eq!(snapshot(&app).swing_number, 0);
 
         app.world_mut().write_message(StartRound);
         app.update();
         assert!(snapshot(&app).swing_log.is_empty());
-        assert_eq!(snapshot(&app).pitch_number, 1);
+        assert_eq!(snapshot(&app).swing_number, 1);
     }
 
     #[test]
@@ -1364,8 +1444,8 @@ mod tests {
     #[test]
     fn swing_log_entry_copies_the_hit_fields_from_the_result() {
         let hit = SwingResult::resolve(1, 72, 72, 57..=87, 0);
-        let entry = SwingLogEntry::new(3, &hit, true);
-        assert_eq!(entry.pitch_number, 3);
+        let entry = SwingLogEntry::new(3, &hit);
+        assert_eq!(entry.swing_number, 3);
         assert_eq!(entry.hit_type, hit.hit_type());
         assert!(entry.hit_type.is_some());
         assert_eq!(entry.zone, Some(FieldZone::Center));
@@ -1375,7 +1455,7 @@ mod tests {
         assert!(entry.landing.is_some());
 
         let miss = SwingResult::resolve(2, 99, 72, 57..=87, 0);
-        let entry = SwingLogEntry::new(4, &miss, false);
+        let entry = SwingLogEntry::new(4, &miss);
         assert_eq!(entry.hit_type, None);
         assert_eq!(entry.zone, None);
         assert_eq!(entry.landing, None);
@@ -1454,7 +1534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_load_held_through_the_window_is_a_no_swing() {
+    fn a_load_held_through_a_pitch_let_go_ends_with_it() {
         use bevy::input::{ButtonInput, keyboard::KeyCode, mouse::MouseButton};
 
         let mut app = started_app();
@@ -1470,13 +1550,32 @@ mod tests {
             .world()
             .resource::<crate::presentation::input::LoadControl>();
         assert!(load.started_step().is_some(), "the load is held");
-        for _ in 0..=PITCH_WINDOW_END {
+        // Held from here on: no frame after this one is a fresh press.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let load_started = |app: &App| {
+            app.world()
+                .resource::<crate::presentation::input::LoadControl>()
+                .started_step()
+        };
+        for _ in 0..=PITCH_LET_GO_STEP {
+            assert_eq!(load_started(&app), load.started_step(), "held to the end");
             app.world_mut().run_schedule(FixedUpdate);
             app.update();
         }
         assert_eq!(state(&app), RoundState::Result);
-        let entry = snapshot(&app).last_result.expect("the pitch expired");
-        assert!(!entry.swung, "loading is never a swing");
+        assert!(
+            snapshot(&app).swing_log.is_empty(),
+            "loading is never a swing"
+        );
+        assert_eq!(snapshot(&app).last_result, None);
+        // Still holding the key, the next pitch has no load until a fresh press.
+        while state(&app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            assert_eq!(load_started(&app), None, "the load ended with the pitch");
+        }
     }
 
     #[test]
@@ -2250,5 +2349,218 @@ mod tests {
         app.update();
         assert_eq!(state(&app), RoundState::Title);
         assert_eq!(hit_cue(&app), None, "cleared on the title");
+    }
+
+    // --- Spec 008 T024, T025: thrown pitches, late swings and the pitch review ---
+
+    use super::{CONTACT_HEIGHT_MIN, PitchReview, met_point};
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, choose, pitch_rng};
+
+    /// A started round with `seed`, throwing `script`, or the pitcher's own choices.
+    fn round_with(seed: u64, script: Option<Vec<PitchPlan>>) -> App {
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(seed));
+        match script {
+            Some(script) => app.insert_resource(PitchScript(script)),
+            None => {
+                app.world_mut().remove_resource::<PitchScript>();
+                &mut app
+            }
+        };
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    fn pitch_in_flight(app: &App) -> Pitch {
+        app.world()
+            .resource::<GameplaySession>()
+            .pitch
+            .expect("a pitch is in flight")
+    }
+
+    #[test]
+    fn without_a_script_the_pitcher_chooses_by_seed_and_pitches_thrown() {
+        let mut app = round_with(5, None);
+        let mut thrown = Vec::new();
+        for pitch in 0..12 {
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            let plan = pitch_in_flight(&app).plan();
+            assert_eq!(plan, choose(Difficulty::Starter, &mut pitch_rng(5, pitch)));
+            thrown.push(plan.location.u());
+            // Swung at or let go, the next pitch is the next one in the pitcher's stream.
+            play_pitch(&mut app, pitch % 3 == 0);
+        }
+        for spot in [-0.5, 0.0, 0.5] {
+            assert!(thrown.contains(&spot), "{spot} in {thrown:?}");
+        }
+    }
+
+    #[test]
+    fn a_swing_is_judged_by_the_pitch_it_was_at() {
+        for (u, ideal) in [(0.5, 70), (-0.5, 74)] {
+            let mut app = round_with(3, Some(vec![fastball_at(u, 0.0)]));
+            swing_at(&mut app, ideal);
+            let entry = snapshot(&app).last_result.expect("a swing");
+            assert_eq!(entry.contact_offset, 0, "measured from its own ideal step");
+            let pitch = Pitch::new(1, Difficulty::Starter, fastball_at(u, 0.0));
+            let expected = SwingResult::resolve_pitch(1, ideal, LoadState::None, &pitch, 3);
+            assert_eq!(entry.landing, expected.landing());
+        }
+    }
+
+    #[test]
+    fn the_ball_waits_in_the_glove_while_the_pitch_can_still_be_swung_at() {
+        for plan in [fastball_at(0.0, 0.0), fastball_at(-1.0, -1.0)] {
+            let mut app = round_with(1, Some(vec![plan]));
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            let pitch = pitch_in_flight(&app);
+            let mut waited = 0;
+            while state(&app) == RoundState::PitchInFlight {
+                let BallPresentation::Pitch { position } = ball(&app) else {
+                    panic!("the ball is on its way or in the glove");
+                };
+                assert!(position.z >= CATCHER_GLOVE_DEPTH - 1e-4, "{position}");
+                if position.z <= CATCHER_GLOVE_DEPTH + 1e-4 {
+                    assert_eq!(position, pitch.glove_point());
+                    waited += 1;
+                }
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert!(waited >= 10, "caught before it was let go: {waited} steps");
+        }
+    }
+
+    #[test]
+    fn a_late_miss_is_met_no_farther_back_than_the_glove() {
+        for plan in [fastball_at(0.0, 0.0), fastball_at(-1.0, -1.0)] {
+            let mut app = round_with(1, Some(vec![plan]));
+            let pitch = Pitch::new(1, Difficulty::Starter, plan);
+            swing_at(&mut app, pitch.let_go_step());
+            let cue = cues(&app).contact.expect("a late swing still counts");
+            assert_eq!(cue.kind, ContactKind::Miss);
+            assert_eq!(cue.point, pitch.glove_point());
+        }
+    }
+
+    #[test]
+    fn no_hit_is_met_lower_than_the_lowest_point_in_view() {
+        let low = Pitch::new(1, Difficulty::Starter, fastball_at(-1.0, -1.0));
+        let window = low.valid_window();
+        let raw = low.position_at(*window.end());
+        assert!(
+            raw.y < CONTACT_HEIGHT_MIN,
+            "low enough to need the limit: {raw}"
+        );
+        for step in window.clone() {
+            let (met, position) = (met_point(&low, step), low.position_at(step));
+            assert!(met.y >= CONTACT_HEIGHT_MIN, "step {step}: {met}");
+            assert_eq!((met.x, met.z), (position.x, position.z), "only lifted");
+            if position.y >= CONTACT_HEIGHT_MIN {
+                assert_eq!(met, position, "step {step}");
+            }
+        }
+        // The app's cue uses it, and the hit leaves from there.
+        let mut app = round_with(1, Some(vec![low.plan()]));
+        swing_at(&mut app, *window.end());
+        let cue = cues(&app).contact.expect("a hit");
+        assert_eq!(cue.kind, ContactKind::Contact);
+        assert_eq!(cue.point.y, CONTACT_HEIGHT_MIN);
+        let first = hit_cue(&app).expect("a hit").shown_at(0);
+        assert!(first.distance(cue.point) < 1e-3, "{first} vs {}", cue.point);
+    }
+
+    #[test]
+    fn the_review_appears_when_the_pitch_resolves_and_goes_at_the_next_pause() {
+        let plan = fastball_at(0.5, 0.0);
+        // (swing step, or let go; whether it was too late)
+        for (swing, too_late) in [
+            (Some(20), false),
+            (Some(70), false),
+            (Some(86), true),
+            (Some(100), true),
+            (None, false),
+        ] {
+            let context = format!("swing {swing:?}");
+            let mut app = round_with(2, Some(vec![plan]));
+            while state(&app) != RoundState::PitchInFlight {
+                assert_eq!(snapshot(&app).last_pitch, None, "{context}: the windup");
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            match swing {
+                Some(step) => {
+                    swing_at(&mut app, step);
+                }
+                None => {
+                    while state(&app) == RoundState::PitchInFlight {
+                        assert_eq!(snapshot(&app).last_pitch, None, "{context}: on its way");
+                        app.world_mut().run_schedule(FixedUpdate);
+                    }
+                }
+            }
+            let shown = snapshot(&app);
+            let review = shown.last_pitch.expect("a review");
+            assert_eq!(review.kind, PitchType::FourSeam);
+            assert_eq!(review.mph, 85);
+            assert_eq!(review.location, plan.location);
+            assert_eq!(review.path.plan(), plan);
+            assert_eq!(review.swing, shown.last_result, "{context}");
+            assert_eq!(review.swing.is_some(), swing.is_some(), "{context}");
+            assert_eq!(review.too_late, too_late, "{context}");
+            while state(&app) == RoundState::Result {
+                assert_eq!(snapshot(&app).last_pitch, Some(review), "{context}: kept");
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert_eq!(snapshot(&app).last_pitch, None, "{context}: the next pause");
+        }
+    }
+
+    #[test]
+    fn restart_and_the_title_clear_the_review_and_the_last_result() {
+        let shown = |app: &App| -> (Option<PitchReview>, bool) {
+            let snapshot = snapshot(app);
+            (snapshot.last_pitch, snapshot.last_result.is_some())
+        };
+        let mut app = started_app();
+        for swing in [true, false] {
+            play_pitch(&mut app, swing);
+            app.world_mut().write_message(PauseRequested);
+            app.update();
+            assert!(shown(&app).0.is_some(), "pausing keeps it");
+            app.world_mut().write_message(RestartRound);
+            app.update();
+            assert_eq!(shown(&app), (None, false), "restart");
+        }
+        play_pitch(&mut app, true);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        assert_eq!(shown(&app), (None, false), "the title");
+    }
+
+    /// FR-013: until it resolves, two different pitches publish the same snapshot and cues.
+    #[test]
+    fn nothing_published_names_the_pitch_before_it_resolves() {
+        let mut inner = round_with(9, Some(vec![fastball_at(0.5, 0.0)]));
+        let mut outer = round_with(9, Some(vec![fastball_at(-0.5, 0.0)]));
+        for step in 0..READY_DWELL_STEPS + 72 {
+            assert_eq!(snapshot(&inner), snapshot(&outer), "step {step}");
+            assert_eq!(cues(&inner), cues(&outer), "step {step}");
+            for app in [&mut inner, &mut outer] {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+        }
+        for app in [&mut inner, &mut outer] {
+            assert_eq!(state(app), RoundState::PitchInFlight);
+            while state(app) == RoundState::PitchInFlight {
+                assert_eq!(snapshot(app).last_pitch, None);
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+        }
+        assert_ne!(snapshot(&inner).last_pitch, snapshot(&outer).last_pitch);
     }
 }

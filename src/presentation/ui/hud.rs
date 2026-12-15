@@ -21,7 +21,7 @@ use super::roles::{
 };
 use super::{outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
-    FigureCues, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END,
+    FigureCues, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PitchReview,
     PresentationSnapshot, RuleClock, SwingLogEntry,
 };
 use crate::game::hitting::{HitType, LoadState, LoadTiming, PERFECT_BAND_STEPS};
@@ -49,10 +49,10 @@ pub struct ControlsReminderText;
 /// Which scoreboard value a text shows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScoreboardField {
-    /// "Pitch 3 of 10".
-    Pitch,
-    /// "3/10", under a PITCH caption in the score bug.
-    PitchCount,
+    /// "Swing 3 of 10".
+    Swing,
+    /// "3/10", under a SWING caption in the score bug.
+    SwingCount,
     Score,
     HomeRuns,
 }
@@ -82,18 +82,18 @@ pub fn controls_reminder(touch_ui: bool, zones: TouchZones) -> &'static str {
 /// Widest score the scoreboard reserves room for, so the panel never resizes mid-round.
 const SCORE_WIDTH_SAMPLE: &str = "0000";
 
-pub fn pitch_text(snapshot: &PresentationSnapshot) -> String {
+pub fn swing_text(snapshot: &PresentationSnapshot) -> String {
     format!(
-        "Pitch {} of {}",
-        snapshot.pitch_number, snapshot.swing_limit
+        "Swing {} of {}",
+        snapshot.swing_number, snapshot.swing_limit
     )
 }
 
 fn field_text(field: ScoreboardField, snapshot: &PresentationSnapshot) -> String {
     match field {
-        ScoreboardField::Pitch => pitch_text(snapshot),
-        ScoreboardField::PitchCount => {
-            format!("{}/{}", snapshot.pitch_number, snapshot.swing_limit)
+        ScoreboardField::Swing => swing_text(snapshot),
+        ScoreboardField::SwingCount => {
+            format!("{}/{}", snapshot.swing_number, snapshot.swing_limit)
         }
         // Padded after the digits to the widest score, so the panel width stays fixed for four
         // digits while the number sits right beside its SCORE label.
@@ -213,7 +213,7 @@ fn card_scoreboard(parent: &mut ChildSpawnerCommands) {
     .with_children(|board| {
         board.spawn((
             HudElement,
-            ScoreboardField::Pitch,
+            ScoreboardField::Swing,
             Text::new(""),
             TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Heading),
         ));
@@ -312,8 +312,8 @@ fn score_bug(parent: &mut ChildSpawnerCommands) {
         bug_segment(
             bug,
             SurfaceRole::Raised,
-            "PITCH",
-            ScoreboardField::PitchCount,
+            "SWING",
+            ScoreboardField::SwingCount,
             TextTone::Muted,
             TextTone::Primary,
         );
@@ -420,16 +420,19 @@ pub enum TimingReading {
 }
 
 impl TimingReading {
-    pub fn of(entry: &SwingLogEntry) -> Self {
-        if !entry.swung {
-            TimingReading::NoSwing
-        } else if entry.contact_offset < -WINDOW_HALF_STEPS {
-            TimingReading::OutsideEarly
-        } else if entry.contact_offset > WINDOW_HALF_STEPS {
+    /// An outer pitch's window closes early, at the catcher's glove, so the rules say what was
+    /// too late; the offset alone does not.
+    pub fn of(review: &PitchReview) -> Self {
+        let Some(swing) = review.swing else {
+            return TimingReading::NoSwing;
+        };
+        if review.too_late {
             TimingReading::OutsideLate
+        } else if swing.contact_offset < -WINDOW_HALF_STEPS {
+            TimingReading::OutsideEarly
         } else {
             TimingReading::InWindow {
-                position: entry.contact_offset as f32 / WINDOW_HALF_STEPS as f32,
+                position: swing.contact_offset as f32 / WINDOW_HALF_STEPS as f32,
             }
         }
     }
@@ -456,38 +459,37 @@ impl TimingReading {
 }
 
 /// The meter's text label; it always pairs with the marker color and shape (FR-016).
-pub fn meter_label(entry: &SwingLogEntry) -> &'static str {
-    match TimingReading::of(entry) {
-        TimingReading::NoSwing => "No swing",
+pub fn meter_label(review: &PitchReview) -> &'static str {
+    let Some(swing) = review.swing else {
+        return "No swing";
+    };
+    match TimingReading::of(review) {
         TimingReading::OutsideEarly => "Too early",
         TimingReading::OutsideLate => "Too late",
-        reading @ TimingReading::InWindow { .. }
-            if entry.timing == TimingClass::Ideal && reading.in_perfect_band() =>
-        {
-            "Perfect"
-        }
-        TimingReading::InWindow { .. } => timing_text(entry.timing),
+        reading if swing.timing == TimingClass::Ideal && reading.in_perfect_band() => "Perfect",
+        _ => timing_text(swing.timing),
     }
 }
 
-fn meter_tone(entry: &SwingLogEntry) -> TextTone {
-    if entry.swung {
-        TextTone::Timing(TimingKind::of(entry.timing, entry.outcome))
-    } else {
-        TextTone::Muted
-    }
+/// A pitch let go is neither a good nor a bad result, so it takes the muted tone.
+fn result_tone(review: &PitchReview) -> TextTone {
+    review.swing.map_or(TextTone::Muted, |swing| {
+        TextTone::Timing(TimingKind::of(swing.timing, swing.outcome))
+    })
 }
+
+/// The callout headline for a pitch let go.
+pub const NO_SWING: &str = "NO SWING";
 
 /// Shown on the accent surface beside the headline of a sweet-spot hit (FR-017, FR-022).
 pub const SWEET_SPOT_BADGE: &str = "SWEET SPOT";
 
-/// The callout headline by hit type (contracts/hit-readout.md Callout); the meter keeps the
+/// The callout headline for a swing, by hit type (contracts/hit-readout.md Callout); the meter keeps the
 /// timing.
 pub fn callout_headline(entry: &SwingLogEntry) -> &'static str {
     match entry.outcome {
         Outcome::HomeRun => "HOME RUN!",
         Outcome::Foul => "FOUL",
-        Outcome::Miss if !entry.swung => "NO SWING",
         Outcome::Miss => "MISS",
         Outcome::InPlay => match entry.hit_type {
             Some(HitType::Grounder) => "GROUNDER",
@@ -551,9 +553,10 @@ pub fn callout_badge(entry: &SwingLogEntry) -> Option<&'static str> {
     }
 }
 
-/// The callout and meter show only while a result is on screen; never before the swing resolves.
+/// The callout and meter show only while a result is on screen, a pitch let go included; never
+/// before the pitch resolves.
 pub fn shows_result_feedback(state: RoundState, snapshot: &PresentationSnapshot) -> bool {
-    state == RoundState::Result && snapshot.last_result.is_some()
+    state == RoundState::Result && snapshot.last_pitch.is_some()
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -573,12 +576,15 @@ pub enum CalloutField {
     Stats,
 }
 
+/// The part of the callout about the swing: hidden for a pitch let go, which has nothing to say
+/// beyond its headline.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalloutSwingDetail;
+
 /// The Broadcast banner's direction: the zone of a fair ball, otherwise the outcome.
 pub fn banner_direction(entry: &SwingLogEntry) -> String {
     if is_fair_hit(entry) {
         direction_text(entry).to_uppercase()
-    } else if !entry.swung {
-        callout_headline(entry).to_owned()
     } else {
         outcome_text(entry.outcome).to_uppercase()
     }
@@ -634,25 +640,27 @@ pub struct MeterMarker;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeterLabel;
 
-/// Tracks the callout entrance. It starts once per new result, never on a restyle.
+/// Tracks the callout entrance. It starts once per pitch that ends, never on a restyle.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResultFeedback {
-    seen_results: usize,
+    /// The id of the last pitch shown; ids never repeat in a session.
+    seen_pitch: Option<u64>,
     pub entrance_elapsed: f32,
     /// Entrances started this session.
     pub entrances: u32,
 }
 
 impl ResultFeedback {
-    /// Starts an entrance when a result arrives, then advances it by `delta` seconds.
-    pub fn advance(&mut self, results_recorded: usize, delta: f32) {
-        if results_recorded > self.seen_results {
+    /// Starts an entrance when the pitch with id `ended` is first shown, then advances it by
+    /// `delta` seconds.
+    pub fn advance(&mut self, ended: Option<u64>, delta: f32) {
+        if ended.is_some() && ended != self.seen_pitch {
+            self.seen_pitch = ended;
             self.entrances += 1;
             self.entrance_elapsed = 0.0;
         } else {
             self.entrance_elapsed += delta;
         }
-        self.seen_results = results_recorded;
     }
 
     /// Callout scale: eases in to 1 over [`CALLOUT_ENTRANCE_SECONDS`], or is 1 at once with
@@ -734,7 +742,7 @@ fn spawn_banner(commands: &mut Commands) {
                         ..default()
                     },
                 )
-                .insert(HudElement)
+                .insert((HudElement, CalloutSwingDetail))
                 .with_children(|bar| {
                     bar.spawn((
                         HudElement,
@@ -793,6 +801,7 @@ fn spawn_callout(commands: &mut Commands) {
                 callout.spawn((
                     HudElement,
                     CalloutField::Detail,
+                    CalloutSwingDetail,
                     Text::new(""),
                     TextRole::body(TextTone::Primary),
                 ));
@@ -965,13 +974,14 @@ pub fn spawn_result_feedback(mut commands: Commands) {
     spawn_meter(&mut commands);
 }
 
-/// Starts the callout entrance once per new result.
+/// Starts the callout entrance once per pitch that ends.
 pub fn track_result_entrance(
     time: Res<Time>,
     snapshot: Res<PresentationSnapshot>,
     mut feedback: ResMut<ResultFeedback>,
 ) {
-    feedback.advance(snapshot.results_recorded(), time.delta_secs());
+    let ended = snapshot.last_pitch.map(|review| review.path.id());
+    feedback.advance(ended, time.delta_secs());
 }
 
 type CalloutQuery<'w, 's> =
@@ -997,6 +1007,16 @@ type MarkerQuery<'w, 's> =
     Query<'w, 's, (&'static mut Node, &'static mut MarkerRole), With<MeterMarker>>;
 type BadgeQuery<'w, 's> =
     Query<'w, 's, &'static mut Node, (With<CalloutBadge>, Without<MeterMarker>)>;
+type SwingDetailQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Node,
+    (
+        With<CalloutSwingDetail>,
+        Without<CalloutBadge>,
+        Without<MeterMarker>,
+    ),
+>;
 type BadgeTextQuery<'w, 's> = Query<
     'w,
     's,
@@ -1008,7 +1028,7 @@ type BadgeTextQuery<'w, 's> = Query<
     ),
 >;
 
-/// Shows, fills, and scales the callout and meter from the last result.
+/// Shows, fills, and scales the callout and meter from the pitch that just ended.
 #[allow(clippy::too_many_arguments)]
 pub fn update_result_feedback(
     initialization: Res<Initialization>,
@@ -1023,6 +1043,7 @@ pub fn update_result_feedback(
     mut markers: MarkerQuery,
     mut badges: BadgeQuery,
     mut badge_texts: BadgeTextQuery,
+    mut swing_details: SwingDetailQuery,
     cues: Res<FigureCues>,
     mut power: Query<(&PowerSegment, &mut SurfaceRole)>,
 ) {
@@ -1041,7 +1062,7 @@ pub fn update_result_feedback(
         set_visible(&mut visibility, shown && settings.timing_meter);
     }
 
-    let Some(entry) = snapshot.last_result.filter(|_| shown) else {
+    let Some(review) = snapshot.last_pitch.filter(|_| shown) else {
         return;
     };
     // Where the load meter stood at the swing; empty with no load or no swing.
@@ -1053,14 +1074,18 @@ pub fn update_result_feedback(
     if !(snapshot.is_changed() || initialization.is_changed()) {
         return;
     }
-    let kind = TimingKind::of(entry.timing, entry.outcome);
+    let headline = review
+        .swing
+        .map_or(NO_SWING, |swing| callout_headline(&swing));
+    let of_swing =
+        |text: fn(&SwingLogEntry) -> String| review.swing.as_ref().map_or_else(String::new, text);
     for (field, mut text, mut role) in &mut texts {
         let (value, tone) = match field {
-            CalloutField::Headline => (callout_headline(&entry).to_owned(), meter_tone(&entry)),
-            CalloutField::Detail => (callout_detail(&entry), TextTone::Primary),
-            CalloutField::Tag => (callout_headline(&entry).to_owned(), TextTone::OnSecondary),
-            CalloutField::Direction => (banner_direction(&entry), meter_tone(&entry)),
-            CalloutField::Stats => (banner_stats(&entry), TextTone::Primary),
+            CalloutField::Headline => (headline.to_owned(), result_tone(&review)),
+            CalloutField::Detail => (of_swing(callout_detail), TextTone::Primary),
+            CalloutField::Tag => (headline.to_owned(), TextTone::OnSecondary),
+            CalloutField::Direction => (of_swing(banner_direction), result_tone(&review)),
+            CalloutField::Stats => (of_swing(banner_stats), TextTone::Primary),
         };
         if text.0 != value {
             text.0 = value;
@@ -1069,17 +1094,27 @@ pub fn update_result_feedback(
             role.tone = tone;
         }
     }
+    let swing_display = if review.swing.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut swing_details {
+        if node.display != swing_display {
+            node.display = swing_display;
+        }
+    }
     for (mut text, mut role) in &mut labels {
-        let value = meter_label(&entry);
+        let value = meter_label(&review);
         if text.0 != value {
             text.0 = value.to_owned();
         }
-        let tone = meter_tone(&entry);
+        let tone = result_tone(&review);
         if role.tone != tone {
             role.tone = tone;
         }
     }
-    let badge = callout_badge(&entry);
+    let badge = review.swing.as_ref().and_then(callout_badge);
     let display = if badge.is_some() {
         Display::Flex
     } else {
@@ -1097,14 +1132,17 @@ pub fn update_result_feedback(
             }
         }
     }
-    let reading = TimingReading::of(&entry);
+    let reading = TimingReading::of(&review);
     for (mut node, mut role) in &mut markers {
-        let next_role = MarkerRole {
-            kind,
-            shape: MarkerShape::of(kind),
-        };
-        if *role != next_role {
-            *role = next_role;
+        if let Some(swing) = review.swing {
+            let kind = TimingKind::of(swing.timing, swing.outcome);
+            let next_role = MarkerRole {
+                kind,
+                shape: MarkerShape::of(kind),
+            };
+            if *role != next_role {
+                *role = next_role;
+            }
         }
         match reading.marker_left() {
             Some(left) => {
@@ -1597,10 +1635,10 @@ pub fn update_controls_reminder(
 
 /// Zone labels show at this share of the muted text tone's opacity.
 pub const ZONE_LABEL_OPACITY: f32 = 0.6;
-/// How long the zone labels take to fade out from the first pitch past the last shown one.
+/// How long the zone labels take to fade out from the first swing past the last shown one.
 pub const ZONE_LABEL_FADE_SECONDS: f32 = 0.5;
-/// Zone labels show for pitches 1 to this one.
-pub const ZONE_LABEL_PITCHES: u32 = 3;
+/// Zone labels show until this many swings are taken; pitches let go do not count.
+pub const ZONE_LABEL_SWINGS: u32 = 3;
 
 /// The full-width row holding both zone labels.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -1636,10 +1674,10 @@ pub struct ZoneLabelFade {
 }
 
 impl ZoneLabelFade {
-    /// Zero through pitch 3; counts up from the 4th pitch; held while paused; back to zero
+    /// Zero through swing 3; counts up from the 4th swing; held while paused; back to zero
     /// outside a round.
-    pub fn advance(&mut self, state: RoundState, pitch: u32, delta: f32) {
-        if zone_labels_can_show(state) && pitch > ZONE_LABEL_PITCHES {
+    pub fn advance(&mut self, state: RoundState, swing: u32, delta: f32) {
+        if zone_labels_can_show(state) && swing > ZONE_LABEL_SWINGS {
             self.elapsed += delta;
         } else if state != RoundState::Paused {
             self.elapsed = 0.0;
@@ -1652,14 +1690,14 @@ impl ZoneLabelFade {
 pub fn zone_label_opacity(
     touch_ui: bool,
     state: RoundState,
-    pitch: u32,
+    swing: u32,
     fade_elapsed: f32,
     reduced_motion: bool,
 ) -> f32 {
     if !touch_ui || !zone_labels_can_show(state) {
         return 0.0;
     }
-    if pitch <= ZONE_LABEL_PITCHES {
+    if swing <= ZONE_LABEL_SWINGS {
         return ZONE_LABEL_OPACITY;
     }
     if reduced_motion {
@@ -1722,8 +1760,8 @@ pub fn update_zone_labels(
     mut labels: Query<(&ZoneLabel, &mut Text, &mut TextColor)>,
 ) {
     let state = initialization.state();
-    let pitch = snapshot.pitch_number;
-    fade.advance(state, pitch, time.delta_secs());
+    let swing = snapshot.swing_number;
+    fade.advance(state, swing, time.delta_secs());
 
     let mode = mode.as_deref().copied().unwrap_or_default();
     let portrait = windows
@@ -1734,7 +1772,7 @@ pub fn update_zone_labels(
     let opacity = zone_label_opacity(
         mode.touch_controls() && !portrait,
         state,
-        pitch,
+        swing,
         fade.elapsed,
         reduced_motion,
     );
@@ -1760,8 +1798,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        CONTROLS_REMINDER, HudElement, ScoreboardField, field_text, pitch_text,
-        shows_controls_reminder, shows_scoreboard, spawn_hud, update_hud,
+        CONTROLS_REMINDER, HudElement, ScoreboardField, field_text, shows_controls_reminder,
+        shows_scoreboard, spawn_hud, swing_text, update_hud,
     };
     use crate::app::{AssetsReady, Initialization, PresentationSnapshot, build_app};
     use crate::game::StartRound;
@@ -1769,7 +1807,7 @@ mod tests {
     use crate::presentation::ui::widgets::UiButton;
 
     #[test]
-    fn scoreboard_reads_pitch_one_of_ten_before_the_first_pitch() {
+    fn scoreboard_reads_swing_one_of_ten_before_the_first_pitch() {
         let mut app = build_app();
         app.add_systems(Startup, spawn_hud)
             .add_systems(Update, update_hud.after(crate::app::GameRulesSet));
@@ -1781,25 +1819,41 @@ mod tests {
         let mut fields = app.world_mut().query::<(&ScoreboardField, &Text)>();
         let pitch = fields
             .iter(app.world())
-            .find(|(field, _)| **field == ScoreboardField::Pitch)
+            .find(|(field, _)| **field == ScoreboardField::Swing)
             .map(|(_, text)| text.0.clone());
-        assert_eq!(pitch.as_deref(), Some("Pitch 1 of 10"));
+        assert_eq!(pitch.as_deref(), Some("Swing 1 of 10"));
     }
 
     #[test]
-    fn pitch_advances_once_per_result() {
+    fn the_swing_count_advances_once_per_swing_and_not_for_a_pitch_let_go() {
         let mut app = build_app();
         app.world_mut().write_message(AssetsReady);
         app.update();
         app.world_mut().write_message(StartRound);
         app.update();
         let state = |app: &App| app.world().resource::<Initialization>().state();
-        let shown = |app: &App| pitch_text(app.world().resource::<PresentationSnapshot>());
+        let shown = |app: &App| swing_text(app.world().resource::<PresentationSnapshot>());
 
         let mut seen = vec![shown(&app)];
+        let mut pitches = 0;
+        let mut was_in_flight = false;
         let mut guard = 0;
         while state(&app) != RoundState::Complete {
             app.world_mut().run_schedule(FixedUpdate);
+            let in_flight = state(&app) == RoundState::PitchInFlight;
+            if in_flight && !was_in_flight {
+                pitches += 1;
+                // Every third pitch is let go.
+                if pitches % 3 != 0 {
+                    let fixed_step = app.world().resource::<crate::app::RuleClock>().step();
+                    app.world_mut().write_message(crate::game::SwingRequested {
+                        fixed_step,
+                        load_started_step: None,
+                    });
+                    app.update();
+                }
+            }
+            was_in_flight = in_flight;
             let text = shown(&app);
             if seen.last() != Some(&text) {
                 seen.push(text);
@@ -1807,12 +1861,13 @@ mod tests {
             guard += 1;
             assert!(guard < 20_000, "round never completed");
         }
+        assert_eq!(pitches, 14, "ten swings and four pitches let go");
         let expected: Vec<_> = (1..=10)
-            .map(|pitch| format!("Pitch {pitch} of 10"))
+            .map(|swing| format!("Swing {swing} of 10"))
             .collect();
         assert_eq!(
             seen, expected,
-            "each pitch shown once, in order, through results"
+            "each swing shown once, in order, through results"
         );
     }
 
@@ -1893,19 +1948,25 @@ mod tests {
         CalloutRoot, IDEAL_BAND, MeterRoot, PERFECT_BAND, ResultFeedback, TimingReading,
         WINDOW_HALF_STEPS, callout_detail, callout_headline, meter_label,
     };
-    use crate::app::{Outcome, SwingLogEntry};
+    use crate::app::{Outcome, PitchReview, SwingLogEntry, new_pitch};
     use crate::game::hitting::LoadTiming;
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
     use crate::game::swing::TimingClass;
+
+    /// The review of a middle pitch `entry` was the swing at.
+    fn review(entry: SwingLogEntry) -> PitchReview {
+        PitchReview::new(&new_pitch(1), Some(entry))
+    }
 
     fn swing(offset: i64, timing: TimingClass, outcome: Outcome) -> SwingLogEntry {
         SwingLogEntry {
-            pitch_number: 1,
+            swing_number: 1,
             timing,
             outcome,
             distance_feet: if outcome == Outcome::Miss { 0 } else { 380 },
             points: if outcome == Outcome::Miss { 0 } else { 95 },
             contact_offset: offset,
-            swung: true,
             hit_type: None,
             zone: None,
             load_timing: LoadTiming::None,
@@ -1915,7 +1976,7 @@ mod tests {
     }
 
     fn reading(offset: i64) -> TimingReading {
-        TimingReading::of(&swing(offset, TimingClass::Early, Outcome::InPlay))
+        TimingReading::of(&review(swing(offset, TimingClass::Early, Outcome::InPlay)))
     }
 
     #[test]
@@ -1927,21 +1988,47 @@ mod tests {
     }
 
     #[test]
-    fn no_swing_has_no_marker() {
-        let take = SwingLogEntry {
-            swung: false,
-            ..swing(16, TimingClass::Miss, Outcome::Miss)
-        };
-        assert_eq!(TimingReading::of(&take), TimingReading::NoSwing);
+    fn a_pitch_let_go_has_no_marker() {
+        let let_go = PitchReview::new(&new_pitch(1), None);
+        assert_eq!(TimingReading::of(&let_go), TimingReading::NoSwing);
         assert_eq!(TimingReading::NoSwing.marker_left(), None);
-        assert_eq!(meter_label(&take), "No swing");
-        assert_eq!(callout_headline(&take), "NO SWING");
+        assert_eq!(meter_label(&let_go), "No swing");
+    }
+
+    /// FR-004, FR-003: an outer pitch's window closes at the glove, 13 steps after its ideal step.
+    #[test]
+    fn a_swing_after_the_window_reads_too_late_however_close_to_the_ideal_step() {
+        let outer = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(-0.5, 0.0).expect("finite"),
+        };
+        let pitch = Pitch::new(1, Difficulty::Starter, outer);
+        let read = |offset, timing, outcome| {
+            let review = PitchReview::new(&pitch, Some(swing(offset, timing, outcome)));
+            (TimingReading::of(&review), meter_label(&review))
+        };
+        assert_eq!(
+            read(13, TimingClass::Late, Outcome::InPlay),
+            (
+                TimingReading::InWindow {
+                    position: 13.0 / 15.0
+                },
+                "Late"
+            )
+        );
+        for offset in [14, 15, 16, 30] {
+            assert_eq!(
+                read(offset, TimingClass::Miss, Outcome::Miss),
+                (TimingReading::OutsideLate, "Too late"),
+                "offset {offset}"
+            );
+        }
     }
 
     #[test]
     fn swings_outside_the_window_pin_past_its_edges() {
-        let early = swing(-16, TimingClass::Miss, Outcome::Miss);
-        let late = swing(16, TimingClass::Miss, Outcome::Miss);
+        let early = review(swing(-16, TimingClass::Miss, Outcome::Miss));
+        let late = review(swing(16, TimingClass::Miss, Outcome::Miss));
         assert_eq!(TimingReading::of(&early), TimingReading::OutsideEarly);
         assert_eq!(TimingReading::of(&late), TimingReading::OutsideLate);
         assert_eq!(meter_label(&early), "Too early");
@@ -1978,7 +2065,7 @@ mod tests {
         for offset in [-2, 0, 2] {
             assert!(reading(offset).in_perfect_band());
             let entry = swing(offset, TimingClass::Ideal, Outcome::HomeRun);
-            assert_eq!(meter_label(&entry), "Perfect");
+            assert_eq!(meter_label(&review(entry)), "Perfect");
             assert_eq!(
                 callout_headline(&entry),
                 "HOME RUN!",
@@ -1988,7 +2075,7 @@ mod tests {
         for offset in [-3, 3, 6] {
             assert!(!reading(offset).in_perfect_band());
             let entry = swing(offset, TimingClass::Ideal, Outcome::InPlay);
-            assert_eq!(meter_label(&entry), "Ideal");
+            assert_eq!(meter_label(&review(entry)), "Ideal");
         }
         assert!(!TimingReading::NoSwing.in_perfect_band());
     }
@@ -2065,7 +2152,7 @@ mod tests {
     }
 
     #[test]
-    fn home_runs_fouls_misses_and_no_swings_read_per_the_contract() {
+    fn home_runs_fouls_and_misses_read_per_the_contract() {
         let home_run = SwingLogEntry {
             outcome: Outcome::HomeRun,
             ..fair(HitType::FlyBall, FieldZone::LeftLine, 402, 200)
@@ -2087,13 +2174,7 @@ mod tests {
         let miss = swing(-16, TimingClass::Miss, Outcome::Miss);
         assert_eq!(callout_headline(&miss), "MISS");
         assert_eq!(callout_detail(&miss), "Miss  |  +0", "unchanged");
-        let take = SwingLogEntry {
-            swung: false,
-            ..miss
-        };
-        assert_eq!(callout_headline(&take), "NO SWING");
-        assert_eq!(callout_detail(&take), "Miss  |  +0", "unchanged");
-        assert_eq!(banner_direction(&take), "NO SWING");
+        assert_eq!(banner_direction(&miss), "MISS");
 
         let mut headlines: Vec<_> = [
             fair(HitType::Grounder, FieldZone::Center, 120, 30),
@@ -2103,11 +2184,11 @@ mod tests {
             home_run,
             foul,
             miss,
-            take,
         ]
         .iter()
         .map(callout_headline)
         .collect();
+        headlines.push(super::NO_SWING);
         headlines.sort_unstable();
         headlines.dedup();
         assert_eq!(headlines.len(), 8, "each result reads differently");
@@ -2207,14 +2288,14 @@ mod tests {
     #[test]
     fn entrance_scales_in_within_150_ms_or_appears_at_once() {
         let mut feedback = ResultFeedback::default();
-        feedback.advance(1, 0.0);
+        feedback.advance(Some(1), 0.0);
         assert!(feedback.callout_scale(false) < 1.0, "starts small");
         assert_eq!(
             feedback.callout_scale(true),
             1.0,
             "reduced motion is instant"
         );
-        feedback.advance(1, 0.15);
+        feedback.advance(Some(1), 0.15);
         assert_eq!(feedback.callout_scale(false), 1.0, "done by 150 ms");
     }
 
@@ -2317,7 +2398,7 @@ mod tests {
             .map(|(_, text)| text.0.clone())
             .unwrap();
         assert_eq!(headline, callout_headline(&entry));
-        assert!(entry.swung && entry.outcome != Outcome::Miss, "{entry:?}");
+        assert!(entry.outcome != Outcome::Miss, "{entry:?}");
         let load_words = world
             .query::<&Text>()
             .iter(world)
@@ -2334,6 +2415,84 @@ mod tests {
             .collect();
         assert_eq!(badges.len(), 2, "one per callout arrangement");
         assert!(badges.iter().all(|display| *display == Display::None));
+    }
+
+    /// Lets the next pitch go, updating the app each step.
+    fn let_one_go(app: &mut App) {
+        while state(app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        while state(app) == RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        assert_eq!(state(app), RoundState::Result);
+    }
+
+    #[test]
+    fn a_pitch_let_go_reads_no_swing_and_nothing_of_the_swing_before_it() {
+        for theme in ThemeId::ALL {
+            let mut app = ui_app();
+            app.world_mut().resource_mut::<PlayerSettings>().theme = theme;
+            swing_ideal_loaded(&mut app, Some(60));
+            let entrances = |app: &App| app.world().resource::<ResultFeedback>().entrances;
+            assert_eq!(entrances(&app), 1);
+            while state(&app) == RoundState::Result {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            }
+            assert_eq!(feedback_visible(&mut app), (false, false), "{theme:?}");
+
+            let_one_go(&mut app);
+            assert_eq!(feedback_visible(&mut app), (true, true), "{theme:?}");
+            assert_eq!(entrances(&app), 2, "{theme:?}: it has its own entrance");
+            let world = app.world_mut();
+            for (field, text) in world
+                .query::<(&super::CalloutField, &Text)>()
+                .iter(world)
+                .map(|(field, text)| (*field, text.0.clone()))
+                .collect::<Vec<_>>()
+            {
+                let expected = match field {
+                    super::CalloutField::Headline | super::CalloutField::Tag => "NO SWING",
+                    _ => "",
+                };
+                assert_eq!(text, expected, "{theme:?}: {field:?}");
+            }
+            type SwingPart = Or<(
+                With<super::CalloutSwingDetail>,
+                With<super::CalloutBadge>,
+                With<super::MeterMarker>,
+            )>;
+            let swing_parts: Vec<_> = world
+                .query_filtered::<&Node, SwingPart>()
+                .iter(world)
+                .map(|node| node.display)
+                .collect();
+            assert_eq!(swing_parts.len(), 5, "detail, bar, two badges, marker");
+            assert!(swing_parts.iter().all(|display| *display == Display::None));
+            let label = world
+                .query_filtered::<&Text, With<super::MeterLabel>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(label.0, "No swing");
+
+            // The next swing brings its details back.
+            while state(&app) != RoundState::Ready {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            }
+            swing_ideal(&mut app);
+            let world = app.world_mut();
+            assert!(
+                world
+                    .query_filtered::<&Node, With<super::CalloutSwingDetail>>()
+                    .iter(world)
+                    .all(|node| node.display == Display::Flex),
+                "{theme:?}"
+            );
+        }
     }
 
     #[test]
@@ -2447,13 +2606,12 @@ mod tests {
         use crate::game::swing::TimingClass;
 
         let mut entry = SwingLogEntry {
-            pitch_number: 3,
+            swing_number: 3,
             timing: TimingClass::Ideal,
             outcome: Outcome::HomeRun,
             distance_feet: 412,
             points: 203,
             contact_offset: 0,
-            swung: true,
             hit_type: None,
             zone: None,
             load_timing: LoadTiming::None,
@@ -3073,9 +3231,18 @@ mod tests {
         text_color(app.world().resource::<ActiveTheme>().tokens(), Tone::Muted).alpha()
     }
 
-    fn to_next_ready(app: &mut App) {
+    /// Plays one pitch, with a swinging miss at its release or let go, on to the next pause.
+    fn to_next_ready(app: &mut App, swing: bool) {
         while state(app) == RoundState::Ready {
             app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+        }
+        if swing {
+            let fixed_step = app.world().resource::<RuleClock>().step();
+            app.world_mut().write_message(SwingRequested {
+                fixed_step,
+                load_started_step: None,
+            });
             app.update();
         }
         while state(app) != RoundState::Ready {
@@ -3085,22 +3252,25 @@ mod tests {
     }
 
     #[test]
-    fn on_a_phone_the_zone_labels_show_in_each_half_then_fade_from_pitch_four() {
+    fn on_a_phone_the_zone_labels_show_in_each_half_then_fade_from_swing_four() {
         let mut app = phone_app(844, 390, PlayerSettings::default());
         assert_eq!(state(&app), RoundState::Ready);
         let faint = ZONE_LABEL_OPACITY * muted_alpha(&app);
-        for pitch in 1..=3 {
+        for swing in 1..=3 {
             let labels = zone_labels(&mut app);
-            assert_eq!(labels.len(), 2, "pitch {pitch}");
+            assert_eq!(labels.len(), 2, "swing {swing}");
             assert_eq!((labels[0].0.as_str(), labels[0].1), ("Load", true));
             assert_eq!((labels[1].0.as_str(), labels[1].1), ("Swing", false));
             for (text, _, alpha) in &labels {
-                assert!((alpha - faint).abs() < 1e-3, "{text} at pitch {pitch}");
+                assert!((alpha - faint).abs() < 1e-3, "{text} at swing {swing}");
             }
-            to_next_ready(&mut app);
+            // Pitches let go never use them up.
+            to_next_ready(&mut app, false);
+            assert_eq!(zone_labels(&mut app).len(), 2, "swing {swing}");
+            to_next_ready(&mut app, true);
         }
         assert_eq!(
-            app.world().resource::<PresentationSnapshot>().pitch_number,
+            app.world().resource::<PresentationSnapshot>().swing_number,
             4
         );
         app.insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -3117,7 +3287,7 @@ mod tests {
     }
 
     #[test]
-    fn with_reduced_motion_the_zone_labels_vanish_at_once_on_pitch_four() {
+    fn with_reduced_motion_the_zone_labels_vanish_at_once_on_swing_four() {
         let settings = PlayerSettings {
             reduced_motion: Some(true),
             ..PlayerSettings::default()
@@ -3125,7 +3295,7 @@ mod tests {
         let mut app = phone_app(844, 390, settings);
         assert_eq!(zone_labels(&mut app).len(), 2);
         for _ in 1..=3 {
-            to_next_ready(&mut app);
+            to_next_ready(&mut app, true);
         }
         assert!(zone_labels(&mut app).is_empty());
     }

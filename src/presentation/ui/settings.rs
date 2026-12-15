@@ -21,7 +21,7 @@ pub const SETTINGS_HEADING: &str = "Settings";
 /// Segments in the volume bar, one per 10%.
 pub const VOLUME_SEGMENTS: usize = 10;
 /// Sample values the preview scoreboard shows.
-pub const PREVIEW_PITCH: &str = "Pitch 3 of 10";
+pub const PREVIEW_SWING: &str = "Swing 3 of 10";
 pub const PREVIEW_SCORE: &str = "245";
 pub const PREVIEW_HOME_RUNS: &str = "1";
 
@@ -332,7 +332,7 @@ fn preview(parent: &mut ChildSpawnerCommands) {
         .with_children(|board| {
             widgets::text(
                 board,
-                PREVIEW_PITCH,
+                PREVIEW_SWING,
                 TextRole::new(TypeSize::Body, TextTone::Primary, FaceRole::Heading),
             );
             widgets::panel(
@@ -758,7 +758,7 @@ mod tests {
         let snapshot = world.resource::<PresentationSnapshot>();
         (
             world.resource::<Initialization>().state(),
-            snapshot.pitch_number,
+            snapshot.swing_number,
             snapshot.score,
             world.resource::<RuleClock>().step(),
         )
@@ -1027,7 +1027,7 @@ mod tests {
         );
 
         assert_eq!(world.query::<&SettingsPreview>().iter(world).count(), 1);
-        assert!(texts.iter().any(|text| text == super::PREVIEW_PITCH));
+        assert!(texts.iter().any(|text| text == super::PREVIEW_SWING));
 
         app.world_mut()
             .resource_mut::<PlayerSettings>()
