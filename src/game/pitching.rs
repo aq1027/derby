@@ -22,6 +22,41 @@ const MEDIUM_REACH: f32 = 0.92;
 /// Share of Medium's pitches that are four-seam fastballs (spec 008 research R9).
 const MEDIUM_FASTBALL_SHARE: f32 = 0.65;
 
+// --- The Hard pitcher (spec 008 research R1, R9) ---
+
+/// How far from the middle Hard's strikes cross, in half zones, both ways. An exponent under 1
+/// pushes them toward the edges.
+const HARD_REACH: f32 = 0.95;
+const HARD_EDGE_EXPONENT: f32 = 0.7;
+/// How far past the zone's edge Hard's other pitches cross, in half zones. One on the batter's side
+/// is always `INNER_MISS` past it: farther in, the batter hides the ball.
+const OUTSIDE_MIN: f32 = 0.3;
+const OUTSIDE_MAX: f32 = 0.7;
+const INNER_MISS: f32 = 0.3;
+/// How often Hard throws each of `PitchType::ALL`, before it reads the player.
+const HARD_WEIGHTS: [f32; PitchType::ALL.len()] = [35.0, 15.0, 20.0, 15.0, 15.0];
+/// How many of the player's last swings, and chances to chase, the pitcher goes by.
+const READ_SWINGS: usize = 5;
+/// The fewest swings that show a habit in full; fewer count for less.
+const READ_SURE_SWINGS: f32 = 3.0;
+/// A swing this many steps off its ideal moment is as early or late as the pitcher reads.
+const READ_FULL_STEPS: f32 = 8.0;
+/// How much more often the pitcher throws slow pitches to a player who is always early, and
+/// fastballs to one who is always late.
+const READ_EARLY_GAIN: f32 = 1.2;
+const READ_LATE_GAIN: f32 = 2.6;
+/// What is left of the last pitch type's chance to come again.
+const REPEAT_WEIGHT: f32 = 0.6;
+const MAX_SAME_IN_A_ROW: usize = 3;
+const MAX_OUTSIDE_IN_A_ROW: usize = 3;
+/// The chance of a pitch outside the zone to a player who chases `CHASE_USUAL` of them, what always
+/// chasing adds over never chasing, and the limits.
+const OUTSIDE_CHANCE: f32 = 0.34;
+const CHASE_USUAL: f32 = 0.3;
+const CHASE_GAIN: f32 = 0.20;
+const OUTSIDE_CHANCE_MIN: f32 = 0.30;
+const OUTSIDE_CHANCE_MAX: f32 = 0.42;
+
 /// Distance from the zone's middle, in half zones, where a pitch starts to be harder to drive: past
 /// Starter's spots (spec 008 research R5).
 pub const CORNER_FROM: f32 = 0.5;
@@ -37,17 +72,19 @@ pub enum Difficulty {
     #[default]
     Starter,
     Medium,
+    Hard,
 }
 
 impl Difficulty {
     /// Every mode, easiest first, in the order of the variants.
-    pub const ALL: [Self; 2] = [Self::Starter, Self::Medium];
+    pub const ALL: [Self; 3] = [Self::Starter, Self::Medium, Self::Hard];
 
     /// Rule steps a four-seam fastball takes from the release to the plate.
     pub const fn fastball_steps(self) -> u64 {
         match self {
             Difficulty::Starter => 72,
             Difficulty::Medium => 60,
+            Difficulty::Hard => 54,
         }
     }
 
@@ -56,6 +93,7 @@ impl Difficulty {
         match self {
             Difficulty::Starter => 85,
             Difficulty::Medium => 91,
+            Difficulty::Hard => 97,
         }
     }
 
@@ -64,7 +102,7 @@ impl Difficulty {
     pub const fn load_parts(self) -> LoadParts {
         match self {
             Difficulty::Starter => LoadParts::new(42, 84),
-            Difficulty::Medium => LoadParts::new(36, 96),
+            Difficulty::Medium | Difficulty::Hard => LoadParts::new(36, 96),
         }
     }
 
@@ -78,6 +116,7 @@ impl Difficulty {
         match self {
             Difficulty::Starter => "Starter",
             Difficulty::Medium => "Medium",
+            Difficulty::Hard => "Hard",
         }
     }
 
@@ -86,6 +125,7 @@ impl Difficulty {
         match self {
             Difficulty::Starter => "One speed, three spots",
             Difficulty::Medium => "Faster, with off-speed pitches",
+            Difficulty::Hard => "Fastest, and some miss the zone",
         }
     }
 }
@@ -109,6 +149,15 @@ impl PitchType {
     ];
     /// What Medium mixes in with the four-seam fastball, equally often.
     const OTHERS: [Self; 4] = [Self::TwoSeam, Self::Slider, Self::Changeup, Self::Curveball];
+
+    const fn is_fastball(self) -> bool {
+        matches!(self, PitchType::FourSeam | PitchType::TwoSeam)
+    }
+
+    /// Slow enough to beat a swing that is out in front.
+    const fn is_slow(self) -> bool {
+        matches!(self, PitchType::Changeup | PitchType::Curveball)
+    }
 
     /// The name shown once the pitch is over.
     pub const fn name(self) -> &'static str {
@@ -174,6 +223,11 @@ impl Location {
         self.u.abs() <= 1.0 && self.v.abs() <= 1.0
     }
 
+    /// How far past the zone's nearest edge the pitch crosses, in half zones; 0 for a strike.
+    pub fn outside(self) -> f32 {
+        (self.u.abs().max(self.v.abs()) - 1.0).max(0.0)
+    }
+
     /// The scene point the pitch crosses the plate at.
     pub fn target(self) -> Vec3 {
         PITCH_CONTACT_POSITION + Vec3::new(ZONE_HALF_WIDTH * self.u, ZONE_HALF_HEIGHT * self.v, 0.0)
@@ -222,8 +276,129 @@ pub fn spot_rng(round_seed: u64, swing_number: u64) -> HitRng {
     HitRng::for_pitch(round_seed ^ SPOT_SALT, swing_number)
 }
 
-/// The pitcher's next pitch. Draws in a fixed order (contracts/pitch-model.md `Draw order`).
-pub fn choose(difficulty: Difficulty, rng: &mut HitRng) -> PitchPlan {
+/// What the Hard pitcher remembers of this round (spec 008 data-model.md `PitcherRead`). Every list
+/// is oldest first.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PitcherRead {
+    /// The last pitches' types, and whether each was outside the zone.
+    kinds: Vec<PitchType>,
+    outside: Vec<bool>,
+    /// How early (to -1) or late (to +1) each of the player's last swings was.
+    timing: Vec<f32>,
+    /// Whether the player swung at each of the last pitches outside the zone.
+    chases: Vec<bool>,
+}
+
+/// Adds `latest` to a list that keeps only its last `most` entries.
+fn remember<T>(list: &mut Vec<T>, latest: T, most: usize) {
+    if list.len() == most {
+        list.remove(0);
+    }
+    list.push(latest);
+}
+
+impl PitcherRead {
+    /// Remembers a pitch that just ended: `swing` is the swing's offset from its ideal step, in rule
+    /// steps, or `None` for a pitch let go.
+    pub fn record(&mut self, plan: PitchPlan, swing: Option<i64>) {
+        let outside = !plan.location.is_strike();
+        remember(&mut self.kinds, plan.kind, MAX_SAME_IN_A_ROW);
+        remember(&mut self.outside, outside, MAX_OUTSIDE_IN_A_ROW);
+        if let Some(offset) = swing {
+            let timing = (offset as f32 / READ_FULL_STEPS).clamp(-1.0, 1.0);
+            remember(&mut self.timing, timing, READ_SWINGS);
+        }
+        if outside {
+            remember(&mut self.chases, swing.is_some(), READ_SWINGS);
+        }
+    }
+
+    /// The player's habit: -1 for always early, +1 for always late, and near 0 until there are a
+    /// few swings to go by.
+    fn habit(&self) -> f32 {
+        self.timing.iter().sum::<f32>() / (self.timing.len() as f32).max(READ_SURE_SWINGS)
+    }
+
+    /// How likely the pitcher is to throw `kind` next, against the other types.
+    fn weight(&self, kind: PitchType) -> f32 {
+        let habit = self.habit();
+        let mut weight = HARD_WEIGHTS[kind as usize];
+        if kind.is_slow() {
+            weight *= 1.0 + READ_EARLY_GAIN * (-habit).max(0.0);
+        }
+        if kind.is_fastball() {
+            weight *= 1.0 + READ_LATE_GAIN * habit.max(0.0);
+        }
+        if self.kinds.len() == MAX_SAME_IN_A_ROW && self.kinds.iter().all(|&last| last == kind) {
+            0.0
+        } else if self.kinds.last() == Some(&kind) {
+            weight * REPEAT_WEIGHT
+        } else {
+            weight
+        }
+    }
+
+    /// The next pitch's type, by `draw`.
+    fn next_kind(&self, draw: f32) -> PitchType {
+        let weights = PitchType::ALL.map(|kind| self.weight(kind));
+        let mut left = draw * weights.iter().sum::<f32>();
+        for (kind, weight) in PitchType::ALL.into_iter().zip(weights) {
+            if left < weight {
+                return kind;
+            }
+            left -= weight;
+        }
+        // Only rounding in the sum gets here.
+        PitchType::Slider
+    }
+
+    /// The chance that the next pitch misses the zone.
+    fn outside_chance(&self) -> f32 {
+        if self.outside.len() == MAX_OUTSIDE_IN_A_ROW && self.outside.iter().all(|&out| out) {
+            return 0.0;
+        }
+        let chased = if self.chases.is_empty() {
+            CHASE_USUAL
+        } else {
+            let chased = self.chases.iter().filter(|&&chased| chased).count();
+            chased as f32 / self.chases.len() as f32
+        };
+        (OUTSIDE_CHANCE + CHASE_GAIN * (chased - CHASE_USUAL))
+            .clamp(OUTSIDE_CHANCE_MIN, OUTSIDE_CHANCE_MAX)
+    }
+}
+
+/// Where a Hard strike crosses on one axis, from `draw`: anywhere in the zone, more often near its
+/// edges.
+fn hard_strike(draw: f32) -> f32 {
+    let even = 2.0 * draw - 1.0;
+    HARD_REACH * even.abs().powf(HARD_EDGE_EXPONENT).copysign(even)
+}
+
+/// Where a Hard pitch of `kind` that misses the zone crosses: off the side that suits its break.
+/// `side` picks among a four-seam's three, `past` how far it misses and `along` where on that edge.
+fn hard_miss(kind: PitchType, past: f32, along: f32, side: f32) -> Location {
+    let past = 1.0 + OUTSIDE_MIN + (OUTSIDE_MAX - OUTSIDE_MIN) * past;
+    let along = hard_strike(along);
+    let away = Location { u: -past, v: along };
+    let inside = Location {
+        u: 1.0 + INNER_MISS,
+        v: along,
+    };
+    let high = Location { u: along, v: past };
+    let low = Location { u: along, v: -past };
+    match kind {
+        PitchType::FourSeam if side < 1.0 / 3.0 => high,
+        PitchType::FourSeam if side < 2.0 / 3.0 => inside,
+        PitchType::FourSeam | PitchType::Slider => away,
+        PitchType::TwoSeam => inside,
+        PitchType::Changeup | PitchType::Curveball => low,
+    }
+}
+
+/// The pitcher's next pitch. Draws in a fixed order (contracts/pitch-model.md `Draw order`). Only
+/// Hard goes by `read`.
+pub fn choose(difficulty: Difficulty, read: &PitcherRead, rng: &mut HitRng) -> PitchPlan {
     match difficulty {
         Difficulty::Starter => {
             let spot = (rng.uniform() * STARTER_SPOTS.len() as f32) as usize;
@@ -252,6 +427,40 @@ pub fn choose(difficulty: Difficulty, rng: &mut HitRng) -> PitchPlan {
                 location,
             }
         }
+        Difficulty::Hard => {
+            let kind = read.next_kind(rng.uniform());
+            let outside = rng.uniform() < read.outside_chance();
+            let [first, second, third] = std::array::from_fn(|_| rng.uniform());
+            PitchPlan {
+                kind,
+                location: if outside {
+                    hard_miss(kind, first, second, third)
+                } else {
+                    Location {
+                        u: hard_strike(first),
+                        v: hard_strike(second),
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Where Hard's pitches of `kind` miss the zone (spec 008 research R1): a grid over every place the
+/// pitcher can pick, its edges included.
+#[cfg(test)]
+pub(crate) fn places_outside(kind: PitchType) -> Vec<Location> {
+    const ACROSS: [f32; 5] = [-0.95, -0.5, 0.0, 0.5, 0.95];
+    let past = [1.3, 1.5, 1.7];
+    let away = past.map(|u| ACROSS.map(|v| Location { u: -u, v }));
+    let low = past.map(|v| ACROSS.map(|u| Location { u, v: -v }));
+    let high = past.map(|v| ACROSS.map(|u| Location { u, v }));
+    let inside = ACROSS.map(|v| Location { u: 1.3, v });
+    match kind {
+        PitchType::FourSeam => [away.concat(), high.concat(), inside.to_vec()].concat(),
+        PitchType::TwoSeam => inside.to_vec(),
+        PitchType::Slider => away.concat(),
+        PitchType::Changeup | PitchType::Curveball => low.concat(),
     }
 }
 
@@ -259,7 +468,9 @@ pub fn choose(difficulty: Difficulty, rng: &mut HitRng) -> PitchPlan {
 mod tests {
     use bevy::math::Vec3;
 
-    use super::{Difficulty, Location, PitchPlan, PitchType, choose, pitch_rng};
+    use super::{
+        Difficulty, Location, PitchPlan, PitchType, PitcherRead, choose, pitch_rng, places_outside,
+    };
     use crate::game::hitting::HitRng;
     use crate::game::pitch::{PITCH_CONTACT_POSITION, Pitch};
 
@@ -339,7 +550,11 @@ mod tests {
         let mut thrown = [0_u32; 3];
         for seed in 0..500_u64 {
             for pitch in 0..20 {
-                let plan = choose(Difficulty::Starter, &mut pitch_rng(seed, pitch));
+                let plan = choose(
+                    Difficulty::Starter,
+                    &PitcherRead::default(),
+                    &mut pitch_rng(seed, pitch),
+                );
                 assert_eq!(plan.kind, PitchType::FourSeam);
                 assert!(plan.location.is_strike());
                 assert_eq!(plan.location.v(), 0.0, "middle height");
@@ -366,7 +581,11 @@ mod tests {
         let mut ninths = [0_u32; 9];
         for seed in 0..500_u64 {
             for pitch in 0..20 {
-                let plan = choose(Difficulty::Medium, &mut pitch_rng(seed, pitch));
+                let plan = choose(
+                    Difficulty::Medium,
+                    &PitcherRead::default(),
+                    &mut pitch_rng(seed, pitch),
+                );
                 assert!(plan.location.is_strike(), "{plan:?}");
                 types[PitchType::ALL
                     .iter()
@@ -408,7 +627,13 @@ mod tests {
     fn the_same_seed_and_pitch_count_give_the_same_pitch() {
         let round = |difficulty, seed| -> Vec<PitchPlan> {
             (0..30)
-                .map(|pitch| choose(difficulty, &mut pitch_rng(seed, pitch)))
+                .map(|pitch| {
+                    choose(
+                        difficulty,
+                        &PitcherRead::default(),
+                        &mut pitch_rng(seed, pitch),
+                    )
+                })
                 .collect()
         };
         for difficulty in Difficulty::ALL {
@@ -427,5 +652,213 @@ mod tests {
                 HitRng::for_pitch(seed, u64::from(pitch)).next_u64()
             );
         }
+    }
+
+    // --- Spec 008 T055: what the Hard pitcher throws (FR-018 to FR-020) ---
+
+    /// A simulated player: how many steps from the ideal moment it swings, give or take one, and
+    /// how often it swings at pitches outside the zone. It swings at four strikes in five.
+    #[derive(Clone, Copy)]
+    struct Habit {
+        offset: i64,
+        chases: f32,
+    }
+
+    const ON_TIME: Habit = Habit {
+        offset: 0,
+        chases: 0.35,
+    };
+    const EARLY: Habit = Habit {
+        offset: -9,
+        ..ON_TIME
+    };
+    const LATE: Habit = Habit {
+        offset: 9,
+        ..ON_TIME
+    };
+    const CHASER: Habit = Habit {
+        chases: 1.0,
+        ..ON_TIME
+    };
+    const PATIENT: Habit = Habit {
+        chases: 0.0,
+        ..ON_TIME
+    };
+
+    /// The pitches of one Hard round, up to the tenth swing.
+    fn hard_round(seed: u64, habit: Habit) -> Vec<PitchPlan> {
+        let (mut read, mut plans, mut swings) = (PitcherRead::default(), Vec::new(), 0);
+        while swings < 10 {
+            let thrown = plans.len() as u32;
+            let plan = choose(Difficulty::Hard, &read, &mut pitch_rng(seed, thrown));
+            let mut player = HitRng::for_pitch(!seed, u64::from(thrown));
+            let swings_at = if plan.location.is_strike() {
+                0.8
+            } else {
+                habit.chases
+            };
+            let swung = player.uniform() < swings_at;
+            let offset = habit.offset + (player.uniform() * 3.0) as i64 - 1;
+            read.record(plan, swung.then_some(offset));
+            swings += u32::from(swung);
+            plans.push(plan);
+        }
+        plans
+    }
+
+    fn hard_rounds(habit: Habit) -> Vec<Vec<PitchPlan>> {
+        (0..1_000).map(|seed| hard_round(seed, habit)).collect()
+    }
+
+    /// The share of every pitch in `rounds` that `test` holds for.
+    fn share(rounds: &[Vec<PitchPlan>], test: impl Fn(&PitchPlan) -> bool) -> f32 {
+        let pitches: Vec<_> = rounds.iter().flatten().collect();
+        pitches.iter().filter(|plan| test(plan)).count() as f32 / pitches.len() as f32
+    }
+
+    fn is_outside(plan: &PitchPlan) -> bool {
+        !plan.location.is_strike()
+    }
+
+    fn is_slow(plan: &PitchPlan) -> bool {
+        matches!(plan.kind, PitchType::Changeup | PitchType::Curveball)
+    }
+
+    fn is_fastball(plan: &PitchPlan) -> bool {
+        matches!(plan.kind, PitchType::FourSeam | PitchType::TwoSeam)
+    }
+
+    /// The longest run of neighbours in `round` that `same` holds for.
+    fn longest_run(round: &[PitchPlan], same: impl Fn(&PitchPlan, &PitchPlan) -> bool) -> usize {
+        round.chunk_by(same).map(<[_]>::len).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn hard_misses_the_zone_about_a_third_of_the_time_and_never_four_times_running() {
+        for habit in [ON_TIME, EARLY, LATE, CHASER, PATIENT] {
+            let rounds = hard_rounds(habit);
+            let outside = share(&rounds, is_outside);
+            assert!((0.25..=0.40).contains(&outside), "{outside}");
+            for round in &rounds {
+                let balls: Vec<_> = round
+                    .chunk_by(|a, b| is_outside(a) == is_outside(b))
+                    .filter(|run| is_outside(&run[0]))
+                    .map(<[_]>::len)
+                    .collect();
+                assert!(balls.iter().all(|&run| run <= 3), "{balls:?}");
+                assert!(longest_run(round, |a, b| a.kind == b.kind) <= 3);
+            }
+        }
+    }
+
+    #[test]
+    fn hard_can_open_with_anything_and_never_settles_on_one_pitch() {
+        let rounds = hard_rounds(ON_TIME);
+        let firsts: Vec<_> = rounds.iter().map(|round| round[0]).collect();
+        assert!(firsts.iter().any(is_outside) && !firsts.iter().all(is_outside));
+        for kind in PitchType::ALL {
+            let first = firsts.iter().filter(|plan| plan.kind == kind).count();
+            assert!(first >= 50, "{kind:?} opened {first} of 1,000 rounds");
+        }
+        // Even against the strongest habits, every type keeps coming.
+        for habit in [EARLY, LATE] {
+            let rounds = hard_rounds(habit);
+            for kind in PitchType::ALL {
+                let thrown = share(&rounds, |plan| plan.kind == kind);
+                assert!((0.05..=0.60).contains(&thrown), "{kind:?}: {thrown}");
+            }
+        }
+    }
+
+    #[test]
+    fn hards_strikes_cover_the_zone_and_its_misses_suit_the_pitch() {
+        let rounds = hard_rounds(ON_TIME);
+        let strikes: Vec<_> = rounds.iter().flatten().filter(|p| !is_outside(p)).collect();
+        let mut ninths = [0_u32; 9];
+        for plan in &strikes {
+            let (u, v) = (plan.location.u(), plan.location.v());
+            assert!(u.abs() <= 0.95 && v.abs() <= 0.95, "{plan:?}");
+            let third = |across: f32| ((across + 1.0) * 1.5) as usize;
+            ninths[third(u) + 3 * third(v)] += 1;
+        }
+        for count in ninths {
+            let share = count as f32 / strikes.len() as f32;
+            // Hard aims for the edges, so the middle gets the fewest.
+            assert!(share >= 0.04, "each ninth at least 4%: {ninths:?}");
+        }
+        for plan in rounds.iter().flatten().filter(|plan| is_outside(plan)) {
+            let (u, v, out) = (
+                plan.location.u(),
+                plan.location.v(),
+                plan.location.outside(),
+            );
+            assert!((0.299..=0.701).contains(&out), "{plan:?}");
+            let (inside, away) = (u >= 1.0, u <= -1.0);
+            let (high, low) = (v >= 1.0, v <= -1.0);
+            assert_eq!(
+                [inside, away, high, low]
+                    .iter()
+                    .filter(|&&past| past)
+                    .count(),
+                1,
+                "past one edge only: {plan:?}"
+            );
+            if inside {
+                assert!(out < 0.301, "never farther in: {plan:?}");
+            }
+            assert!(
+                match plan.kind {
+                    PitchType::FourSeam => !low,
+                    PitchType::TwoSeam => inside,
+                    PitchType::Slider => away,
+                    PitchType::Changeup | PitchType::Curveball => low,
+                },
+                "{plan:?}"
+            );
+            // The grid the path, view and figure tests check covers it.
+            let grid = places_outside(plan.kind);
+            assert!(
+                grid.iter().any(|place| {
+                    (place.u() - u).abs() <= 0.251 && (place.v() - v).abs() <= 0.251
+                }),
+                "{plan:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hard_reacts_to_early_late_and_chasing_swings() {
+        let on_time = hard_rounds(ON_TIME);
+        let (slow, fast) = (share(&on_time, is_slow), share(&on_time, is_fastball));
+        let against_early = share(&hard_rounds(EARLY), is_slow);
+        assert!(
+            against_early >= 1.3 * slow,
+            "slow pitches: {against_early} against early, {slow} on time"
+        );
+        let against_late = share(&hard_rounds(LATE), is_fastball);
+        assert!(
+            against_late >= 1.3 * fast,
+            "fastballs: {against_late} against late, {fast} on time"
+        );
+        let chased = share(&hard_rounds(CHASER), is_outside);
+        let laid_off = share(&hard_rounds(PATIENT), is_outside);
+        assert!(chased > laid_off + 0.03, "{chased} against {laid_off}");
+    }
+
+    #[test]
+    fn the_same_hard_round_is_thrown_to_the_same_swings() {
+        for seed in 0..50 {
+            assert_eq!(hard_round(seed, EARLY), hard_round(seed, EARLY));
+        }
+        assert_ne!(hard_round(1, EARLY), hard_round(2, EARLY), "another round");
+        assert_ne!(
+            (0..50)
+                .map(|seed| hard_round(seed, EARLY))
+                .collect::<Vec<_>>(),
+            (0..50)
+                .map(|seed| hard_round(seed, LATE))
+                .collect::<Vec<_>>(),
+            "other swings"
+        );
     }
 }

@@ -203,9 +203,8 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
   expect(problems).toEqual([]);
 });
 
-test("Medium, picked before: the title's picker, the strike zone box, and the review of a pitch let go", async ({
-  page,
-}, testInfo) => {
+/** Opens the game with `difficulty` picked before, and lets a few pitches go. */
+async function letPitchesGo(page, testInfo, difficulty) {
   const settings = {
     schema_version: 5,
     sound_enabled: true,
@@ -217,25 +216,56 @@ test("Medium, picked before: the title's picker, the strike zone box, and the re
     timing_meter: true,
     camera_view: "plate",
     touch_zones: "left_loads",
-    difficulty: "medium",
+    difficulty,
   };
   await page.addInitScript((saved) => {
     if (!localStorage.getItem("derby.settings")) localStorage.setItem("derby.settings", saved);
   }, JSON.stringify(settings));
   const problems = await openGame(page);
-  await shot(page, testInfo, "medium-title");
+  await shot(page, testInfo, `${difficulty}-title`);
 
   if (testInfo.project.metadata.touch) await tapPrimaryButton(page);
   else await page.keyboard.press("Enter");
   // The box shows in full for a quarter of a second, then fades over half a second.
-  await shot(page, testInfo, "medium-zone-box");
+  await shot(page, testInfo, `${difficulty}-zone-box`);
   // No swing: pitch after pitch is let go. Each one's review stays up for 1.2 of about 3.2 seconds,
   // so shots a little apart catch it whatever the screenshots cost.
   for (let index = 1; index <= 6; index++) {
     await page.waitForTimeout(600);
-    await shot(page, testInfo, `medium-let-go-${index}`);
+    await shot(page, testInfo, `${difficulty}-let-go-${index}`);
   }
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("derby.settings")));
-  expect(saved.difficulty).toBe("medium");
+  expect(saved.difficulty).toBe(difficulty);
+  return problems;
+}
+
+test("Medium, picked before: the title's picker, the strike zone box, and the review of a pitch let go", async ({
+  page,
+}, testInfo) => {
+  const problems = await letPitchesGo(page, testInfo, "medium");
+  expect(problems).toEqual([]);
+});
+
+test("Hard, picked before: pitches let go, then ten swings to the results and Hard's own best", async ({
+  page,
+}, testInfo) => {
+  const problems = await letPitchesGo(page, testInfo, "hard");
+  const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
+  const deadline = Date.now() + 150_000;
+  let swings = 0;
+  let record = null;
+  while (Date.now() < deadline && !record) {
+    if (testInfo.project.metadata.touch) await page.touchscreen.tap(width * 0.75, height * 0.6);
+    else await page.keyboard.press("Space");
+    swings++;
+    await page.waitForTimeout(400);
+    // Early in the round, a few looks at what a swing in Hard reads as.
+    if (swings % 5 === 0 && swings <= 20) await shot(page, testInfo, `hard-swing-${swings / 5}`);
+    record = await page.evaluate(() => localStorage.getItem("derby.record.hard"));
+  }
+  expect(record, `Results after ${swings} swing presses`).not.toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("derby.record")), "Starter's best").toBeNull();
+  await waitForSettledCanvas(page);
+  await shot(page, testInfo, "hard-results");
   expect(problems).toEqual([]);
 });

@@ -370,6 +370,7 @@ fn difficulty_storage_name(difficulty: Difficulty) -> &'static str {
     match difficulty {
         Difficulty::Starter => "starter",
         Difficulty::Medium => "medium",
+        Difficulty::Hard => "hard",
     }
 }
 
@@ -403,6 +404,7 @@ pub fn record_key(difficulty: Difficulty) -> &'static str {
     match difficulty {
         Difficulty::Starter => "derby.record",
         Difficulty::Medium => "derby.record.medium",
+        Difficulty::Hard => "derby.record.hard",
     }
 }
 
@@ -1029,6 +1031,7 @@ mod tests {
         for (name, difficulty) in [
             (r#""starter""#, Difficulty::Starter),
             (r#""medium""#, Difficulty::Medium),
+            (r#""hard""#, Difficulty::Hard),
         ] {
             let settings = stored_v5(&format!(r#""difficulty":{name}"#));
             assert_eq!(settings.difficulty, difficulty);
@@ -1090,6 +1093,7 @@ mod tests {
     fn each_mode_keeps_and_saves_its_own_best() {
         assert_eq!(record_key(Difficulty::Starter), "derby.record", "unchanged");
         assert_eq!(record_key(Difficulty::Medium), "derby.record.medium");
+        assert_eq!(record_key(Difficulty::Hard), "derby.record.hard");
 
         let mut best = LocalBest::default();
         assert!(best.submit(Difficulty::Starter, record(2000, 4, 430.0)));
@@ -1111,6 +1115,11 @@ mod tests {
         );
         assert!(!best.submit(Difficulty::Medium, record(800, 1, 380.0)));
         assert_eq!(records_to_save(&best, &best).count(), 0);
+
+        let before = best;
+        assert!(best.submit(Difficulty::Hard, record(300, 0, 310.0)));
+        let saved: Vec<_> = records_to_save(&before, &best).collect();
+        assert_eq!(saved, [("derby.record.hard", record(300, 0, 310.0))]);
     }
 
     #[test]

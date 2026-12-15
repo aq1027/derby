@@ -15,7 +15,7 @@ use crate::game::{
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
     hitting::{FieldZone, HitType, LoadState, LoadTiming, mix64},
     pitch::{CONTACT_WINDOW_STEPS, LET_GO_STEPS, Pitch},
-    pitching::{Difficulty, Location, PitchPlan, PitchType, choose, pitch_rng},
+    pitching::{Difficulty, Location, PitchPlan, PitchType, PitcherRead, choose, pitch_rng},
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
@@ -248,7 +248,10 @@ pub enum BallPresentation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContactKind {
     Contact,
+    /// Swung outside the pitch's window, with the ball well before or after the bat.
     Miss,
+    /// Swung in time at a pitch outside the strike zone, and missed it (spec 008 FR-021).
+    MissedChase,
 }
 
 /// The current pitch's resolved swing, for the figures: when it was pressed, when and where
@@ -499,6 +502,8 @@ struct GameplaySession {
     round: Round,
     /// The mode, from the settings when the round started or restarted.
     difficulty: Difficulty,
+    /// What the pitcher has seen of the player this round.
+    read: PitcherRead,
     round_seed: RoundSeed,
     /// Rounds started or restarted this session; mixed into the seed so two never share one.
     rounds_seeded: u64,
@@ -537,6 +542,7 @@ impl Default for GameplaySession {
         Self {
             round: Round::new(),
             difficulty: Difficulty::Starter,
+            read: PitcherRead::default(),
             round_seed: RoundSeed::default(),
             rounds_seeded: 0,
             created_at: Instant::now(),
@@ -588,10 +594,12 @@ impl GameplaySession {
         };
     }
 
-    /// Forgets the round's swings when it starts, restarts or is left.
+    /// Forgets the round's swings, and what the pitcher made of them, when it starts, restarts or is
+    /// left.
     fn clear_swings(&mut self) {
         self.swing_log.clear();
         self.last_swing = None;
+        self.read = PitcherRead::default();
     }
 
     /// The current pitch once its ball is past the plate, unless it was hit (`FigureCues.passed`).
@@ -890,7 +898,11 @@ fn advance_rules(
                 let plan = script
                     .and_then(|script| script.plan(thrown as usize))
                     .unwrap_or_else(|| {
-                        choose(difficulty, &mut pitch_rng(session.round_seed.0, thrown))
+                        choose(
+                            difficulty,
+                            &session.read,
+                            &mut pitch_rng(session.round_seed.0, thrown),
+                        )
                     });
                 session.pitch = Some(Pitch::new(pitch_id, difficulty, plan));
                 session.launch_step = step;
@@ -983,6 +995,10 @@ fn end_pitch(
 
     let pitch = session.pitch.take();
     session.last_pitch = pitch.map(|pitch| PitchReview::new(&pitch, entry));
+    if let Some(pitch) = pitch {
+        let offset = entry.map(|entry| entry.contact_offset);
+        session.read.record(pitch.plan(), offset);
+    }
     let contact = swing.map(|(_, contact)| contact);
     let landing = swing.and_then(|(result, _)| result.landing());
     session.contact = contact;
@@ -1176,17 +1192,21 @@ fn resolve_swing_requests(
         let result = SwingResult::resolve_pitch(swing_number, contact_step, load, pitch, seed);
         // Where the bat meets the ball (contracts/contact-display.md): where it is at the
         // press, or out front at the bat's reach for a very early hit.
-        let kind = if Outcome::of(&result) == Outcome::Miss {
-            ContactKind::Miss
-        } else {
+        let kind = if Outcome::of(&result) != Outcome::Miss {
             ContactKind::Contact
+        } else if pitch.valid_window().contains(&contact_step) {
+            ContactKind::MissedChase
+        } else {
+            ContactKind::Miss
         };
         let (meet, point) = match kind {
             ContactKind::Contact => {
                 let meet = meet_contact_step(pitch, contact_step);
                 (meet, met_point(pitch, meet))
             }
-            ContactKind::Miss => (contact_step, carried_pitch_position(pitch, contact_step)),
+            ContactKind::Miss | ContactKind::MissedChase => {
+                (contact_step, carried_pitch_position(pitch, contact_step))
+            }
         };
         let contact = ContactCue {
             step: swing.fixed_step,
@@ -2604,7 +2624,7 @@ mod tests {
 
     use super::{CONTACT_HEIGHT_MIN, PitchReview, met_point};
     use crate::game::pitch::Pitch;
-    use crate::game::pitching::{Difficulty, choose, pitch_rng};
+    use crate::game::pitching::{Difficulty, PitcherRead, choose, pitch_rng};
 
     /// A started round with `seed`, throwing `script`, or the pitcher's own choices.
     fn round_with(seed: u64, script: Option<Vec<PitchPlan>>) -> App {
@@ -2638,7 +2658,14 @@ mod tests {
         for pitch in 0..12 {
             run_fixed_until(&mut app, RoundState::PitchInFlight);
             let plan = pitch_in_flight(&app).plan();
-            assert_eq!(plan, choose(Difficulty::Starter, &mut pitch_rng(5, pitch)));
+            assert_eq!(
+                plan,
+                choose(
+                    Difficulty::Starter,
+                    &PitcherRead::default(),
+                    &mut pitch_rng(5, pitch)
+                )
+            );
             thrown.push(plan.location.u());
             // Swung at or let go, the next pitch is the next one in the pitcher's stream.
             play_pitch(&mut app, pitch % 3 == 0);
@@ -2659,6 +2686,35 @@ mod tests {
             let expected = SwingResult::resolve_pitch(1, ideal, LoadState::None, &pitch, 3);
             assert_eq!(entry.landing, expected.landing());
         }
+    }
+
+    /// Spec 008 FR-021: a well-timed swing at a pitch outside the zone uses a swing and is weak
+    /// contact, or a miss the figures show apart from a badly timed one.
+    #[test]
+    fn a_chase_uses_a_swing_on_a_miss_or_weak_contact() {
+        let outside = fastball_at(-1.5, 0.0);
+        let (mut missed, mut hit) = (0, 0);
+        for seed in 0..20 {
+            let mut app = round_with(seed, Some(vec![outside]));
+            let pitch = Pitch::new(1, Difficulty::Starter, outside);
+            swing_at(&mut app, pitch.ideal_contact_step());
+            let shown = snapshot(&app);
+            let entry = shown.last_result.expect("a swing");
+            assert_eq!((shown.swing_log.len(), entry.contact_offset), (1, 0));
+            assert!(!shown.last_pitch.expect("a review").too_late);
+            let cue = cues(&app).contact.expect("a swing");
+            if entry.outcome == Outcome::Miss {
+                assert_eq!(cue.kind, ContactKind::MissedChase);
+                assert_eq!(cue.point, pitch.position_at(pitch.ideal_contact_step()));
+                assert_eq!(hit_cue(&app), None);
+                missed += 1;
+            } else {
+                assert_eq!(cue.kind, ContactKind::Contact);
+                assert_ne!(entry.outcome, Outcome::HomeRun);
+                hit += 1;
+            }
+        }
+        assert!(missed > hit && hit > 0, "{missed} missed, {hit} hit");
     }
 
     #[test]

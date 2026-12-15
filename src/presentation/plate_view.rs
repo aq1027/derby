@@ -561,7 +561,7 @@ mod tests {
     use bevy::prelude::*;
 
     use crate::game::pitch::Pitch;
-    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, places_outside};
 
     use super::test_view::{BALL_RADIUS, PITCH_SHOT_VIEWPORTS, ScreenView};
     use super::{PITCH_EYE, PITCH_FOV_DEG, PITCH_LOOK_AT, PlateViewPose, REFERENCE_ASPECT};
@@ -734,7 +734,8 @@ mod tests {
         }
     }
 
-    /// Spec 008 T037 (contracts/pitch-view.md `Checks`): every type over the zone, from the release
+    /// Spec 008 T037, T058 (contracts/pitch-view.md `Checks`): every type over the zone, and in Hard
+    /// where it misses the zone, from the release
     /// until it crosses the plate, at 16:9, 4:3 and a phone's shape.
     #[test]
     fn every_pitch_is_seen_the_whole_way_to_the_plate() {
@@ -756,15 +757,21 @@ mod tests {
                 .collect();
             let kinds: &[PitchType] = match difficulty {
                 Difficulty::Starter => &[PitchType::FourSeam],
-                Difficulty::Medium => &PitchType::ALL,
+                Difficulty::Medium | Difficulty::Hard => &PitchType::ALL,
             };
             for &kind in kinds {
-                for (across, up) in spots.iter().flat_map(|u| spots.map(|v| (*u, v))) {
-                    let location = Location::new(across, up).expect("finite");
+                let outside = match difficulty {
+                    Difficulty::Hard => places_outside(kind),
+                    _ => Vec::new(),
+                };
+                let strikes = spots
+                    .iter()
+                    .flat_map(|u| spots.map(|v| Location::new(*u, v).expect("finite")));
+                for location in strikes.chain(outside) {
                     let pitch = Pitch::new(0, difficulty, PitchPlan { kind, location });
                     for step in 0..=pitch.plate_step() {
                         let ball = pitch.position_at(step);
-                        let context = format!("{difficulty:?} {kind:?} {across},{up} step {step}");
+                        let context = format!("{difficulty:?} {kind:?} {location:?} step {step}");
                         for viewport in PITCH_SHOT_VIEWPORTS.into_iter().chain(phone) {
                             let view = pitch_shot_view(viewport);
                             let at = view.screen(ball).expect("in front of the eye");

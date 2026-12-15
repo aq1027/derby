@@ -722,3 +722,28 @@ Not given, so not claimed here:
 **Phone-sized screens**: checked by Claude only, on an emulated Pixel 7 on its side (863x360) in Chromium: the title
 picker, the zone box and the review of a pitch let go showed with no overlap and no console errors. One flaw is left
 alone: at the Large interface size in Broadcast, a hit's result banner covers the edge of the home run count.
+
+## Spec 008 Hard (T066) - accepted by the owner
+
+Recorded 2026-12-15, for User Story 3, played before it was committed. Quickstart steps 11 to 14 in
+`specs/008-pitch-variety/quickstart.md`.
+
+The project owner's verdict on Hard was "really good and fun". It was given as a whole, not step by step, and no tuning was
+asked for.
+
+Not given, so not claimed here:
+
+- Browser, device and input, and whether a real phone was used.
+- Separate answers on the pitcher's shifting mix (step 12), whether waiting for a good pitch is too easy (step 13), and
+  whether losing feels earned (step 14, SC-011).
+
+**Checked by Claude only**, 2026-12-15, in headless Chromium on the release build. The browser tests passed on an emulated
+Pixel 7 and a Galaxy Tab S9 on their sides and on desktop: pitches let go, then ten swings to the Results, with the best
+saved under Hard only and no page or console errors. Also seen in captured frames:
+
+- The zone line after a pitch let go, and no zone line after a swing.
+- A well-timed chase of a low changeup: the bat passed well under the ball, `Miss` showed with the meter's marker, and the
+  ring sat below the box.
+- A scripted player who swung early saw mostly curveballs and changeups after the first few pitches.
+
+**Fixed**: on the phone the callout's parts ran together (`94 mph Outside the zone`, and `+0 Slider` since User Story 2).

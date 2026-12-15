@@ -26,6 +26,7 @@ use crate::app::{
     PresentationSnapshot, RuleClock, SwingLogEntry,
 };
 use crate::game::hitting::{HitType, LoadParts, LoadState, LoadTiming, PERFECT_BAND_STEPS};
+use crate::game::pitching::Difficulty;
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, TouchZones};
@@ -577,12 +578,30 @@ pub enum CalloutField {
     Stats,
     /// The pitch's name and speed, after every pitch (both styles).
     Pitch,
+    /// Whether it was in the zone, after a pitch let go in Hard (both styles).
+    Zone,
 }
 
 /// What the pitch was: `Slider  |  84 mph` (spec 008 contracts/pitch-view.md `Callout`).
 pub fn pitch_line(review: &PitchReview) -> String {
     format!("{}  |  {} mph", review.kind.name(), review.mph)
 }
+
+/// In Hard, whether a pitch let go was in the zone: the other modes never miss it (spec 008
+/// FR-014a).
+pub fn zone_line(difficulty: Difficulty, review: &PitchReview) -> Option<&'static str> {
+    (difficulty == Difficulty::Hard && review.swing.is_none()).then(|| {
+        if review.location.is_strike() {
+            "In the zone"
+        } else {
+            "Outside the zone"
+        }
+    })
+}
+
+/// The callout's zone line: hidden when [`zone_line`] has nothing to say.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalloutZoneLine;
 
 /// The part of the callout about the swing: hidden for a pitch let go, which has nothing to say
 /// beyond its headline.
@@ -728,15 +747,14 @@ fn spawn_banner(commands: &mut Commands) {
                     callout,
                     SurfaceRole::Surface,
                     SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
-                    Node::default(),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
                 )
-                .insert(HudElement)
-                .with_child((
-                    HudElement,
-                    CalloutField::Pitch,
-                    Text::new(""),
-                    TextRole::body(TextTone::Primary),
-                ));
+                .insert((HudElement, CompactPart::SideBySide))
+                .with_children(spawn_pitch_lines);
             });
         });
 }
@@ -855,18 +873,36 @@ fn spawn_callout(commands: &mut Commands) {
                         HudElement,
                         CalloutField::Detail,
                         CalloutSwingDetail,
+                        CompactPart::SpaceAfter,
                         Text::new(""),
                         TextRole::body(TextTone::Primary),
                     ));
-                    lines.spawn((
-                        HudElement,
-                        CalloutField::Pitch,
-                        Text::new(""),
-                        TextRole::body(TextTone::Primary),
-                    ));
+                    spawn_pitch_lines(lines);
                 });
             });
         });
+}
+
+/// What the pitch was, and in Hard whether it was in the zone.
+fn spawn_pitch_lines(lines: &mut ChildSpawnerCommands) {
+    lines.spawn((
+        HudElement,
+        CalloutField::Pitch,
+        Text::new(""),
+        TextRole::body(TextTone::Primary),
+    ));
+    lines.spawn((
+        HudElement,
+        CalloutField::Zone,
+        CalloutZoneLine,
+        CompactPart::SpaceBefore,
+        Text::new(""),
+        TextRole::body(TextTone::Primary),
+        Node {
+            display: Display::None,
+            ..default()
+        },
+    ));
 }
 
 /// The perfect band region on a meter track.
@@ -1077,6 +1113,17 @@ type SwingDetailQuery<'w, 's> = Query<
         Without<MeterMarker>,
     ),
 >;
+type ZoneLineQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Node,
+    (
+        With<CalloutZoneLine>,
+        Without<CalloutSwingDetail>,
+        Without<CalloutBadge>,
+        Without<MeterMarker>,
+    ),
+>;
 type BadgeTextQuery<'w, 's> = Query<
     'w,
     's,
@@ -1104,6 +1151,7 @@ pub fn update_result_feedback(
     mut badges: BadgeQuery,
     mut badge_texts: BadgeTextQuery,
     mut swing_details: SwingDetailQuery,
+    mut zone_lines: ZoneLineQuery,
     cues: Res<FigureCues>,
     mut power: Query<(&PowerSegment, &mut SurfaceRole)>,
 ) {
@@ -1139,6 +1187,7 @@ pub fn update_result_feedback(
         .map_or(NO_SWING, |swing| callout_headline(&swing));
     let of_swing =
         |text: fn(&SwingLogEntry) -> String| review.swing.as_ref().map_or_else(String::new, text);
+    let zone = zone_line(snapshot.difficulty, &review);
     for (field, mut text, mut role) in &mut texts {
         let (value, tone) = match field {
             CalloutField::Headline => (headline.to_owned(), result_tone(&review)),
@@ -1147,6 +1196,7 @@ pub fn update_result_feedback(
             CalloutField::Direction => (of_swing(banner_direction), result_tone(&review)),
             CalloutField::Stats => (of_swing(banner_stats), TextTone::Primary),
             CalloutField::Pitch => (pitch_line(&review), TextTone::Primary),
+            CalloutField::Zone => (zone.unwrap_or_default().to_owned(), TextTone::Primary),
         };
         if text.0 != value {
             text.0 = value;
@@ -1163,6 +1213,16 @@ pub fn update_result_feedback(
     for mut node in &mut swing_details {
         if node.display != swing_display {
             node.display = swing_display;
+        }
+    }
+    let zone_display = if zone.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut zone_lines {
+        if node.display != zone_display {
+            node.display = zone_display;
         }
     }
     for (mut text, mut role) in &mut labels {
@@ -2072,6 +2132,46 @@ mod tests {
         ] {
             let line = super::pitch_line(&PitchReview::new(&pitch, entry));
             assert_eq!(line, format!("Slider  |  {} mph", pitch.mph()));
+        }
+    }
+
+    /// Spec 008 T063 (FR-014a): only Hard misses the zone, so only there is it worth saying.
+    #[test]
+    fn hard_says_whether_a_pitch_let_go_was_in_the_zone() {
+        let missed = swing(3, TimingClass::Miss, Outcome::Miss);
+        for (u, expected) in [(-0.95, "In the zone"), (-1.3, "Outside the zone")] {
+            let plan = PitchPlan {
+                kind: PitchType::Slider,
+                location: Location::new(u, 0.0).expect("finite"),
+            };
+            for difficulty in Difficulty::ALL {
+                let pitch = Pitch::new(1, difficulty, plan);
+                let says = |swing| super::zone_line(difficulty, &PitchReview::new(&pitch, swing));
+                let hard = difficulty == Difficulty::Hard;
+                assert_eq!(says(None), hard.then_some(expected), "{difficulty:?}");
+                assert_eq!(says(Some(missed)), None, "{difficulty:?}: swung at");
+            }
+        }
+    }
+
+    /// A chase can be timed perfectly and still miss: it keeps its marker and reads `Miss`.
+    #[test]
+    fn a_missed_chase_keeps_its_marker_and_reads_miss() {
+        let plan = PitchPlan {
+            kind: PitchType::Slider,
+            location: Location::new(-1.5, 0.0).expect("finite"),
+        };
+        let pitch = Pitch::new(1, Difficulty::Hard, plan);
+        for offset in [-14, -5, 0, 7] {
+            let entry = swing(offset, TimingClass::Miss, Outcome::Miss);
+            let review = PitchReview::new(&pitch, Some(entry));
+            let position = offset as f32 / 15.0;
+            assert_eq!(
+                TimingReading::of(&review),
+                TimingReading::InWindow { position }
+            );
+            assert_eq!(meter_label(&review), "Miss", "offset {offset}");
+            assert_eq!(callout_headline(&entry), "MISS");
         }
     }
 
@@ -3973,6 +4073,12 @@ mod callout_zone_tests {
             points: 1_000,
             ..entry(Outcome::HomeRun, None, template)
         };
+        // Hard says one line more about a pitch let go.
+        let outside = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(-1.3, 0.0).expect("finite"),
+        };
+        let hard = Pitch::new(1, Difficulty::Hard, outside);
         let missed = SwingLogEntry {
             timing: TimingClass::Miss,
             distance_feet: 0,
@@ -3993,6 +4099,7 @@ mod callout_zone_tests {
                     let settings = PlayerSettings {
                         theme,
                         ui_size,
+                        difficulty: Difficulty::Hard,
                         ..PlayerSettings::default()
                     };
                     let mut app = laid_out_app(width, height, touch, settings);
@@ -4000,7 +4107,12 @@ mod callout_zone_tests {
                         Update,
                         show_it.after(GameRulesSet).before(update_result_feedback),
                     );
-                    for swing in [None, Some(missed), Some(crushed)] {
+                    for (pitch, swing) in [
+                        (pitch, None),
+                        (hard, None),
+                        (pitch, Some(missed)),
+                        (pitch, Some(crushed)),
+                    ] {
                         app.insert_resource(Shown(PitchReview::new(&pitch, swing)));
                         if app.world().resource::<Initialization>().state() == RoundState::Title {
                             app.world_mut().write_message(StartRound);
@@ -4023,6 +4135,10 @@ mod callout_zone_tests {
                                     == super::pitch_line(&PitchReview::new(&pitch, swing))),
                             "{context}: {texts:?}"
                         );
+                        let says = |line| texts.iter().any(|text| text == line);
+                        let strike = pitch.plan().location.is_strike();
+                        assert_eq!(says("In the zone"), swing.is_none() && strike, "{texts:?}");
+                        assert_eq!(says("Outside the zone"), !strike, "{texts:?}");
                         let meter_top = viewport.y * zones::METER_TOP / 100.0;
                         // Only after a pitch that was not hit do the box and the ring show.
                         let lowest = match swing.map(|swing| swing.outcome) {

@@ -163,12 +163,16 @@ impl SwingResult {
         location: Location,
         seed: u64,
     ) -> Self {
+        // The chase roll comes first on every swing, so a location never moves a later draw.
+        let mut spot_rng = spot_rng(seed, swing_number);
+        let chase_missed = hitting::chase_misses(location, spot_rng.uniform());
         let Some(contact) = Contact::new(
             contact_step,
             ideal_contact_step,
             &valid_window,
             load.extra_ideal_steps(),
-        ) else {
+        )
+        .filter(|_| !chase_missed) else {
             return Self::new(
                 TimingClass::Miss,
                 contact_step as i64 - ideal_contact_step as i64,
@@ -193,10 +197,6 @@ impl SwingResult {
         };
 
         let mut rng = HitRng::for_pitch(seed, swing_number);
-        let mut spot_rng = spot_rng(seed, swing_number);
-        // The chase roll comes first on every swing, so a location never moves a later draw. Only a
-        // pitch outside the zone uses it, and no mode throws one yet.
-        spot_rng.uniform();
         let launch = hitting::launch(&contact, load, location, &mut rng, &mut spot_rng);
         let Some(flight) = simulate_flight(&launch) else {
             return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0)
