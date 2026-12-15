@@ -24,7 +24,7 @@ Only one menu panel is visible at a time. The settings overlay cannot open in an
 |---------|------|----------|---------|
 | Scoreboard: "Pitch N of 10", score, home runs | Top-left, at most 30% width × 14% height | Ready, PitchInFlight, Result, Paused | Ignored (not pickable) |
 | Controls reminder: "Space / Click swing · Esc pause" | Bottom-left, one line, caption size | Ready only | Ignored |
-| Result callout: timing label, outcome, distance, +points | Top-center, 6-22% height band | Result only | Ignored |
+| Result callout: timing label, outcome, distance, +points | Top-center, centered at 14% height; one too tall for the 2-26% zone starts at 2% (spec 007) | Result only | Ignored |
 | Timing meter | Bottom-center, 84-95% height band, at most 40% width | Result only, when `timing_meter` is on | Ignored |
 
 - No element may overlap the screen-space path from release point to plate or the batter; the browser
