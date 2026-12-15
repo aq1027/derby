@@ -675,7 +675,8 @@ fn callout_zone(layout: HudLayout) -> impl Bundle {
             position_type: PositionType::Absolute,
             top: Val::Percent(zones::CALLOUT_TOP),
             width: Val::Percent(zones::FULL),
-            height: Val::Percent(zones::CALLOUT_BOTTOM - zones::CALLOUT_TOP),
+            // A minimum, not a fixed height: the zone grows downward with a tall callout.
+            min_height: Val::Percent(zones::CALLOUT_BOTTOM - zones::CALLOUT_TOP),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             ..default()
@@ -3487,5 +3488,79 @@ mod tests {
         app.world_mut().resource_mut::<InputMode>().touch_seen = true;
         app.update();
         assert_eq!(shown_reminder_texts(&mut app), [TOUCH_REMINDER_LEFT_LOADS]);
+    }
+}
+
+#[cfg(test)]
+mod callout_zone_tests {
+    use super::{HudLayout, callout_zone};
+    use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
+    use bevy::prelude::*;
+
+    /// Runs Bevy's own layout on the callout zone in a window of this height, holding a callout
+    /// of this height, and returns the callout's top and bottom in pixels.
+    fn callout_span(layout: HudLayout, window_height: u32, callout_height: f32) -> (f32, f32) {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            bevy::input::InputPlugin,
+            bevy::image::ImagePlugin::default(),
+            bevy::image::TextureAtlasPlugin,
+            bevy::text::TextPlugin,
+            bevy::ui::UiPlugin,
+        ));
+        app.world_mut().spawn((
+            Camera2d,
+            Camera {
+                computed: ComputedCameraValues {
+                    target_info: Some(RenderTargetInfo {
+                        physical_size: UVec2::new(863, window_height),
+                        scale_factor: 1.0,
+                    }),
+                    ..default()
+                },
+                ..default()
+            },
+        ));
+        let callout = app
+            .world_mut()
+            .spawn(Node {
+                width: Val::Px(200.0),
+                height: Val::Px(callout_height),
+                ..default()
+            })
+            .id();
+        app.world_mut()
+            .spawn(callout_zone(layout))
+            .add_child(callout);
+        app.finish();
+        app.cleanup();
+        app.update();
+        let node = app.world().get::<ComputedNode>(callout).unwrap();
+        let center = app.world().get::<UiGlobalTransform>(callout).unwrap();
+        assert_eq!(node.size().y, callout_height, "the callout is not squashed");
+        let half = node.size().y / 2.0;
+        (center.translation.y - half, center.translation.y + half)
+    }
+
+    #[test]
+    fn a_callout_that_fits_is_centered_in_its_zone() {
+        for layout in [HudLayout::Cards, HudLayout::Broadcast] {
+            // The zone is 2% to 26% of the height, so its middle is at 14%.
+            let (top, bottom) = callout_span(layout, 1000, 100.0);
+            assert_eq!((top, bottom), (90.0, 190.0), "{layout:?}");
+        }
+    }
+
+    #[test]
+    fn a_tall_callout_on_a_phone_stays_on_the_screen() {
+        for layout in [HudLayout::Cards, HudLayout::Broadcast] {
+            // A badge callout is about 138 px tall on a phone held sideways, 360 px high.
+            let (top, bottom) = callout_span(layout, 360, 138.0);
+            assert!(top >= 4.0, "{layout:?}: the top is at {top}");
+            assert!(bottom < 170.0, "{layout:?}: clear of the ball, at {bottom}");
+        }
     }
 }

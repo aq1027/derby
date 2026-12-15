@@ -100,6 +100,9 @@ Beside the timing bar, at its right end, inside the after-swing meter: a small u
 | Sweet spot | as today | SWEET SPOT (unchanged) |
 | Foul crush | FOUL | none |
 
+A callout with a badge stays fully on the screen: where it is too tall to center in its zone (a phone
+held sideways), it starts at the top of the zone and grows downward.
+
 The badge enters with the callout. With reduced motion it appears at once. No new sound.
 
 ## Results table (FR-012, US3)

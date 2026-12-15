@@ -327,8 +327,10 @@ impl Theme {
 pub mod zones {
     pub const FULL: f32 = 100.0;
     pub const SCOREBOARD_MAX_WIDTH: f32 = 30.0;
-    pub const CALLOUT_TOP: f32 = 6.0;
-    pub const CALLOUT_BOTTOM: f32 = 22.0;
+    /// The result callout is centered between these. One too tall to fit (a badge on a phone)
+    /// starts at the top and runs past the bottom, so it never leaves the screen.
+    pub const CALLOUT_TOP: f32 = 2.0;
+    pub const CALLOUT_BOTTOM: f32 = 26.0;
     pub const METER_TOP: f32 = 84.0;
     pub const METER_BOTTOM: f32 = 95.0;
     pub const METER_MAX_WIDTH: f32 = 40.0;
