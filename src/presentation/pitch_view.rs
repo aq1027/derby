@@ -1,13 +1,25 @@
-//! What the plate view adds to a pitch (spec 008 contracts/pitch-view.md): the box marking the
-//! strike zone, shown before the windup. It reads only the rule clock and the pause it belongs to,
-//! so it says nothing about the pitch to come (FR-013) and holds still while the game is paused.
+//! What is drawn of a pitch besides the ball (spec 008 contracts/pitch-view.md): the box marking
+//! the strike zone before the windup, the laces that turn with the ball, and the review of a pitch
+//! that was not hit: the box, a ring where the ball crossed, and the line of its path. Until the
+//! pitch resolves only the laces follow it, so nothing names it early (FR-013), and everything
+//! reads the rule clock, so it holds still while the game is paused.
+
+use std::f32::consts::TAU;
 
 use bevy::prelude::*;
 
-use crate::app::{FigureCues, GameRulesSet, PITCH_CONTACT_POSITION, RuleClock};
+use crate::app::{
+    BallPresentation, FigureCues, GameRulesSet, Initialization, PITCH_CONTACT_POSITION,
+    PitchReview, PresentationSnapshot, RuleClock,
+};
+use crate::game::pitch::Pitch;
 use crate::game::pitching::{ZONE_HALF_HEIGHT, ZONE_HALF_WIDTH};
+use crate::game::state::RoundState;
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
-use crate::presentation::figures::WINDUP_START_STEP;
+use crate::presentation::animation::{BALL_RADIUS, BallVisual};
+use crate::presentation::camera::gameplay_camera_transform;
+use crate::presentation::figures::{WINDUP_START_STEP, strip_mesh};
+use crate::presentation::plate_view::{PITCH_EYE, PLATE_VIEW_BALL_RADIUS};
 
 /// Rule steps the box takes to fade once the windup starts (research R13).
 pub const ZONE_BOX_FADE_STEPS: u64 = 60;
@@ -24,14 +36,250 @@ pub struct ZoneBox;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 struct ZoneBoxStrip;
 
+/// How far the laces stand off the ball's middle, as a share of its radius: just proud of it, so
+/// no part sinks in between the points of their curve.
+pub const LACE_LIFT: f32 = 1.02;
+/// Width of the laces as a share of the ball's radius, wide enough to read at the release.
+pub const LACE_WIDTH: f32 = 0.24;
+/// How far the laces' curve swings between the ball's two halves; 0 would be a flat ring.
+const LACE_SWING: f32 = 0.22;
+const LACE_POINTS: usize = 96;
+const LACE_COLOR: Color = Color::srgb(0.62, 0.03, 0.03);
+
+/// The ring and the path line: warmer than the white box, and different shapes from it.
+const REVIEW_COLOR: Color = Color::srgb(1.0, 0.82, 0.15);
+/// Thickness of the ring, in scene units.
+pub const REVIEW_RING_WIDTH: f32 = 0.02;
+/// Width of the path line in the plate view as a share of its distance from the eye, so it looks
+/// about as thick all along: some 3 px in a window 540 px high.
+pub const PATH_LINE_WIDTH: f32 = 0.0035;
+/// The same in the side view, in scene units.
+pub const SIDE_PATH_LINE_WIDTH: f32 = 0.06;
+const PATH_LINE_POINTS: u64 = 48;
+
+/// The ball's red laces, a child of the ball that turns with the pitch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub struct BallLaces;
+
+/// The ring where the reviewed pitch crossed the plate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub struct ReviewRing;
+
+/// The line of the reviewed pitch's path, and the pitch and view it was built for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct ReviewPath {
+    built_for: Option<(u64, CameraView)>,
+}
+
 pub struct PitchViewPlugin;
 
 impl Plugin for PitchViewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerSettings>();
         app.init_resource::<SystemMotionPreference>();
-        app.add_systems(Startup, spawn_zone_box);
-        app.add_systems(Update, update_zone_box.after(GameRulesSet));
+        app.add_systems(Startup, (spawn_zone_box, spawn_review));
+        app.add_systems(
+            Update,
+            (
+                (update_zone_box, update_review).after(GameRulesSet),
+                (add_laces, turn_laces).chain().after(GameRulesSet),
+            ),
+        );
+    }
+}
+
+/// The pitch to review: the last one, if it was not hit, once its ball has crossed the plate and
+/// until the next pre-pitch pause. The results screen covers it.
+fn reviewed_pitch<'a>(
+    snapshot: &'a PresentationSnapshot,
+    cues: &FigureCues,
+    state: RoundState,
+) -> Option<&'a PitchReview> {
+    snapshot
+        .last_pitch
+        .as_ref()
+        .filter(|_| cues.passed.is_some() && state != RoundState::Complete)
+}
+
+/// A point of a baseball's seam on a ball of radius 1, `around` from 0 to 1. Turned about X, the
+/// four-seam fastball's spin, the seam passes four times a turn.
+fn seam_point(around: f32) -> Vec3 {
+    let t = around * TAU;
+    let (a, b) = (1.0 - LACE_SWING, LACE_SWING);
+    Vec3::new(
+        2.0 * (a * b).sqrt() * (2.0 * t).sin(),
+        a * t.cos() + b * (3.0 * t).cos(),
+        a * t.sin() - b * (3.0 * t).sin(),
+    )
+}
+
+/// The laces' ribbon lying on the ball: pairs of points on its two edges.
+fn lace_edges() -> Vec<[Vec3; 2]> {
+    (0..=LACE_POINTS)
+        .map(|index| {
+            let around = index as f32 / LACE_POINTS as f32;
+            let middle = seam_point(around);
+            let along = seam_point(around + 1e-3) - seam_point(around - 1e-3);
+            let across = middle.cross(along).normalize() * LACE_WIDTH * 0.5;
+            [middle - across, middle + across]
+                .map(|edge| edge.normalize() * LACE_LIFT * BALL_RADIUS)
+        })
+        .collect()
+}
+
+/// Gives the ball its laces as soon as it is spawned.
+fn add_laces(
+    mut commands: Commands,
+    balls: Query<Entity, Added<BallVisual>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for ball in &balls {
+        commands.spawn((
+            BallLaces,
+            Mesh3d(meshes.add(strip_mesh(&lace_edges()))),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: LACE_COLOR,
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            })),
+            Transform::default(),
+            ChildOf(ball),
+        ));
+    }
+}
+
+/// Turns the laces as the rules turn the pitch. A hit ball keeps the turn it was met with.
+fn turn_laces(ball: Res<BallPresentation>, mut laces: Query<&mut Transform, With<BallLaces>>) {
+    let turned = match *ball {
+        BallPresentation::Waiting => Quat::IDENTITY,
+        BallPresentation::Pitch { spin, .. } => spin,
+        BallPresentation::Flight { .. } => return,
+    };
+    for mut transform in &mut laces {
+        transform.set_if_neq(Transform::from_rotation(turned));
+    }
+}
+
+/// The direction from `point` to the eye in `view`, and how wide the path line is there.
+fn line_of_sight(view: CameraView, point: Vec3) -> (Vec3, f32) {
+    match view {
+        CameraView::Plate => {
+            let to_eye = PITCH_EYE - point;
+            (to_eye.normalize(), to_eye.length() * PATH_LINE_WIDTH)
+        }
+        // The side view has no perspective.
+        CameraView::Side => (*gameplay_camera_transform().back(), SIDE_PATH_LINE_WIDTH),
+    }
+}
+
+/// The line of `pitch` from its release to the plate, facing the eye in `view`: pairs of points on
+/// its two edges.
+fn path_edges(pitch: &Pitch, view: CameraView) -> Vec<[Vec3; 2]> {
+    let last = pitch.plate_step();
+    let mut points: Vec<Vec3> = (0..PATH_LINE_POINTS)
+        .map(|index| pitch.position_at(index * last / PATH_LINE_POINTS))
+        .collect();
+    points.push(pitch.crossing());
+    let mut side = Vec3::X;
+    (0..points.len())
+        .map(|index| {
+            let along = points[(index + 1).min(points.len() - 1)] - points[index.saturating_sub(1)];
+            let (to_eye, width) = line_of_sight(view, points[index]);
+            // Square to both the path and the line of sight, and kept from flipping over where the
+            // ball comes nearly straight at the eye.
+            let across = along.cross(to_eye).normalize_or(side);
+            side = if across.dot(side) < 0.0 {
+                -across
+            } else {
+                across
+            };
+            let half = side * width * 0.5;
+            [points[index] - half, points[index] + half]
+        })
+        .collect()
+}
+
+fn spawn_review(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let material = materials.add(StandardMaterial {
+        base_color: REVIEW_COLOR,
+        unlit: true,
+        cull_mode: None,
+        // Over the box where the two touch.
+        depth_bias: 10.0,
+        ..default()
+    });
+    commands.spawn((
+        ReviewRing,
+        Mesh3d(meshes.add(Annulus::new(
+            PLATE_VIEW_BALL_RADIUS - REVIEW_RING_WIDTH,
+            PLATE_VIEW_BALL_RADIUS,
+        ))),
+        MeshMaterial3d(material.clone()),
+        Transform::from_translation(PITCH_CONTACT_POSITION),
+        Visibility::Hidden,
+    ));
+    commands.spawn((
+        ReviewPath::default(),
+        MeshMaterial3d(material),
+        Transform::default(),
+        Visibility::Hidden,
+    ));
+}
+
+type RingQuery<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Transform, &'static mut Visibility),
+    (With<ReviewRing>, Without<ReviewPath>),
+>;
+
+/// Shows the ring and the path line for the reviewed pitch. The line is built once for each pitch
+/// and view; the side view shows the line only.
+#[allow(clippy::too_many_arguments)]
+fn update_review(
+    mut commands: Commands,
+    snapshot: Res<PresentationSnapshot>,
+    cues: Res<FigureCues>,
+    initialization: Res<Initialization>,
+    settings: Res<PlayerSettings>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut rings: RingQuery,
+    mut paths: Query<(Entity, &mut ReviewPath, &mut Visibility)>,
+) {
+    let review = reviewed_pitch(&snapshot, &cues, initialization.state());
+    let view = settings.camera_view;
+    let shown = |shown: bool| {
+        if shown {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        }
+    };
+    for (mut transform, mut visibility) in &mut rings {
+        visibility.set_if_neq(shown(review.is_some() && view == CameraView::Plate));
+        if let Some(review) = review {
+            transform.set_if_neq(Transform::from_translation(review.path.crossing()));
+        }
+    }
+    for (entity, mut path, mut visibility) in &mut paths {
+        visibility.set_if_neq(shown(review.is_some()));
+        let Some(review) = review else {
+            continue;
+        };
+        let wanted = Some((review.path.id(), view));
+        if path.built_for != wanted {
+            path.built_for = wanted;
+            // The old mesh goes with its last handle.
+            commands.entity(entity).insert(Mesh3d(
+                meshes.add(strip_mesh(&path_edges(&review.path, view))),
+            ));
+        }
     }
 }
 
@@ -101,10 +349,14 @@ fn spawn_zone_box(
         });
 }
 
-/// Shows the box in the plate view at the opacity the pre-pitch pause gives it.
+/// Shows the box in the plate view at the opacity the pre-pitch pause gives it, and in full while
+/// a pitch is reviewed.
+#[allow(clippy::too_many_arguments)]
 fn update_zone_box(
     clock: Res<RuleClock>,
     cues: Res<FigureCues>,
+    snapshot: Res<PresentationSnapshot>,
+    initialization: Res<Initialization>,
     settings: Res<PlayerSettings>,
     system_motion: Res<SystemMotionPreference>,
     mut boxes: Query<&mut Visibility, With<ZoneBox>>,
@@ -118,7 +370,11 @@ fn update_zone_box(
         .pause_started_step
         .map(|started| clock.step().saturating_sub(started));
     let reduced_motion = settings.effective_reduced_motion(system_motion.prefers_reduced_motion);
-    let alpha = zone_box_alpha(pause_step, reduced_motion);
+    let alpha = if reviewed_pitch(&snapshot, &cues, initialization.state()).is_some() {
+        ZONE_BOX_ALPHA
+    } else {
+        zone_box_alpha(pause_step, reduced_motion)
+    };
     if settings.camera_view != CameraView::Plate || alpha <= 0.0 {
         visibility.set_if_neq(Visibility::Hidden);
         return;
@@ -310,5 +566,252 @@ mod tests {
             run_steps(&mut app, 1);
         }
         assert_eq!(drawn_alpha(&mut app), None);
+    }
+
+    // --- Spec 008 T047: the laces ---
+
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+
+    #[test]
+    fn the_laces_sit_just_proud_of_the_ball_in_both_views() {
+        use crate::presentation::animation::ball_scale;
+        let edges = lace_edges();
+        for view in [CameraView::Side, CameraView::Plate] {
+            let (scale, ball) = (ball_scale(view), BALL_RADIUS * ball_scale(view));
+            let triangles = edges.windows(2).flat_map(|pair| {
+                [
+                    [pair[0][0], pair[0][1], pair[1][0]],
+                    [pair[0][1], pair[1][1], pair[1][0]],
+                ]
+            });
+            for triangle in triangles {
+                let corners = triangle.map(|corner| corner * scale);
+                let middle = corners.iter().sum::<Vec3>() / 3.0;
+                for point in corners.into_iter().chain([
+                    middle,
+                    (corners[0] + corners[1]) * 0.5,
+                    (corners[1] + corners[2]) * 0.5,
+                    (corners[2] + corners[0]) * 0.5,
+                ]) {
+                    let lift = point.length() / ball;
+                    assert!(lift > 1.002 && lift < 1.03, "{view:?}: {lift}");
+                }
+            }
+        }
+        // It closes on itself.
+        assert!(edges[0][0].distance(edges[LACE_POINTS][0]) < 1e-4);
+    }
+
+    #[test]
+    fn a_four_seam_shows_four_seams_a_turn_and_a_sideways_turn_two() {
+        let crossings = |height: fn(Vec3) -> f32| {
+            let samples: Vec<f32> = (0..4_000)
+                .map(|index| height(seam_point((index as f32 + 0.37) / 4_000.0)))
+                .collect();
+            (0..samples.len())
+                .filter(|index| {
+                    samples[*index].signum() != samples[(index + 1) % samples.len()].signum()
+                })
+                .count()
+        };
+        assert_eq!(crossings(|point| point.x), 4);
+        assert_eq!(crossings(|point| point.y), 2);
+    }
+
+    #[test]
+    fn the_drawn_laces_turn_with_each_pitch_and_freeze_while_paused() {
+        let mut app = app_with_box(PlayerSettings::default());
+        app.world_mut().spawn(BallVisual);
+        app.update();
+        let turn = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Transform, With<BallLaces>>()
+                .single(world)
+                .expect("the ball's laces")
+                .rotation
+        };
+        assert_eq!(turn(&mut app), Quat::IDENTITY, "held still in the glove");
+        run_to(&mut app, RoundState::PitchInFlight);
+        let mut previous = turn(&mut app);
+        for _ in 0..10 {
+            run_steps(&mut app, 1);
+            let now = turn(&mut app);
+            let BallPresentation::Pitch { spin, .. } = *app.world().resource::<BallPresentation>()
+            else {
+                panic!("in flight");
+            };
+            assert_eq!(now, spin);
+            assert!(now.angle_between(previous) > 0.1, "it turns every step");
+            previous = now;
+        }
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        run_steps(&mut app, 50);
+        assert_eq!(turn(&mut app), previous, "frozen while paused");
+    }
+
+    // --- Spec 008 T048: the review (contracts/pitch-view.md `Timeline`) ---
+
+    use crate::game::SwingRequested;
+
+    fn state(app: &App) -> RoundState {
+        app.world().resource::<Initialization>().state()
+    }
+
+    fn run_to(app: &mut App, wanted: RoundState) {
+        let mut steps = 0;
+        while state(app) != wanted {
+            run_steps(app, 1);
+            steps += 1;
+            assert!(steps < 5_000, "never {wanted:?}");
+        }
+    }
+
+    fn swing(app: &mut App) {
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
+    }
+
+    /// Whether the box, the ring and the path line are drawn.
+    fn review_shown(app: &mut App) -> (bool, bool, bool) {
+        let zone = drawn_alpha(app).is_some();
+        let world = app.world_mut();
+        let ring = *world
+            .query_filtered::<&Visibility, With<ReviewRing>>()
+            .single(world)
+            .expect("a ring");
+        let path = *world
+            .query_filtered::<&Visibility, With<ReviewPath>>()
+            .single(world)
+            .expect("a path line");
+        (zone, ring != Visibility::Hidden, path != Visibility::Hidden)
+    }
+
+    const NONE: (bool, bool, bool) = (false, false, false);
+    const ALL: (bool, bool, bool) = (true, true, true);
+
+    #[test]
+    fn a_pitch_let_go_is_reviewed_until_the_next_pause() {
+        let mut app = app_with_box(PlayerSettings::default());
+        run_to(&mut app, RoundState::PitchInFlight);
+        while state(&app) == RoundState::PitchInFlight {
+            assert_eq!(review_shown(&mut app), NONE, "nothing before it resolves");
+            run_steps(&mut app, 1);
+        }
+        let review = app.world().resource::<PresentationSnapshot>().last_pitch;
+        let review = review.expect("a review");
+        while state(&app) == RoundState::Result {
+            assert_eq!(review_shown(&mut app), ALL);
+            assert_eq!(drawn_alpha(&mut app), Some(ZONE_BOX_ALPHA));
+            let world = app.world_mut();
+            let ring = world
+                .query_filtered::<&Transform, With<ReviewRing>>()
+                .single(world)
+                .unwrap();
+            assert_eq!(ring.translation, review.path.crossing());
+            run_steps(&mut app, 1);
+        }
+        assert_eq!(state(&app), RoundState::Ready);
+        assert_eq!(review_shown(&mut app), (true, false, false), "the box only");
+    }
+
+    #[test]
+    fn an_early_miss_waits_for_the_ball_and_a_paused_review_stays() {
+        let mut app = app_with_box(PlayerSettings::default());
+        run_to(&mut app, RoundState::PitchInFlight);
+        run_steps(&mut app, 10);
+        swing(&mut app);
+        app.update();
+        run_to(&mut app, RoundState::Result);
+        let mut waited = 0;
+        while app.world().resource::<FigureCues>().passed.is_none() {
+            assert_eq!(review_shown(&mut app), NONE, "the ball is on its way");
+            run_steps(&mut app, 1);
+            waited += 1;
+        }
+        assert!(waited > 30, "an early miss: {waited}");
+        assert_eq!(review_shown(&mut app), ALL);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        run_steps(&mut app, 300);
+        assert_eq!(state(&app), RoundState::Paused);
+        assert_eq!(review_shown(&mut app), ALL, "held while paused");
+        // The side view shows the line alone.
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
+        app.update();
+        assert_eq!(review_shown(&mut app), (false, false, true));
+    }
+
+    #[test]
+    fn a_hit_is_not_reviewed() {
+        let mut app = app_with_box(PlayerSettings::default());
+        run_to(&mut app, RoundState::PitchInFlight);
+        run_steps(&mut app, crate::app::PITCH_IDEAL_CONTACT_STEP - 1);
+        swing(&mut app);
+        app.update();
+        run_to(&mut app, RoundState::Result);
+        let review = app.world().resource::<PresentationSnapshot>().last_pitch;
+        let swing = review.and_then(|review| review.swing).expect("a swing");
+        assert_ne!(swing.outcome, crate::app::Outcome::Miss);
+        while state(&app) == RoundState::Result {
+            assert_eq!(review_shown(&mut app), NONE);
+            run_steps(&mut app, 1);
+        }
+    }
+
+    #[test]
+    fn the_path_line_is_built_once_for_each_pitch_and_view() {
+        let mut app = app_with_box(PlayerSettings::default());
+        let line = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Mesh3d, With<ReviewPath>>()
+                .single(world)
+                .expect("a line")
+                .0
+                .id()
+        };
+        run_to(&mut app, RoundState::Result);
+        let first = line(&mut app);
+        run_steps(&mut app, 20);
+        assert_eq!(line(&mut app), first, "kept for the whole review");
+        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
+        app.update();
+        assert_ne!(line(&mut app), first, "built again to face the side view");
+        let side = line(&mut app);
+        run_to(&mut app, RoundState::Ready);
+        run_to(&mut app, RoundState::Result);
+        assert_ne!(line(&mut app), side, "and for the next pitch");
+    }
+
+    #[test]
+    fn the_path_line_looks_about_as_thick_all_along_in_both_views() {
+        for kind in PitchType::ALL {
+            for (across, up) in [(-1.0, 1.0), (0.0, 0.0), (1.0, -1.0)] {
+                let location = Location::new(across, up).expect("finite");
+                let pitch = Pitch::new(1, Difficulty::Medium, PitchPlan { kind, location });
+                for view in [CameraView::Plate, CameraView::Side] {
+                    let context = format!("{kind:?} {across},{up} {view:?}");
+                    let edges = path_edges(&pitch, view);
+                    let middle = |pair: &[Vec3; 2]| (pair[0] + pair[1]) * 0.5;
+                    let (first, last) = (middle(&edges[0]), middle(&edges[edges.len() - 1]));
+                    assert!(first.distance(pitch.position_at(0)) < 1e-4, "{context}");
+                    assert!(last.distance(pitch.crossing()) < 1e-4, "{context}");
+                    let mut previous = edges[0][1] - edges[0][0];
+                    for pair in &edges {
+                        let (to_eye, wanted) = line_of_sight(view, middle(pair));
+                        let width = pair[1] - pair[0];
+                        let seen = width.reject_from(to_eye).length();
+                        assert!((seen / wanted - 1.0).abs() < 0.02, "{context}: {seen}");
+                        assert!(width.dot(previous) > 0.0, "{context}: it never flips over");
+                        previous = width;
+                    }
+                }
+            }
+        }
     }
 }

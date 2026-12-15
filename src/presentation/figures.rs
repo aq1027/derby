@@ -22,8 +22,9 @@ use crate::app::{
     PresentationSnapshot, RuleClock,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
-use crate::game::hitting::LoadState;
+use crate::game::hitting::{LoadParts, LoadState};
 use crate::game::pitch::Pitch;
+use crate::game::pitching::Difficulty;
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
 use crate::presentation::input::LoadControl;
@@ -983,12 +984,12 @@ fn batter_keys() -> &'static BatterKeys {
     })
 }
 
-/// The batter's pose after holding the load control for `held` rule steps: the same
-/// `LoadState::from_held` the gauge reads, so the pose changes stage on the gauge's frame.
+/// The batter's pose after holding the load control for `held` rule steps with the mode's load
+/// `parts`: the same `LoadState::from_held` the gauge reads, so the pose changes stage on the gauge's frame.
 /// A tap blends the stance into the coil; perfect and over hold the coil (spec 007 research R9).
-pub fn batter_load_pose(held: u64) -> Pose {
+pub fn batter_load_pose(held: u64, parts: LoadParts) -> Pose {
     let keys = batter_keys();
-    match LoadState::from_held(held) {
+    match LoadState::from_held(held, parts) {
         LoadState::None => keys.stance,
         LoadState::Tap { fraction } => {
             settle_load(Pose::lerp(&keys.stance, &keys.coil, smoothstep(fraction)))
@@ -1011,14 +1012,14 @@ pub enum BatterLoad {
 
 /// The batter's pose for its load: the stance, the load pose, or the ease back to the stance
 /// over `LOAD_RELEASE_EASE_STEPS` after the load is let go.
-pub fn batter_pose(load: BatterLoad) -> Pose {
+pub fn batter_pose(load: BatterLoad, parts: LoadParts) -> Pose {
     match load {
         BatterLoad::Stance => batter_keys().stance,
-        BatterLoad::Held { held } => batter_load_pose(held),
+        BatterLoad::Held { held } => batter_load_pose(held, parts),
         BatterLoad::Released { held, since } => {
             let back = since as f32 / LOAD_RELEASE_EASE_STEPS as f32;
             settle_load(Pose::lerp(
-                &batter_load_pose(held),
+                &batter_load_pose(held, parts),
                 &batter_keys().stance,
                 smoothstep(back),
             ))
@@ -1377,8 +1378,9 @@ pub fn streak_alpha(since: u64) -> f32 {
     STREAK_COLOR.alpha() * left.max(0.0)
 }
 
-/// A two-sided triangle strip through the streak's pairs.
-fn streak_mesh(streak: &[[Vec3; 2]]) -> Mesh {
+/// A triangle strip through pairs of edge points, such as the streak's; its normals point up, so
+/// it is for unlit materials.
+pub(crate) fn strip_mesh(streak: &[[Vec3; 2]]) -> Mesh {
     let positions: Vec<[f32; 3]> = streak
         .iter()
         .flat_map(|pair| pair.map(|point| point.to_array()))
@@ -1760,6 +1762,8 @@ pub struct FigureInputs {
     pub step: u64,
     /// The batter's load control.
     pub load: BatterLoad,
+    /// The round's mode, whose load parts the batter follows.
+    pub difficulty: Difficulty,
     /// Where the current pitch's hit comes down (world), if the bat met it.
     pub hit_landing: Option<Vec3>,
     /// Reduced motion is in effect: no idle bob and no reactions (FR-014).
@@ -1818,6 +1822,7 @@ pub fn pose_figures(
     next.pitcher_ball = pitcher_ball_position(anchor, &pose, pause);
     next.figures[FigureKind::Pitcher.index()] = FigurePose { anchor, pose };
 
+    let load_parts = inputs.difficulty.load_parts();
     // The batter: the stance and the load, or the swing; watches a hit after the follow-through.
     let anchor = FigureKind::Batter.anchor();
     let pose = match next.swing {
@@ -1834,9 +1839,9 @@ pub fn pose_figures(
             pose
         }
         None if lively && inputs.load == BatterLoad::Stance => {
-            bobbed(batter_pose(inputs.load), idle_bob(pause))
+            bobbed(batter_pose(inputs.load, load_parts), idle_bob(pause))
         }
-        None => batter_pose(inputs.load),
+        None => batter_pose(inputs.load, load_parts),
     };
     next.figures[FigureKind::Batter.index()] = FigurePose { anchor, pose };
 
@@ -1991,7 +1996,7 @@ pub fn spawn_figures(
     }
     commands.spawn((
         SwingStreak,
-        Mesh3d(meshes.add(streak_mesh(&[]))),
+        Mesh3d(meshes.add(strip_mesh(&[]))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: STREAK_COLOR,
             alpha_mode: AlphaMode::Blend,
@@ -2137,6 +2142,7 @@ fn update_figure_poses(
     let inputs = FigureInputs {
         step: clock.step(),
         load: load_tracker.update(load.started_step(), clock.step()),
+        difficulty: snapshot.difficulty,
         hit_landing: hit_landing(&cues, &snapshot),
         reduced_motion: settings.effective_reduced_motion(system_motion.prefers_reduced_motion),
     };
@@ -2224,7 +2230,7 @@ fn update_swing_streak(
     if *built_for != Some(swing.cue) {
         *built_for = Some(swing.cue);
         // The handle is live (the streak holds it), so the insert cannot fail.
-        let _ = meshes.insert(mesh.id(), streak_mesh(&swing_streak(&swing.contact)));
+        let _ = meshes.insert(mesh.id(), strip_mesh(&swing_streak(&swing.contact)));
     }
     let alpha = streak_alpha(swing.since_press);
     if let Some(current) = materials.get(&material.0)
@@ -2643,7 +2649,7 @@ mod tests {
     // --- T017: the batter's contact solve ---
 
     use crate::app::{PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PITCH_WINDOW_START, new_pitch};
-    use crate::game::hitting::{IDEAL_BAND_STEPS, LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS};
+    use crate::game::hitting::IDEAL_BAND_STEPS;
 
     /// One ball radius (contracts/figures.md, SC-003).
     const BALL_RADIUS: f32 = 0.14;
@@ -2992,62 +2998,52 @@ mod tests {
     fn the_load_pose_changes_stage_on_the_same_step_as_the_gauge() {
         let (stance, coil) = (batter_stance(), batter_coil());
         assert_ne!(stance, coil);
-        let mut previous: Option<(LoadState, f32)> = None;
-        for held in 0..=130 {
-            let pose = batter_load_pose(held);
-            let context = format!("held {held}");
-            assert_limbs_reach(FigureKind::Batter, &pose, &context);
-            let state = LoadState::from_held(held);
-            let progress = match state {
-                LoadState::None => {
-                    assert_eq!(pose, stance, "{context}: stance before the load");
-                    0.0
-                }
-                LoadState::Tap { .. } => {
-                    assert!(pose != stance && pose != coil, "{context}: tap");
-                    grip_progress(&pose, &stance, &coil)
-                }
-                LoadState::Perfect | LoadState::Over => {
-                    assert_eq!(pose, coil, "{context}: perfect and over hold the coil");
-                    1.0
-                }
-            };
-            if let Some((previous_state, previous_progress)) = previous {
-                if matches!(
-                    (previous_state, state),
-                    (LoadState::Tap { .. }, LoadState::Tap { .. })
-                ) {
-                    assert!(
-                        progress > previous_progress,
-                        "{context}: the pose keeps moving"
-                    );
-                }
-                assert!(
-                    progress >= previous_progress,
-                    "{context}: the pose never goes back"
-                );
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            let mut previous = 0.0;
+            for held in 0..=130 {
+                let pose = batter_load_pose(held, parts);
+                let context = format!("{difficulty:?} held {held}");
+                assert_limbs_reach(FigureKind::Batter, &pose, &context);
+                let progress = match LoadState::from_held(held, parts) {
+                    LoadState::None => {
+                        assert_eq!(pose, stance, "{context}: stance before the load");
+                        0.0
+                    }
+                    LoadState::Tap { .. } => {
+                        assert!(pose != stance && pose != coil, "{context}: tap");
+                        let progress = grip_progress(&pose, &stance, &coil);
+                        assert!(progress > previous, "{context}: the pose keeps moving");
+                        progress
+                    }
+                    LoadState::Perfect | LoadState::Over => {
+                        assert_eq!(pose, coil, "{context}: perfect and over hold the coil");
+                        1.0
+                    }
+                };
+                assert!(progress >= previous, "{context}: the pose never goes back");
+                previous = progress;
             }
-            previous = Some((state, progress));
+            assert_eq!(
+                batter_load_pose(parts.perfect_from(), parts),
+                coil,
+                "{difficulty:?}: perfect on the gauge's step"
+            );
+            assert_ne!(batter_load_pose(parts.perfect_from() - 1, parts), coil);
+            assert_eq!(
+                batter_load_pose(parts.over_from(), parts),
+                coil,
+                "{difficulty:?}: over keeps the coil"
+            );
+            assert_eq!(batter_load_pose(10_000, parts), coil, "over never sags");
         }
-        assert_eq!(
-            batter_load_pose(LOAD_PERFECT_FROM_STEPS),
-            coil,
-            "perfect on the gauge's step"
-        );
-        assert_ne!(batter_load_pose(LOAD_PERFECT_FROM_STEPS - 1), coil);
-        assert_eq!(
-            batter_load_pose(LOAD_OVER_FROM_STEPS),
-            coil,
-            "over keeps the coil"
-        );
-        assert_eq!(batter_load_pose(10_000), coil, "over never sags");
     }
 
     #[test]
     fn the_stance_holds_the_bat_up_toward_the_pitcher_with_the_back_elbow_out() {
         let clear = HEAD_SIZE * 0.5 + BAT_HANDLE_THICKNESS * 0.5;
         for held in 0..=130 {
-            let pose = batter_load_pose(held);
+            let pose = batter_load_pose(held, Difficulty::Starter.load_parts());
             let joints = forward_kinematics(Transform::IDENTITY, &pose);
             let context = format!("held {held}");
             assert!(
@@ -3101,20 +3097,24 @@ mod tests {
         tracker.update(None, 341);
         assert_eq!(tracker.update(None, 5), BatterLoad::Stance);
 
-        let held = batter_load_pose(50);
+        let parts = Difficulty::Starter.load_parts();
+        let held = batter_load_pose(50, parts);
         assert_eq!(
-            batter_pose(BatterLoad::Released { held: 50, since: 0 }),
+            batter_pose(BatterLoad::Released { held: 50, since: 0 }, parts),
             held
         );
-        let halfway = batter_pose(BatterLoad::Released { held: 50, since: 3 });
+        let halfway = batter_pose(BatterLoad::Released { held: 50, since: 3 }, parts);
         assert_limbs_reach(FigureKind::Batter, &halfway, "easing back");
         let progress = grip_progress(&halfway, &held, &batter_stance());
         assert!(progress > 0.1 && progress < 0.9, "{progress}");
         assert_eq!(
-            batter_pose(BatterLoad::Released {
-                held: 50,
-                since: LOAD_RELEASE_EASE_STEPS
-            }),
+            batter_pose(
+                BatterLoad::Released {
+                    held: 50,
+                    since: LOAD_RELEASE_EASE_STEPS
+                },
+                parts
+            ),
             batter_stance()
         );
     }
@@ -3145,7 +3145,7 @@ mod tests {
                 .resource::<FigurePoses>()
                 .get(FigureKind::Batter)
                 .pose,
-            batter_load_pose(held)
+            batter_load_pose(held, Difficulty::Starter.load_parts())
         );
     }
 
@@ -3611,6 +3611,7 @@ mod tests {
         let calm = |step, load, hit_landing| FigureInputs {
             step,
             load,
+            difficulty: Difficulty::Starter,
             hit_landing,
             reduced_motion: true,
         };
@@ -3640,12 +3641,22 @@ mod tests {
             }
         }
 
-        // The load pose follows the gauge either way.
-        for held in [0, 20, LOAD_PERFECT_FROM_STEPS, LOAD_OVER_FROM_STEPS + 5] {
-            let load = BatterLoad::Held { held };
-            for inputs in [calm(160, load, None), lively(calm(160, load, None))] {
-                let poses = pose_figures(&FigurePoses::default(), &cues, &inputs);
-                assert_eq!(poses.get(FigureKind::Batter).pose, batter_load_pose(held));
+        // The load pose follows the gauge either way, in every mode.
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            for held in [0, 20, parts.perfect_from(), parts.over_from() + 5] {
+                let load = BatterLoad::Held { held };
+                for inputs in [calm(160, load, None), lively(calm(160, load, None))] {
+                    let inputs = FigureInputs {
+                        difficulty,
+                        ..inputs
+                    };
+                    let poses = pose_figures(&FigurePoses::default(), &cues, &inputs);
+                    assert_eq!(
+                        poses.get(FigureKind::Batter).pose,
+                        batter_load_pose(held, parts)
+                    );
+                }
             }
         }
 

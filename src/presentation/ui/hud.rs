@@ -19,12 +19,13 @@ use super::roles::{
     FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
     TextTone, text_color,
 };
+use super::screens::CompactPart;
 use super::{outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
     FigureCues, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PitchReview,
     PresentationSnapshot, RuleClock, SwingLogEntry,
 };
-use crate::game::hitting::{HitType, LoadState, LoadTiming, PERFECT_BAND_STEPS};
+use crate::game::hitting::{HitType, LoadParts, LoadState, LoadTiming, PERFECT_BAND_STEPS};
 use crate::game::state::RoundState;
 use crate::game::swing::TimingClass;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, TouchZones};
@@ -574,6 +575,13 @@ pub enum CalloutField {
     Direction,
     /// Distance and points in capitals (Broadcast banner).
     Stats,
+    /// The pitch's name and speed, after every pitch (both styles).
+    Pitch,
+}
+
+/// What the pitch was: `Slider  |  84 mph` (spec 008 contracts/pitch-view.md `Callout`).
+pub fn pitch_line(review: &PitchReview) -> String {
+    format!("{}  |  {} mph", review.kind.name(), review.mph)
 }
 
 /// The part of the callout about the swing: hidden for a pitch let go, which has nothing to say
@@ -703,8 +711,8 @@ fn spawn_banner(commands: &mut Commands) {
                 SurfaceRole::Clear,
                 SpacingRole::gap(SpaceSize::Xs),
                 Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Stretch,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
                     ..default()
                 },
             )
@@ -714,56 +722,87 @@ fn spawn_banner(commands: &mut Commands) {
                 UiTransform::IDENTITY,
                 Visibility::Hidden,
             ))
-            .with_children(|banner| {
+            .with_children(|callout| {
+                spawn_banner_bar(callout);
                 widgets::panel(
-                    banner,
-                    SurfaceRole::Secondary,
-                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
-                    Node {
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
+                    callout,
+                    SurfaceRole::Surface,
+                    SpacingRole::padded(SpaceSize::Sm, SpaceSize::Xs),
+                    Node::default(),
                 )
                 .insert(HudElement)
                 .with_child((
                     HudElement,
-                    CalloutField::Tag,
+                    CalloutField::Pitch,
                     Text::new(""),
-                    TextRole::new(TypeSize::Heading, TextTone::OnSecondary, FaceRole::Heading),
+                    TextRole::body(TextTone::Primary),
                 ));
-                widgets::panel(
-                    banner,
-                    SurfaceRole::Surface,
-                    SpacingRole::padded(SpaceSize::Lg, SpaceSize::Lg),
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                )
-                .insert((HudElement, CalloutSwingDetail))
-                .with_children(|bar| {
-                    bar.spawn((
-                        HudElement,
-                        CalloutField::Direction,
-                        Text::new(""),
-                        TextRole::new(
-                            TypeSize::Title,
-                            TextTone::Timing(TimingKind::Ideal),
-                            FaceRole::Heading,
-                        ),
-                    ));
-                    bar.spawn((
-                        HudElement,
-                        CalloutField::Stats,
-                        Text::new(""),
-                        TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
-                    ));
-                });
-                callout_badge_slot(banner, TypeSize::Title);
             });
         });
+}
+
+/// The banner's own row: the tag, the bar and the badge.
+fn spawn_banner_bar(callout: &mut ChildSpawnerCommands) {
+    widgets::panel(
+        callout,
+        SurfaceRole::Clear,
+        SpacingRole::gap(SpaceSize::Xs),
+        Node {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Stretch,
+            ..default()
+        },
+    )
+    .insert(HudElement)
+    .with_children(|banner| {
+        widgets::panel(
+            banner,
+            SurfaceRole::Secondary,
+            SpacingRole::padded(SpaceSize::Lg, SpaceSize::Xs),
+            Node {
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        )
+        .insert(HudElement)
+        .with_child((
+            HudElement,
+            CalloutField::Tag,
+            Text::new(""),
+            TextRole::new(TypeSize::Heading, TextTone::OnSecondary, FaceRole::Heading),
+        ));
+        widgets::panel(
+            banner,
+            SurfaceRole::Surface,
+            SpacingRole::padded(SpaceSize::Lg, SpaceSize::Lg),
+            Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+        )
+        .insert((HudElement, CalloutSwingDetail))
+        .with_children(|bar| {
+            bar.spawn((
+                HudElement,
+                CalloutField::Direction,
+                Text::new(""),
+                TextRole::new(
+                    TypeSize::Title,
+                    TextTone::Timing(TimingKind::Ideal),
+                    FaceRole::Heading,
+                ),
+            ));
+            bar.spawn((
+                HudElement,
+                CalloutField::Stats,
+                Text::new(""),
+                TextRole::new(TypeSize::Title, TextTone::Primary, FaceRole::Numeral),
+            ));
+        });
+        callout_badge_slot(banner, TypeSize::Title);
+    });
 }
 
 fn spawn_callout(commands: &mut Commands) {
@@ -798,13 +837,34 @@ fn spawn_callout(commands: &mut Commands) {
                     ),
                 ));
                 callout_badge_slot(callout, TypeSize::Body);
-                callout.spawn((
-                    HudElement,
-                    CalloutField::Detail,
-                    CalloutSwingDetail,
-                    Text::new(""),
-                    TextRole::body(TextTone::Primary),
-                ));
+                // One under the other; side by side on a short screen, where the callout would
+                // otherwise reach the ring around the ball.
+                widgets::panel(
+                    callout,
+                    SurfaceRole::Clear,
+                    SpacingRole::gap(SpaceSize::Md),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                )
+                .insert((HudElement, CompactPart::SideBySide))
+                .with_children(|lines| {
+                    lines.spawn((
+                        HudElement,
+                        CalloutField::Detail,
+                        CalloutSwingDetail,
+                        Text::new(""),
+                        TextRole::body(TextTone::Primary),
+                    ));
+                    lines.spawn((
+                        HudElement,
+                        CalloutField::Pitch,
+                        Text::new(""),
+                        TextRole::body(TextTone::Primary),
+                    ));
+                });
             });
         });
 }
@@ -1067,7 +1127,7 @@ pub fn update_result_feedback(
     };
     // Where the load meter stood at the swing; empty with no load or no swing.
     let held = cues.contact.map_or(0, |cue| cue.load_held);
-    let power_reading = LoadGaugeReading::after(held);
+    let power_reading = LoadGaugeReading::after(held, snapshot.difficulty.load_parts());
     for (segment, mut role) in &mut power {
         role.set_if_neq(power_segment_surface(power_reading, segment.0));
     }
@@ -1086,6 +1146,7 @@ pub fn update_result_feedback(
             CalloutField::Tag => (headline.to_owned(), TextTone::OnSecondary),
             CalloutField::Direction => (of_swing(banner_direction), result_tone(&review)),
             CalloutField::Stats => (of_swing(banner_stats), TextTone::Primary),
+            CalloutField::Pitch => (pitch_line(&review), TextTone::Primary),
         };
         if text.0 != value {
             text.0 = value;
@@ -1209,24 +1270,36 @@ pub struct LoadGaugeReading {
 const LOAD_PART_SEGMENTS: usize = zones::LOAD_GAUGE_SEGMENTS / 3;
 
 impl LoadGaugeReading {
-    /// Reads the same load state the rules compute for a swing now, so the gauge at the swing
-    /// matches the load the swing gets. The track covers [`zones::LOAD_METER_SPAN_STEPS`], one
-    /// segment per 10.5 steps from one lit segment, so each part starts on its first segment and
-    /// the reading never runs ahead of the rules (data-model.md `Load meter reading`).
-    pub fn after(held: u64) -> Self {
-        let segments = zones::LOAD_GAUGE_SEGMENTS;
-        let phase = match LoadState::from_held(held) {
-            LoadState::None | LoadState::Tap { .. } => LoadGaugePhase::Tap,
-            LoadState::Perfect => LoadGaugePhase::Perfect,
-            LoadState::Over => LoadGaugePhase::Over,
+    /// Reads the same load state the rules compute for a swing now with these load parts, so the
+    /// gauge at the swing matches the load the swing gets. Each part lights its first segment as it
+    /// starts and the rest evenly over its time; the over part has no end of its own, so it fills
+    /// at the perfect part's rate. The reading never runs ahead of the rules (spec 008
+    /// contracts/pitch-view.md `Load meter`).
+    pub fn after(held: u64, parts: LoadParts) -> Self {
+        let perfect_steps = parts.over_from() - parts.perfect_from();
+        // The part's first segment, when it started, and the steps it fills over.
+        let (phase, part, from, span) = match LoadState::from_held(held, parts) {
+            LoadState::None => {
+                return Self {
+                    phase: LoadGaugePhase::Tap,
+                    lit: 0,
+                };
+            }
+            LoadState::Tap { .. } => (LoadGaugePhase::Tap, 0, 0, parts.perfect_from()),
+            LoadState::Perfect => (
+                LoadGaugePhase::Perfect,
+                1,
+                parts.perfect_from(),
+                perfect_steps,
+            ),
+            LoadState::Over => (LoadGaugePhase::Over, 2, parts.over_from(), perfect_steps),
         };
-        let lit = if held == 0 {
-            0
-        } else {
-            let filled = held.saturating_mul(segments as u64) / zones::LOAD_METER_SPAN_STEPS;
-            (filled as usize).saturating_add(1).min(segments)
-        };
-        Self { phase, lit }
+        let into_part = (held - from).min(span - 1);
+        let filled = (into_part * LOAD_PART_SEGMENTS as u64 / span) as usize;
+        Self {
+            phase,
+            lit: part * LOAD_PART_SEGMENTS + filled + 1,
+        }
     }
 
     /// Surface for segment `index` (from 0): lit segments take the accent. In the over part an
@@ -1482,6 +1555,7 @@ pub fn update_load_gauge(
     initialization: Res<Initialization>,
     clock: Res<RuleClock>,
     load: Res<LoadControl>,
+    snapshot: Res<PresentationSnapshot>,
     mut roots: LoadGaugeRootQuery,
     mut segments: Query<(&LoadGaugeSegment, &mut SurfaceRole)>,
     mut labels: LoadGaugeLabelQuery,
@@ -1494,7 +1568,10 @@ pub fn update_load_gauge(
     let Some(started) = started.filter(|_| shown) else {
         return;
     };
-    let reading = LoadGaugeReading::after(clock.step().saturating_sub(started));
+    let reading = LoadGaugeReading::after(
+        clock.step().saturating_sub(started),
+        snapshot.difficulty.load_parts(),
+    );
     for (segment, mut role) in &mut segments {
         role.set_if_neq(reading.segment_surface(segment.0));
     }
@@ -1959,7 +2036,7 @@ mod tests {
         PitchReview::new(&new_pitch(1), Some(entry))
     }
 
-    fn swing(offset: i64, timing: TimingClass, outcome: Outcome) -> SwingLogEntry {
+    pub(super) fn swing(offset: i64, timing: TimingClass, outcome: Outcome) -> SwingLogEntry {
         SwingLogEntry {
             swing_number: 1,
             timing,
@@ -1977,6 +2054,25 @@ mod tests {
 
     fn reading(offset: i64) -> TimingReading {
         TimingReading::of(&review(swing(offset, TimingClass::Early, Outcome::InPlay)))
+    }
+
+    /// Spec 008 T038 (contracts/pitch-view.md `Callout`).
+    #[test]
+    fn the_callout_names_the_pitch_and_its_speed_after_every_result() {
+        let slider = PitchPlan {
+            kind: PitchType::Slider,
+            location: Location::new(0.0, 0.0).expect("finite"),
+        };
+        let pitch = Pitch::new(1, Difficulty::Medium, slider);
+        for entry in [
+            Some(swing(0, TimingClass::Ideal, Outcome::HomeRun)),
+            Some(swing(9, TimingClass::Late, Outcome::Foul)),
+            Some(swing(30, TimingClass::Miss, Outcome::Miss)),
+            None,
+        ] {
+            let line = super::pitch_line(&PitchReview::new(&pitch, entry));
+            assert_eq!(line, format!("Slider  |  {} mph", pitch.mph()));
+        }
     }
 
     #[test]
@@ -2456,6 +2552,7 @@ mod tests {
             {
                 let expected = match field {
                     super::CalloutField::Headline | super::CalloutField::Tag => "NO SWING",
+                    super::CalloutField::Pitch => "Four-seam fastball  |  85 mph",
                     _ => "",
                 };
                 assert_eq!(text, expected, "{theme:?}: {field:?}");
@@ -2630,15 +2727,69 @@ mod tests {
         LoadGaugeLabel, LoadGaugeNotch, LoadGaugePhase, LoadGaugeReading, LoadGaugeRoot,
         LoadGaugeSegment, load_part_fill, shows_load_gauge,
     };
-    use crate::game::hitting::{LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS, LoadState};
+    use crate::game::hitting::LoadState;
     use crate::presentation::input::{LoadButtons, LoadControl};
-    use crate::presentation::theme::zones::{LOAD_GAUGE_SEGMENTS, LOAD_METER_SPAN_STEPS};
+    use crate::presentation::theme::zones::LOAD_GAUGE_SEGMENTS;
     use crate::presentation::ui::roles::SurfaceRole;
 
     const SEGMENTS: usize = LOAD_GAUGE_SEGMENTS;
 
     fn gauge(held: u64) -> LoadGaugeReading {
-        LoadGaugeReading::after(held)
+        LoadGaugeReading::after(held, Difficulty::Starter.load_parts())
+    }
+
+    /// Spec 008 T038: the meter before modes, 12 segments over 126 steps.
+    #[test]
+    fn starters_meter_reads_as_it_did_before_modes_at_every_hold() {
+        for held in 0..=500u64 {
+            let phase = match held {
+                0..42 => LoadGaugePhase::Tap,
+                42..84 => LoadGaugePhase::Perfect,
+                _ => LoadGaugePhase::Over,
+            };
+            let lit = if held == 0 {
+                0
+            } else {
+                (held * 12 / 126 + 1).min(12) as usize
+            };
+            assert_eq!(gauge(held), LoadGaugeReading { phase, lit }, "held {held}");
+        }
+    }
+
+    /// Spec 008 T038: each mode's parts start on their own first segment and fill evenly.
+    #[test]
+    fn each_modes_meter_follows_its_own_load_parts() {
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            let (perfect, over) = (parts.perfect_from(), parts.over_from());
+            let read = |held| LoadGaugeReading::after(held, parts);
+            for (held, phase, lit) in [
+                (0, LoadGaugePhase::Tap, 0),
+                (1, LoadGaugePhase::Tap, 1),
+                (perfect - 1, LoadGaugePhase::Tap, 4),
+                (perfect, LoadGaugePhase::Perfect, 5),
+                (over - 1, LoadGaugePhase::Perfect, 8),
+                (over, LoadGaugePhase::Over, 9),
+                (over + 500, LoadGaugePhase::Over, 12),
+            ] {
+                let expected = LoadGaugeReading { phase, lit };
+                assert_eq!(read(held), expected, "{difficulty:?} held {held}");
+            }
+            for (from, to) in [(0, perfect), (perfect, over)] {
+                let steps = |segment: usize| {
+                    (from.max(1)..to)
+                        .filter(|h| read(*h).lit == segment)
+                        .count()
+                };
+                let first = read(from.max(1)).lit;
+                let counts = [0, 1, 2, 3].map(|index| steps(first + index));
+                let (least, most) = (counts.iter().min(), counts.iter().max());
+                assert!(
+                    most.unwrap() - least.unwrap() <= 1,
+                    "{difficulty:?}: {counts:?}"
+                );
+            }
+        }
     }
 
     fn pattern(reading: LoadGaugeReading) -> Vec<SurfaceRole> {
@@ -2660,11 +2811,14 @@ mod tests {
     fn load_meter_lights_one_part_per_load_kind_at_every_boundary() {
         assert_eq!(
             (
-                LOAD_PERFECT_FROM_STEPS,
-                LOAD_OVER_FROM_STEPS,
-                LOAD_METER_SPAN_STEPS
+                crate::game::pitching::Difficulty::Starter
+                    .load_parts()
+                    .perfect_from(),
+                crate::game::pitching::Difficulty::Starter
+                    .load_parts()
+                    .over_from(),
             ),
-            (42, 84, 126),
+            (42, 84),
             "data-model.md"
         );
         let reading = |phase, lit| LoadGaugeReading { phase, lit };
@@ -2690,7 +2844,10 @@ mod tests {
         // The meter reads the rules' own load state, so at the swing it shows the load the
         // swing gets, and each part lights only its own segments.
         for held in 1..=200 {
-            let expected = match LoadState::from_held(held) {
+            let expected = match LoadState::from_held(
+                held,
+                crate::game::pitching::Difficulty::Starter.load_parts(),
+            ) {
                 LoadState::None => panic!("held {held} is a load"),
                 LoadState::Tap { .. } => tap,
                 LoadState::Perfect => perfect,
@@ -2700,7 +2857,10 @@ mod tests {
             assert_eq!(reading.phase, expected, "held {held}");
             assert!(part_range(expected).contains(&reading.lit), "held {held}");
         }
-        assert_eq!(LoadState::from_held(0), LoadState::None);
+        assert_eq!(
+            LoadState::from_held(0, crate::game::pitching::Difficulty::Starter.load_parts()),
+            LoadState::None
+        );
         let lit: Vec<_> = (0..=500).map(|held| gauge(held).lit).collect();
         assert!(
             lit.windows(2).all(|pair| pair[0] <= pair[1]),
@@ -3731,6 +3891,155 @@ mod callout_zone_tests {
             let (top, bottom) = callout_span(layout, 360, 138.0);
             assert!(top >= 4.0, "{layout:?}: the top is at {top}");
             assert!(bottom < 170.0, "{layout:?}: clear of the ball, at {bottom}");
+        }
+    }
+
+    // --- Spec 008 T050: the callout with the pitch line, laid out in the whole interface ---
+
+    use super::{CalloutRoot, update_result_feedback, zones};
+    use crate::app::{GameRulesSet, Initialization, PresentationSnapshot, SwingLogEntry};
+    use crate::app::{Outcome, PITCH_CONTACT_POSITION, PitchReview};
+    use crate::game::StartRound;
+    use crate::game::hitting::HitType;
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, ZONE_HALF_HEIGHT};
+    use crate::game::state::RoundState;
+    use crate::game::swing::TimingClass;
+    use crate::platform::persistence::{PlayerSettings, ThemeId, UiSize};
+    use crate::presentation::plate_view::{
+        PLATE_VIEW_BALL_RADIUS, PlateViewPose, test_view::ScreenView,
+    };
+    use crate::presentation::ui::layout_support::{
+        SCREENS, drawn_rect, laid_out_app, settle, shown_descendants,
+    };
+
+    /// The result the test shows in place of the round's own.
+    #[derive(Resource)]
+    struct Shown(PitchReview);
+
+    fn show_it(shown: Res<Shown>, mut snapshot: ResMut<PresentationSnapshot>) {
+        snapshot.last_pitch = Some(shown.0);
+    }
+
+    /// The drawn rectangle of the shown callout and the texts in it.
+    fn callout(app: &mut App) -> (Rect, Vec<String>) {
+        let world = app.world_mut();
+        let roots: Vec<Entity> = world
+            .query_filtered::<Entity, With<CalloutRoot>>()
+            .iter(world)
+            .collect();
+        let world = app.world();
+        let mut found = Vec::new();
+        for root in roots {
+            let zone = world.get::<ChildOf>(root).expect("in its zone").parent();
+            if !shown_descendants(world, zone).contains(&root) {
+                continue;
+            }
+            let texts = shown_descendants(world, root)
+                .into_iter()
+                .filter_map(|entity| world.get::<Text>(entity).map(|text| text.0.clone()))
+                .collect();
+            found.push((drawn_rect(world, root), texts));
+        }
+        assert_eq!(found.len(), 1, "one style's callout shows");
+        found.remove(0)
+    }
+
+    fn entry(
+        outcome: Outcome,
+        hit_type: Option<HitType>,
+        template: SwingLogEntry,
+    ) -> SwingLogEntry {
+        SwingLogEntry {
+            outcome,
+            hit_type,
+            ..template
+        }
+    }
+
+    #[test]
+    fn the_callout_is_clear_of_the_box_the_ring_and_the_meter_in_every_theme_and_size() {
+        let slowest_name = PitchPlan {
+            kind: PitchType::Curveball,
+            location: Location::new(0.0, 0.0).expect("finite"),
+        };
+        let pitch = Pitch::new(1, Difficulty::Medium, slowest_name);
+        let template = super::tests::swing(0, TimingClass::Ideal, Outcome::HomeRun);
+        let crushed = SwingLogEntry {
+            sweet_spot: true,
+            load_timing: crate::game::hitting::LoadTiming::Perfect,
+            zone: Some(crate::game::hitting::FieldZone::LeftCenter),
+            distance_feet: 488,
+            points: 1_000,
+            ..entry(Outcome::HomeRun, None, template)
+        };
+        let missed = SwingLogEntry {
+            timing: TimingClass::Miss,
+            distance_feet: 0,
+            points: 0,
+            ..entry(Outcome::Miss, None, template)
+        };
+        for (width, height, touch) in SCREENS {
+            let viewport = Vec2::new(width as f32, height as f32);
+            let view = ScreenView::new(
+                &PlateViewPose::pitch_shot(viewport.x / viewport.y),
+                viewport,
+            );
+            let ring_top =
+                PITCH_CONTACT_POSITION + Vec3::Y * (ZONE_HALF_HEIGHT + PLATE_VIEW_BALL_RADIUS);
+            let ring_top = view.screen(ring_top).expect("in view").y * viewport.y;
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    let mut app = laid_out_app(width, height, touch, settings);
+                    app.add_systems(
+                        Update,
+                        show_it.after(GameRulesSet).before(update_result_feedback),
+                    );
+                    for swing in [None, Some(missed), Some(crushed)] {
+                        app.insert_resource(Shown(PitchReview::new(&pitch, swing)));
+                        if app.world().resource::<Initialization>().state() == RoundState::Title {
+                            app.world_mut().write_message(StartRound);
+                            app.update();
+                            while app.world().resource::<Initialization>().state()
+                                != RoundState::Result
+                            {
+                                app.world_mut().run_schedule(FixedUpdate);
+                            }
+                        }
+                        settle(&mut app);
+                        let headline = swing.map(|swing| swing.outcome);
+                        let context =
+                            format!("{width}x{height} {theme:?} {ui_size:?} {headline:?}");
+                        let (rect, texts) = callout(&mut app);
+                        assert!(
+                            texts
+                                .iter()
+                                .any(|text| *text
+                                    == super::pitch_line(&PitchReview::new(&pitch, swing))),
+                            "{context}: {texts:?}"
+                        );
+                        let meter_top = viewport.y * zones::METER_TOP / 100.0;
+                        // Only after a pitch that was not hit do the box and the ring show.
+                        let lowest = match swing.map(|swing| swing.outcome) {
+                            Some(Outcome::HomeRun) => viewport.y * 0.5,
+                            _ => ring_top,
+                        };
+                        assert!(
+                            rect.min.x >= 0.0
+                                && rect.max.x <= viewport.x
+                                && rect.min.y >= 0.0
+                                && rect.max.y <= lowest
+                                && lowest < meter_top,
+                            "{context}: {rect:?}, kept above {lowest}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

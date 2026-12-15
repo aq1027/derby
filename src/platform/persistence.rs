@@ -1,7 +1,9 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 4;
+use crate::game::pitching::Difficulty;
+
+pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -182,8 +184,9 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 4 (spec 002's `contracts/settings-storage.md`, extended by
-/// spec 005's `contracts/camera-setting.md` and spec 006's `contracts/touch-ui.md`).
+/// Player settings, schema version 5 (spec 002's `contracts/settings-storage.md`, extended by
+/// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md` and spec 008's
+/// `contracts/round-and-modes.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -203,6 +206,9 @@ pub struct PlayerSettings {
     pub camera_view: CameraView,
     /// Which half loads on a touch screen; versions 1 to 3 load as left loads.
     pub touch_zones: TouchZones,
+    /// The mode the next round is played in, picked on the title; versions 1 to 4 load as Starter.
+    #[serde(serialize_with = "serialize_difficulty")]
+    pub difficulty: Difficulty,
 }
 
 impl Default for PlayerSettings {
@@ -218,12 +224,13 @@ impl Default for PlayerSettings {
             timing_meter: true,
             camera_view: CameraView::Plate,
             touch_zones: TouchZones::LeftLoads,
+            difficulty: Difficulty::Starter,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 4; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 5; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -237,7 +244,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=4)) {
+        if !matches!(version, Some(1..=5)) {
             return defaults;
         }
 
@@ -255,7 +262,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=4)) {
+        if matches!(version, Some(2..=5)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -269,15 +276,20 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3 | 4)) {
+        if matches!(version, Some(3..=5)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if version == Some(4) {
+        if matches!(version, Some(4 | 5)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
+        }
+        if version == Some(5) {
+            settings.difficulty = text_field("difficulty")
+                .and_then(difficulty_from_storage_name)
+                .unwrap_or(defaults.difficulty);
         }
         settings
     }
@@ -343,12 +355,35 @@ impl PlayerSettings {
         );
     }
 
+    /// Resets every row of the Settings screen. The difficulty is picked on the title, so it stays.
     pub fn restore_defaults(&mut self) {
         *self = Self {
             schema_version: self.schema_version,
+            difficulty: self.difficulty,
             ..Self::default()
         };
     }
+}
+
+/// The name a mode is saved under, in the settings and in its best score's key.
+fn difficulty_storage_name(difficulty: Difficulty) -> &'static str {
+    match difficulty {
+        Difficulty::Starter => "starter",
+        Difficulty::Medium => "medium",
+    }
+}
+
+fn difficulty_from_storage_name(name: &str) -> Option<Difficulty> {
+    Difficulty::ALL
+        .into_iter()
+        .find(|&difficulty| difficulty_storage_name(difficulty) == name)
+}
+
+fn serialize_difficulty<S: serde::Serializer>(
+    difficulty: &Difficulty,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(difficulty_storage_name(*difficulty))
 }
 
 fn normalize_volume(raw: f64) -> u8 {
@@ -360,10 +395,18 @@ fn normalize_volume(raw: f64) -> u8 {
 }
 
 pub const RECORD_SCHEMA_VERSION: u32 = 1;
-pub const RECORD_STORAGE_KEY: &str = "derby.record";
 const MAX_HOME_RUNS: u32 = 10;
 
-/// Best completed round on this device.
+/// Where a mode's best score is saved. Starter keeps the key from before there were modes, so an
+/// existing best is Starter's.
+pub fn record_key(difficulty: Difficulty) -> &'static str {
+    match difficulty {
+        Difficulty::Starter => "derby.record",
+        Difficulty::Medium => "derby.record.medium",
+    }
+}
+
+/// Best completed round in one mode on this device.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LocalRecord {
     pub schema_version: u32,
@@ -408,26 +451,48 @@ impl LocalRecord {
     }
 }
 
+/// The best round of each mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Resource)]
 pub struct LocalBest {
-    record: Option<LocalRecord>,
+    /// In `Difficulty::ALL` order.
+    records: [Option<LocalRecord>; Difficulty::ALL.len()],
 }
 
 impl LocalBest {
-    pub fn record(&self) -> Option<LocalRecord> {
-        self.record
+    /// Reads every mode's best with `read`, which returns the value saved under a key. A missing or
+    /// damaged one leaves that mode without a best.
+    fn load(read: impl Fn(&str) -> Option<String>) -> Self {
+        Self {
+            records: Difficulty::ALL.map(|difficulty| {
+                LocalRecord::from_storage_value(read(record_key(difficulty)).as_deref())
+            }),
+        }
     }
 
-    /// Submits a completed round; returns `true` when it becomes the new local best.
-    pub fn submit(&mut self, candidate: LocalRecord) -> bool {
-        let is_new = self
-            .record
-            .is_none_or(|current| candidate.outranks(&current));
+    pub fn record(&self, difficulty: Difficulty) -> Option<LocalRecord> {
+        self.records[difficulty as usize]
+    }
+
+    /// Submits a completed round; returns `true` when it becomes its mode's new local best.
+    pub fn submit(&mut self, difficulty: Difficulty, candidate: LocalRecord) -> bool {
+        let best = &mut self.records[difficulty as usize];
+        let is_new = best.is_none_or(|current| candidate.outranks(&current));
         if is_new {
-            self.record = Some(candidate);
+            *best = Some(candidate);
         }
         is_new
     }
+}
+
+/// The records that differ from what is `saved`, each with its key.
+fn records_to_save(
+    saved: &LocalBest,
+    best: &LocalBest,
+) -> impl Iterator<Item = (&'static str, LocalRecord)> {
+    Difficulty::ALL
+        .into_iter()
+        .filter(|&difficulty| best.record(difficulty) != saved.record(difficulty))
+        .filter_map(|difficulty| Some((record_key(difficulty), best.record(difficulty)?)))
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Resource)]
@@ -461,9 +526,7 @@ impl Plugin for PersistencePlugin {
         app.insert_resource(SystemMotionPreference {
             prefers_reduced_motion: storage::system_prefers_reduced_motion(),
         });
-        app.insert_resource(LocalBest {
-            record: LocalRecord::from_storage_value(storage::read(RECORD_STORAGE_KEY).as_deref()),
-        });
+        app.insert_resource(LocalBest::load(storage::read));
         app.add_systems(Update, (save_changed_settings, save_changed_record));
     }
 }
@@ -475,13 +538,17 @@ fn save_changed_settings(settings: Res<PlayerSettings>) {
     }
 }
 
-fn save_changed_record(best: Res<LocalBest>) {
-    if best.is_changed()
-        && !best.is_added()
-        && let Some(record) = best.record
-    {
-        let _ = storage::write(RECORD_STORAGE_KEY, &record.to_storage_value());
+fn save_changed_record(best: Res<LocalBest>, mut saved: Local<LocalBest>) {
+    if !best.is_changed() {
+        return;
     }
+    // What was just loaded is already saved.
+    if !best.is_added() {
+        for (key, record) in records_to_save(&saved, &best) {
+            let _ = storage::write(key, &record.to_storage_value());
+        }
+    }
+    *saved = *best;
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -537,8 +604,9 @@ mod storage {
 mod tests {
     use super::{
         CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
-        SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize,
+        SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key, records_to_save,
     };
+    use crate::game::pitching::Difficulty;
 
     fn record(score: u32, home_runs: u32, longest_hit: f32) -> LocalRecord {
         LocalRecord::new(score, home_runs, longest_hit).expect("valid record")
@@ -590,21 +658,30 @@ mod tests {
     fn local_best_keeps_higher_score_and_breaks_ties() {
         let mut best = LocalBest::default();
         assert!(
-            best.submit(record(0, 0, 0.0)),
+            best.submit(Difficulty::Starter, record(0, 0, 0.0)),
             "first completed round sets a record"
         );
-        assert!(best.submit(record(1000, 2, 300.0)));
+        assert!(best.submit(Difficulty::Starter, record(1000, 2, 300.0)));
         assert!(
-            !best.submit(record(900, 5, 480.0)),
+            !best.submit(Difficulty::Starter, record(900, 5, 480.0)),
             "lower score never replaces"
         );
-        assert!(!best.submit(record(1000, 2, 300.0)), "exact tie is not new");
         assert!(
-            best.submit(record(1000, 3, 250.0)),
+            !best.submit(Difficulty::Starter, record(1000, 2, 300.0)),
+            "exact tie is not new"
+        );
+        assert!(
+            best.submit(Difficulty::Starter, record(1000, 3, 250.0)),
             "tie uses more home runs"
         );
-        assert!(best.submit(record(1000, 3, 260.0)), "then longer hit");
-        assert_eq!(best.record(), Some(record(1000, 3, 260.0)));
+        assert!(
+            best.submit(Difficulty::Starter, record(1000, 3, 260.0)),
+            "then longer hit"
+        );
+        assert_eq!(
+            best.record(Difficulty::Starter),
+            Some(record(1000, 3, 260.0))
+        );
     }
 
     #[test]
@@ -620,6 +697,7 @@ mod tests {
             timing_meter: false,
             camera_view: CameraView::Side,
             touch_zones: TouchZones::RightLoads,
+            difficulty: Difficulty::Medium,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -657,13 +735,13 @@ mod tests {
     }
 
     #[test]
-    fn version_four_is_written_with_every_field() {
+    fn version_five_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 4,
+                "schema_version": 5,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -672,7 +750,8 @@ mod tests {
                 "camera_shake": true,
                 "timing_meter": true,
                 "camera_view": "plate",
-                "touch_zones": "left_loads"
+                "touch_zones": "left_loads",
+                "difficulty": "starter"
             })
         );
     }
@@ -699,7 +778,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 4, "always held and written as 4");
+        assert_eq!(migrated.schema_version, 5, "always held and written as 5");
     }
 
     #[test]
@@ -814,7 +893,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 4, "always held and written as 4");
+            assert_eq!(migrated.schema_version, 5, "always held and written as 5");
         }
     }
 
@@ -864,7 +943,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 4, "always held and written as 4");
+        assert_eq!(migrated.schema_version, 5, "always held and written as 5");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -927,7 +1006,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":5,"sound_enabled":false,"camera_view":"side"}"#),
+            Some(r#"{"schema_version":6,"sound_enabled":false,"camera_view":"side"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -936,6 +1015,130 @@ mod tests {
                 "{raw:?}"
             );
         }
+    }
+
+    // --- Spec 008 T036: the difficulty, and a best score for each mode (FR-024 to FR-026) ---
+
+    fn stored_v5(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":5,{fields}}}"#)))
+    }
+
+    #[test]
+    fn version_five_reads_the_difficulty_and_falls_back_on_its_own() {
+        assert_eq!(PlayerSettings::default().difficulty, Difficulty::Starter);
+        for (name, difficulty) in [
+            (r#""starter""#, Difficulty::Starter),
+            (r#""medium""#, Difficulty::Medium),
+        ] {
+            let settings = stored_v5(&format!(r#""difficulty":{name}"#));
+            assert_eq!(settings.difficulty, difficulty);
+        }
+        for invalid in [r#""legend""#, r#""MEDIUM""#, "2", "null", "{}"] {
+            let settings = stored_v5(&format!(
+                r#""theme":"minimal","touch_zones":"right_loads","difficulty":{invalid}"#
+            ));
+            assert_eq!(settings.difficulty, Difficulty::Starter, "{invalid}");
+            assert_eq!(settings.theme, ThemeId::Minimal, "{invalid}");
+            assert_eq!(settings.touch_zones, TouchZones::RightLoads, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn versions_one_to_four_load_as_starter_and_keep_every_field() {
+        for version in 1..=4 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"difficulty":"medium"}}"#
+            )));
+            assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
+            assert!(!settings.sound_enabled, "{version}");
+            assert_eq!(settings.schema_version, 5, "{version}");
+        }
+        let v4 = stored_v4(
+            r#""theme":"arcade","volume_percent":20,"camera_view":"side",
+               "touch_zones":"right_loads""#,
+        );
+        assert_eq!(
+            v4,
+            PlayerSettings {
+                theme: ThemeId::Arcade,
+                volume_percent: 20,
+                camera_view: CameraView::Side,
+                touch_zones: TouchZones::RightLoads,
+                ..PlayerSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn restore_defaults_keeps_the_difficulty() {
+        let mut settings = PlayerSettings {
+            theme: ThemeId::Arcade,
+            difficulty: Difficulty::Medium,
+            ..PlayerSettings::default()
+        };
+        settings.restore_defaults();
+        assert_eq!(
+            settings,
+            PlayerSettings {
+                difficulty: Difficulty::Medium,
+                ..PlayerSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn each_mode_keeps_and_saves_its_own_best() {
+        assert_eq!(record_key(Difficulty::Starter), "derby.record", "unchanged");
+        assert_eq!(record_key(Difficulty::Medium), "derby.record.medium");
+
+        let mut best = LocalBest::default();
+        assert!(best.submit(Difficulty::Starter, record(2000, 4, 430.0)));
+        let before = best;
+        assert!(
+            best.submit(Difficulty::Medium, record(900, 1, 380.0)),
+            "the first Medium round is Medium's best, however Starter went"
+        );
+        assert_eq!(
+            best.record(Difficulty::Starter),
+            Some(record(2000, 4, 430.0))
+        );
+        assert_eq!(best.record(Difficulty::Medium), Some(record(900, 1, 380.0)));
+        let saved: Vec<_> = records_to_save(&before, &best).collect();
+        assert_eq!(
+            saved,
+            [("derby.record.medium", record(900, 1, 380.0))],
+            "only that mode's key"
+        );
+        assert!(!best.submit(Difficulty::Medium, record(800, 1, 380.0)));
+        assert_eq!(records_to_save(&best, &best).count(), 0);
+    }
+
+    #[test]
+    fn a_damaged_best_is_lost_alone_and_the_old_record_is_starters() {
+        let (starter, medium) = (record(1880, 3, 420.0), record(640, 1, 360.0));
+        let load = |stored: [Option<String>; 2]| {
+            LocalBest::load(|key| {
+                stored[match key {
+                    "derby.record" => 0,
+                    "derby.record.medium" => 1,
+                    _ => return None,
+                }]
+                .clone()
+            })
+        };
+        let (starter_raw, medium_raw) = (starter.to_storage_value(), medium.to_storage_value());
+
+        let old_game = load([Some(starter_raw.clone()), None]);
+        assert_eq!(old_game.record(Difficulty::Starter), Some(starter));
+        assert_eq!(old_game.record(Difficulty::Medium), None);
+
+        let damaged_starter = load([Some("{".to_owned()), Some(medium_raw)]);
+        assert_eq!(damaged_starter.record(Difficulty::Starter), None);
+        assert_eq!(damaged_starter.record(Difficulty::Medium), Some(medium));
+
+        let damaged_medium = load([Some(starter_raw), Some("[]".to_owned())]);
+        assert_eq!(damaged_medium.record(Difficulty::Starter), Some(starter));
+        assert_eq!(damaged_medium.record(Difficulty::Medium), None);
     }
 
     #[test]

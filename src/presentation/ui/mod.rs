@@ -1,5 +1,7 @@
 pub mod hud;
 pub mod input_map;
+#[cfg(test)]
+pub(crate) mod layout_support;
 pub mod roles;
 pub mod screens;
 pub mod settings;

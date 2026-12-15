@@ -69,7 +69,7 @@ fn menu_screen(screen: UiScreen) -> bool {
 /// The action a key performs on a screen (`contracts/ui-screens.md` keyboard map). Enter and
 /// Space activate `focused`, the stop that has keyboard focus; with nothing focused, Enter runs
 /// the screen's default action, as in spec 001. Left/Right step `focused` only when it is a
-/// Settings stepper.
+/// stepper of this screen: a Settings row, or the title's mode picker.
 pub fn action_for_key(
     screen: UiScreen,
     key: KeyCode,
@@ -101,13 +101,13 @@ pub fn action_for_key(
         KeyCode::KeyC => shortcut_screen(screen).then_some(UiAction::ToggleCamera),
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
             let row = focused?.setting.filter(|row| row.is_stepper())?;
-            (screen == S::Settings).then_some(())?;
             let step = if key == KeyCode::ArrowLeft {
                 Step::Previous
             } else {
                 Step::Next
             };
-            Some(UiAction::StepSetting(row, step))
+            let action = UiAction::StepSetting(row, step);
+            action_allowed(screen, action).then_some(action)
         }
         _ => None,
     }
@@ -165,8 +165,10 @@ pub fn focus_order(
 const FOCUS_KEYS: [KeyCode; 3] = [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown];
 
 /// Keeps [`UiFocus`] on the current screen: its first stop when the screen opens (Settings
-/// restores its last row this session), the next or previous stop on Tab, Shift+Tab, Up, or
+/// restores its last row this session, and the title opens on Start, so Enter and Space start the
+/// round and the mode picker above it takes a key to reach), the next or previous stop on Tab, Shift+Tab, Up, or
 /// Down. Navigation keys show the focus ring; a mouse press hides it.
+#[allow(clippy::too_many_arguments)]
 pub fn navigate_focus(
     initialization: Res<Initialization>,
     mut overlay: ResMut<SettingsOverlay>,
@@ -174,6 +176,7 @@ pub fn navigate_focus(
     mouse: Res<ButtonInput<MouseButton>>,
     mut focus: ResMut<UiFocus>,
     stops: Query<(Entity, &FocusScope, &FocusOrder)>,
+    focusables: Query<&Focusable>,
     layout: Query<(&Node, Option<&ChildOf>)>,
 ) {
     let screen = ui_screen(initialization.state(), &overlay);
@@ -185,12 +188,16 @@ pub fn navigate_focus(
             .map(|(entity, scope, order)| (entity, *scope, *order)),
     );
     if focus.screen != Some(screen) {
-        let restored = if screen == UiScreen::Settings {
-            order.get(overlay.focused_row)
-        } else {
-            None
+        let opens_on = match screen {
+            UiScreen::Settings => order.get(overlay.focused_row),
+            UiScreen::Title => order.iter().find(|stop| {
+                focusables
+                    .get(**stop)
+                    .is_ok_and(|stop| stop.action == UiAction::Start)
+            }),
+            _ => None,
         };
-        focus.focused = restored.or(order.first()).copied();
+        focus.focused = opens_on.or(order.first()).copied();
         focus.screen = Some(screen);
     } else if focus.focused.is_some_and(|entity| !order.contains(&entity)) {
         focus.focused = order.first().copied();
@@ -209,7 +216,11 @@ pub fn navigate_focus(
                 focus.visible = true;
             }
         }
-        if screen == UiScreen::Settings
+        let on_a_setting = focus
+            .focused
+            .and_then(|stop| focusables.get(stop).ok())
+            .is_some_and(|stop| stop.setting.is_some());
+        if (screen == UiScreen::Settings || on_a_setting)
             && keyboard.any_just_pressed([KeyCode::ArrowLeft, KeyCode::ArrowRight])
             && !focus.visible
         {
@@ -252,6 +263,8 @@ pub fn action_allowed(screen: UiScreen, action: UiAction) -> bool {
             shortcut_screen(screen)
         }
         UiAction::OpenSettings => matches!(screen, S::Title | S::Paused),
+        // The mode is picked on the title only, so it cannot change during a round.
+        UiAction::StepSetting(SettingRow::Difficulty, _) => screen == S::Title,
         UiAction::CloseSettings
         | UiAction::StepSetting(..)
         | UiAction::ToggleSetting(_)
@@ -927,7 +940,8 @@ mod tests {
         let mut app = focus_app();
         assert_eq!(
             screen_actions(&mut app, UiScreen::Title),
-            [UiAction::Start, UiAction::OpenSettings]
+            [PICK, UiAction::Start, UiAction::OpenSettings],
+            "the mode comes first (spec 008)"
         );
         assert_eq!(
             screen_actions(&mut app, UiScreen::Paused),
@@ -975,6 +989,8 @@ mod tests {
         assert!(app.world().resource::<UiFocus>().visible);
         tap(&mut app, &[KeyCode::ShiftLeft, KeyCode::Tab]);
         assert_eq!(focused_action(&mut app), Some(UiAction::Start));
+        tap(&mut app, &[KeyCode::ArrowUp]);
+        assert_eq!(focused_action(&mut app), Some(PICK));
         tap(&mut app, &[KeyCode::ArrowUp]);
         assert_eq!(
             focused_action(&mut app),
@@ -1072,5 +1088,77 @@ mod tests {
         click(&mut app, UiAction::Start);
         assert_eq!(state(&app), RoundState::Ready);
         assert_eq!(swings(&app), before);
+    }
+
+    // --- Spec 008 T045: the mode picker is the title's alone (FR-023) ---
+
+    const PICK: UiAction = UiAction::StepSetting(SettingRow::Difficulty, Step::Next);
+
+    #[test]
+    fn the_mode_steps_on_the_title_only_and_no_other_row_steps_there() {
+        assert!(!SettingRow::ALL.contains(&SettingRow::Difficulty));
+        for screen in ALL_SCREENS {
+            let on_title = screen == UiScreen::Title;
+            for (arrow, step) in [
+                (KeyCode::ArrowLeft, Step::Previous),
+                (KeyCode::ArrowRight, Step::Next),
+            ] {
+                let pick = UiAction::StepSetting(SettingRow::Difficulty, step);
+                assert_eq!(action_allowed(screen, pick), on_title, "{screen:?}");
+                assert_eq!(
+                    action_for_key(screen, arrow, Some(stepper(SettingRow::Difficulty))),
+                    on_title.then_some(pick),
+                    "{screen:?}"
+                );
+            }
+        }
+        for row in SettingRow::ALL {
+            for action in [
+                UiAction::StepSetting(row, Step::Next),
+                UiAction::ToggleSetting(row),
+            ] {
+                assert!(!action_allowed(UiScreen::Title, action), "{row:?}");
+            }
+            assert_eq!(
+                action_for_key(UiScreen::Title, KeyCode::ArrowRight, Some(stepper(row))),
+                None,
+                "{row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_picker_changes_the_mode_on_the_title_and_not_during_a_round() {
+        use crate::game::pitching::Difficulty;
+
+        let mut app = focus_app();
+        let picked = |app: &App| app.world().resource::<PlayerSettings>().difficulty;
+        tap(&mut app, &[KeyCode::ArrowRight]);
+        assert_eq!(picked(&app), Difficulty::Starter, "Start has focus");
+        tap(&mut app, &[KeyCode::ArrowUp]);
+        tap(&mut app, &[KeyCode::ArrowRight]);
+        assert_eq!(picked(&app), Difficulty::Medium);
+        assert!(app.world().resource::<UiFocus>().visible);
+        tap(&mut app, &[KeyCode::ArrowLeft]);
+        assert_eq!(picked(&app), Difficulty::Starter);
+        tap(&mut app, &[KeyCode::Enter]);
+        assert_eq!(picked(&app), Difficulty::Medium, "Enter steps the picker");
+        assert_eq!(state(&app), RoundState::Title);
+        tap(&mut app, &[KeyCode::ArrowDown]);
+        tap(&mut app, &[KeyCode::Enter]);
+        assert_eq!(state(&app), RoundState::Ready, "and starts from Start");
+
+        app.world_mut().write_message(UiActionRequested(PICK));
+        app.update();
+        assert_eq!(picked(&app), Difficulty::Medium, "refused in a round");
+    }
+
+    #[test]
+    fn the_title_opens_on_start_so_enter_and_space_start_the_round() {
+        for start in [KeyCode::Enter, KeyCode::Space] {
+            let mut app = focus_app();
+            tap(&mut app, &[start]);
+            assert_eq!(state(&app), RoundState::Ready, "{start:?}");
+        }
     }
 }
