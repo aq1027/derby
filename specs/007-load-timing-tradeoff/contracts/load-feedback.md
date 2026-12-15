@@ -1,6 +1,6 @@
 # Contract: Load Feedback
 
-What the player sees of the load: the meter while it is held, the readout after the swing, the CRUSHED!
+What the player sees of the load: the meter while it is held, the PWR column after the swing, the CRUSHED!
 badge, and the results table. Replaces the gauge table in spec 003's
 [load-input.md](../../003-hitting-model/contracts/load-input.md). Implemented in
 `src/presentation/ui/hud.rs`, `src/presentation/ui/mod.rs`, `src/presentation/ui/screens.rs` and
@@ -24,6 +24,19 @@ before the swing resolves. Same 12-segment track, now covering 126 rule steps of
 | Perfect | 42–83 | 5–8 | solid | PERFECT | Accent |
 | Over | 84+ | 9–12 | over segments striped | OVER | Primary |
 
+Lit segments take the color of the part they sit in, so a long hold reads soft, then green, then red:
+
+| Part | Segments | Fill (`SurfaceRole`) | Color |
+|------|----------|----------------------|-------|
+| Tap | 1–4 | `LoadLow` | the theme's ideal green, faded halfway into the track |
+| Perfect | 5–8 | `LoadGood` | the theme's ideal green |
+| Over | 9–12 | `Danger` | the theme's danger red |
+| Notches | — | `Mark` | the theme's main text color, apart from every fill |
+
+In every theme the soft fill stands out from unlit segments (contrast at least 2:1), green is brighter
+than soft (at least 1.5:1, so the fill also reads in grayscale), and the notch color is well apart from
+all three fills.
+
 - The reading comes from `LoadState::from_held`, the rules' own function, so the meter at the swing
   shows the load the swing gets.
 - Readable without color: the notches show where the parts are, the stripes mark over, and the word names
@@ -43,7 +56,8 @@ The stale sag is removed.
 
 ## Readout after the swing (FR-012)
 
-The timing meter's label row reads `Load: none | tap | perfect | over | crush`.
+The timing meter's label row shows only `EARLY`, the timing word and `LATE`: no load text. The PWR
+column (below) shows the load; the results table names it.
 
 ## Power column (FR-012b)
 
@@ -51,17 +65,17 @@ Beside the timing bar, at its right end, inside the after-swing meter: a small u
 12 segments as the load meter, filled from the bottom, with the label `PWR` beside it.
 
 ```text
-  [▒]  12   over part: red (danger)
+  [▒]  12   over part: red
   [▒]  11
   [▒]  10
   [▒]   9
-  ═══       notch (perfect/over)
-  [■]   8   perfect part: accent
+  ═══       notch (perfect/over), the notch color
+  [■]   8   perfect part: green
   [■]   7
   [■]   6
   [■]   5
   ═══       notch (tap/perfect)
-  [■]   4   tap part: accent
+  [■]   4   tap part: soft
   [ ]  ...
   [ ]   1                       PWR
 ```
@@ -69,12 +83,13 @@ Beside the timing bar, at its right end, inside the after-swing meter: a small u
 | Load at the swing | Column |
 |-------------------|--------|
 | None (or no swing) | empty |
-| Tap | 1–4 lit, accent |
-| Perfect | 5–8 lit, accent |
-| Over, Crush | 9–12 lit: 1–8 accent, the over segments red |
+| Tap | 1–4 lit, soft |
+| Perfect | 5–8 lit: 1–4 soft, the perfect segments green |
+| Over, Crush | 9–12 lit: soft, green, then the over segments red |
 
 - Lit count is `LoadGaugeReading::after(held)` for the hold at the swing, the live meter's own reading.
-- Solid segments, no stripes: the red and the notches mark over, and the readout's `Load:` word names it.
+- The same part colors and notch color as the load meter. Solid segments, no stripes: the red and the
+  notches mark over.
 - It shrinks to the timing bar's height; the timing bar keeps its size. It hides with the meter.
 
 ## Callout (FR-012a)

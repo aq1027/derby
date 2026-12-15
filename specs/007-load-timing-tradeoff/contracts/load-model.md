@@ -3,7 +3,9 @@
 Replaces the load parts of spec 003's [hitting-model.md](../../003-hitting-model/contracts/hitting-model.md)
 and [load-input.md](../../003-hitting-model/contracts/load-input.md). The inputs are unchanged: Shift or
 the right mouse button, and the touch load zone (spec 006). So is the load lifecycle (a fresh press
-once the pitch is Ready or in flight; released, paused or resolved ends it). Implemented in
+once the pitch is Ready or in flight; released, paused or resolved ends it), with one change: a swing
+within `LOAD_RELEASE_GRACE_STEPS` (12 steps, 100 ms) of letting go still carries the load's start, so
+letting go as the swing goes down keeps the load (`src/presentation/input.rs`). Implemented in
 `src/game/hitting.rs` and `src/game/swing.rs`. Pure functions; no Bevy systems.
 
 ## Flow

@@ -71,6 +71,8 @@ Gains `crush: bool` beside `sweet_spot` (at most one is true). `Launch::NONE.cru
 - `lit = min(floor(held × 12 / 126) + 1, 12)` for `held ≥ 1`. Each part starts on its first segment:
   segment 5 lights at 42 steps and segment 9 at 84, so the reading never runs ahead of the rules.
 - Over stripes its lit segments in the over part only (segments 9 to 12). Tap and perfect are solid.
+- `load_part_fill(index)` colors a lit segment by its part: `LoadLow` (1–4), `LoadGood` (5–8),
+  `Danger` (9–12). The notches are `SurfaceRole::Mark`.
 - Two `LoadGaugeNotch` markers sit after segments 4 and 8 and always show while the gauge shows.
 
 ## Callout (presentation, revised)
@@ -85,7 +87,10 @@ Gains `crush: bool` beside `sweet_spot` (at most one is true). `Launch::NONE.cru
   (or a load started after the swing). Set by the rules with the contact cue, so it stays out of the
   swing log and the golden log hashes are unchanged.
 - `SurfaceRole::Danger`: the palette's `danger` color, for lit over segments.
-- `power_segment_surface(reading, index)`: `Track` if unlit; lit segments 1–8 `Accent`, 9–12 `Danger`.
+- `SurfaceRole::LoadLow` (the palette's `timing.ideal` at half strength over `surface_raised`),
+  `SurfaceRole::LoadGood` (`timing.ideal`) and `SurfaceRole::Mark` (`surface_text`), shared by the load
+  meter and the PWR column.
+- `power_segment_surface(reading, index)`: `Track` if unlit, otherwise `load_part_fill(index)`.
 
 ## Tuning constants (new or changed; all in `src/game/hitting.rs`)
 
