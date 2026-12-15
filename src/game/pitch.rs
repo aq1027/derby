@@ -186,7 +186,7 @@ mod tests {
     use super::{
         CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, Pitch, PitchPlan,
     };
-    use crate::game::pitching::{Difficulty, Location, PitchType};
+    use crate::game::pitching::{Difficulty, Location, PitchType, places_outside};
 
     fn starter(u: f32, v: f32) -> Pitch {
         let plan = PitchPlan {
@@ -318,6 +318,28 @@ mod tests {
         Pitch::new(1, Difficulty::Medium, plan)
     }
 
+    /// Every pitch Medium and Hard can throw: each type over the whole zone, and in Hard where the
+    /// type misses it (T058).
+    fn every_pitch() -> impl Iterator<Item = (Pitch, String)> {
+        PitchType::ALL.into_iter().flat_map(|kind| {
+            let strikes = || zone_grid().map(|(u, v)| Location::new(u, v).expect("finite"));
+            let medium = strikes().map(|location| (Difficulty::Medium, location));
+            let hard = strikes()
+                .chain(places_outside(kind))
+                .map(|location| (Difficulty::Hard, location));
+            medium
+                .chain(hard)
+                .map(move |(difficulty, location)| {
+                    let plan = PitchPlan { kind, location };
+                    (
+                        Pitch::new(1, difficulty, plan),
+                        format!("{difficulty:?} {plan:?}"),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+    }
+
     /// Degrees between the directions two pitches leave the hand in.
     fn angle_between_releases(a: &Pitch, b: &Pitch) -> f32 {
         let leaving = |pitch: &Pitch| pitch.position_at(1) - PITCH_RELEASE_POSITION;
@@ -326,38 +348,37 @@ mod tests {
 
     #[test]
     fn every_type_takes_its_own_time_and_shows_its_own_speed() {
-        // (type, Medium's steps to the plate, the mph shown)
-        for (kind, steps, mph) in [
-            (PitchType::FourSeam, 60, 91),
-            (PitchType::TwoSeam, 62, 88),
-            (PitchType::Slider, 68, 80),
-            (PitchType::Changeup, 71, 76),
-            (PitchType::Curveball, 77, 71),
+        // (type, Medium's steps to the plate and the mph shown, and Hard's)
+        for (kind, medium, hard) in [
+            (PitchType::FourSeam, (60, 91), (54, 97)),
+            (PitchType::TwoSeam, (62, 88), (56, 94)),
+            (PitchType::Slider, (68, 80), (61, 85)),
+            (PitchType::Changeup, (71, 76), (64, 81)),
+            (PitchType::Curveball, (77, 71), (69, 76)),
         ] {
-            let pitch = medium(kind, 0.0, 0.0);
-            assert_eq!(pitch.plate_step(), steps, "{kind:?}");
-            assert_eq!(pitch.mph(), mph, "{kind:?}");
+            for (difficulty, expected) in [(Difficulty::Medium, medium), (Difficulty::Hard, hard)] {
+                let location = Location::MIDDLE;
+                let pitch = Pitch::new(1, difficulty, PitchPlan { kind, location });
+                let shown = (pitch.plate_step(), pitch.mph());
+                assert_eq!(shown, expected, "{difficulty:?} {kind:?}");
+            }
         }
     }
 
     #[test]
     fn every_type_arrives_at_its_target_and_stays_above_the_ground() {
-        for kind in PitchType::ALL {
-            for (u, v) in zone_grid() {
-                let pitch = medium(kind, u, v);
-                let context = format!("{kind:?} ({u}, {v})");
-                assert_eq!(pitch.position_at(0), PITCH_RELEASE_POSITION, "{context}");
-                let at_plate = pitch.position_at(pitch.plate_step());
-                assert!(at_plate.distance(pitch.crossing()) < 1e-5, "{context}");
-                for step in 0..=pitch.let_go_step() {
-                    let ball = pitch.position_at(step);
-                    assert!(ball.y >= 0.12, "{context}, step {step}: {ball}");
-                    assert!(ball.is_finite(), "{context}, step {step}");
-                }
-                let glove = pitch.glove_point();
-                assert!((glove.z - CATCHER_GLOVE_DEPTH).abs() < 1e-5, "{context}");
-                assert!(glove.y >= 0.12, "{context}: {glove}");
+        for (pitch, context) in every_pitch() {
+            assert_eq!(pitch.position_at(0), PITCH_RELEASE_POSITION, "{context}");
+            let at_plate = pitch.position_at(pitch.plate_step());
+            assert!(at_plate.distance(pitch.crossing()) < 1e-5, "{context}");
+            for step in 0..=pitch.let_go_step() {
+                let ball = pitch.position_at(step);
+                assert!(ball.y >= 0.12, "{context}, step {step}: {ball}");
+                assert!(ball.is_finite(), "{context}, step {step}");
             }
+            let glove = pitch.glove_point();
+            assert!((glove.z - CATCHER_GLOVE_DEPTH).abs() < 1e-5, "{context}");
+            assert!(glove.y >= 0.12, "{context}: {glove}");
         }
     }
 
@@ -401,22 +422,19 @@ mod tests {
     }
 
     #[test]
-    fn every_medium_window_closes_before_the_glove_and_keeps_the_good_contact_band() {
-        for kind in PitchType::ALL {
-            for (u, v) in zone_grid() {
-                let pitch = medium(kind, u, v);
-                let (window, ideal) = (pitch.valid_window(), pitch.ideal_contact_step());
-                let context = format!("{kind:?} ({u}, {v}): {window:?}");
-                let shift = ideal as i64 - pitch.plate_step() as i64;
-                assert!(shift.abs() <= 4, "{context}");
-                assert_eq!(*window.start(), ideal - 15, "{context}");
-                assert!(*window.end() >= ideal + 6, "{context}");
-                assert!(*window.end() <= ideal + 15, "{context}");
-                assert!(
-                    pitch.position_at(*window.end()).z > CATCHER_GLOVE_DEPTH,
-                    "{context}"
-                );
-            }
+    fn every_window_closes_before_the_glove_and_keeps_the_good_contact_band() {
+        for (pitch, context) in every_pitch() {
+            let (window, ideal) = (pitch.valid_window(), pitch.ideal_contact_step());
+            let context = format!("{context}: {window:?}");
+            let shift = ideal as i64 - pitch.plate_step() as i64;
+            assert!(shift.abs() <= 4, "{context}");
+            assert_eq!(*window.start(), ideal - 15, "{context}");
+            assert!(*window.end() >= ideal + 6, "{context}");
+            assert!(*window.end() <= ideal + 15, "{context}");
+            assert!(
+                pitch.position_at(*window.end()).z > CATCHER_GLOVE_DEPTH,
+                "{context}"
+            );
         }
     }
 

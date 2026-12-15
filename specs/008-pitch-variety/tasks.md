@@ -152,21 +152,21 @@ habit. Lay off the pitches outside the zone: none of them uses a swing.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T055 [P] [US3] In `src/game/pitching.rs`, add the simulated-round tests from contracts/pitch-model.md: `Hard` (SC-007, FR-018, FR-020) and `Hard reacts` (SC-008, FR-019), 1,000 rounds for each player habit, plus `Deterministic` for Hard
-- [ ] T056 [P] [US3] In `src/game/hitting.rs`, test `Chases` (FR-021) at 0.3, 0.5 and 0.7 outside with every load: never a home run, sweet spot or crush, and more misses farther out. Extend `Load leeway` and `Over stays possible` to Hard (contracts/pitch-model.md)
-- [ ] T057 [US3] In `tests/round_flow.rs`, test `Harder by mode` with one human-like simulated player over 1,000 rounds in each mode (SC-009), that the same hit scores the same in every mode (FR-027), and that a restart clears the pitcher's read
-- [ ] T058 [P] [US3] Extend the zone-grid tests to Hard's speeds and the places outside the zone: the paths in `src/game/pitch.rs`, the ball on screen and not behind the batter in `src/presentation/plate_view.rs`, and the bat within 0.25 of a chased pitch in `src/presentation/figures.rs` (contracts/pitch-view.md `Figures`, `Checks`)
+- [X] T055 [P] [US3] In `src/game/pitching.rs`, add the simulated-round tests from contracts/pitch-model.md: `Hard` (SC-007, FR-018, FR-020) and `Hard reacts` (SC-008, FR-019), 1,000 rounds for each player habit, plus `Deterministic` for Hard
+- [X] T056 [P] [US3] In `src/game/hitting.rs`, test `Chases` (FR-021) at 0.3, 0.5 and 0.7 outside with every load: never a home run, sweet spot or crush, and more misses farther out. Extend `Load leeway` and `Over stays possible` to Hard (contracts/pitch-model.md)
+- [X] T057 [US3] In `tests/round_flow.rs`, test `Harder by mode` with one human-like simulated player over 1,000 rounds in each mode (SC-009), that the same hit scores the same in every mode (FR-027), and that a restart clears the pitcher's read
+- [X] T058 [P] [US3] Extend the zone-grid tests to Hard's speeds and the places outside the zone: the paths in `src/game/pitch.rs`, the ball on screen and not behind the batter in `src/presentation/plate_view.rs`, and the bat within 0.25 of a chased pitch in `src/presentation/figures.rs` (contracts/pitch-view.md `Figures`, `Checks`)
 
 ### Implementation for User Story 3
 
-- [ ] T059 [US3] Add `Difficulty::Hard` with its speeds and load parts, and `PitcherRead`, to `src/game/pitching.rs` (data-model.md `Difficulty`, `PitcherRead.kinds`, `PitcherRead.outside`, `PitcherRead.timing`, `PitcherRead.chases`). The picker, settings and best scores take Hard through `Difficulty`; complete any match that needs it in `src/platform/persistence.rs`
-- [ ] T060 [US3] Add Hard's choice to `choose()` in `src/game/pitching.rs`: the type weights and limits, the chance outside, and where each type misses (research R1, R9; data-model.md `Tuning constants` `READ_SWINGS`, `READ_EARLY_GAIN`, `READ_LATE_GAIN`, `REPEAT_WEIGHT`, `MAX_SAME_IN_A_ROW`, `MAX_OUTSIDE_IN_A_ROW`, `INNER_MISS`)
-- [ ] T061 [US3] Use the chase roll in `src/game/swing.rs` and `src/game/hitting.rs`: the miss chance, the weaker exit speed and its cap, and no sweet spot or crush (research R6; data-model.md `Tuning constants` `CHASE_MISS_BASE`, `CHASE_MISS_PER_OUT`, `CHASE_MISS_MAX`, `CHASE_SPEED`, `CHASE_SPEED_MAX`)
-- [ ] T062 [US3] In `src/app.rs`, update `PitcherRead` after every pitch, swung at or let go, and clear it when a round starts, restarts or is left
-- [ ] T063 [US3] In `src/presentation/ui/hud.rs`, add `In the zone` or `Outside the zone` under the pitch line for a pitch let go in Hard only, and read a missed chase inside the window as `Miss` with its marker (contracts/pitch-view.md `Callout`; FR-014a)
-- [ ] T064 [US3] In `src/presentation/figures.rs`, let the batter meet a chased pitch with the end of the bat, at the lean's limit, and make a missed chase inside the window swing visibly clear of the ball. Test both (research R11, contracts/pitch-view.md `Figures`)
-- [ ] T065 [US3] Run T055–T058 and the gates as in T031, and play the round T052 added to `tests/e2e/smoke.spec.js` in Hard as well
-- [ ] T066 [US3] Owner playtest, steps 11–14 of `specs/008-pitch-variety/quickstart.md`, recorded in `tests/browser-smoke.md` (SC-011)
+- [X] T059 [US3] Add `Difficulty::Hard` with its speeds and load parts, and `PitcherRead`, to `src/game/pitching.rs` (data-model.md `Difficulty`, `PitcherRead.kinds`, `PitcherRead.outside`, `PitcherRead.timing`, `PitcherRead.chases`). The picker, settings and best scores take Hard through `Difficulty`; complete any match that needs it in `src/platform/persistence.rs`
+- [X] T060 [US3] Add Hard's choice to `choose()` in `src/game/pitching.rs`: the type weights and limits, the chance outside, and where each type misses (research R1, R9; data-model.md `Tuning constants` `READ_SWINGS`, `READ_EARLY_GAIN`, `READ_LATE_GAIN`, `REPEAT_WEIGHT`, `MAX_SAME_IN_A_ROW`, `MAX_OUTSIDE_IN_A_ROW`, `INNER_MISS`)
+- [X] T061 [US3] Use the chase roll in `src/game/swing.rs` and `src/game/hitting.rs`: the miss chance, the weaker exit speed and its cap, and no sweet spot or crush (research R6; data-model.md `Tuning constants` `CHASE_MISS_BASE`, `CHASE_MISS_PER_OUT`, `CHASE_MISS_MAX`, `CHASE_SPEED`, `CHASE_SPEED_MAX`)
+- [X] T062 [US3] In `src/app.rs`, update `PitcherRead` after every pitch, swung at or let go, and clear it when a round starts, restarts or is left
+- [X] T063 [US3] In `src/presentation/ui/hud.rs`, add `In the zone` or `Outside the zone` under the pitch line for a pitch let go in Hard only, and read a missed chase inside the window as `Miss` with its marker (contracts/pitch-view.md `Callout`; FR-014a)
+- [X] T064 [US3] In `src/presentation/figures.rs`, let the batter meet a chased pitch with the end of the bat, at the lean's limit, and make a missed chase inside the window swing visibly clear of the ball. Test both (research R11, contracts/pitch-view.md `Figures`)
+- [X] T065 [US3] Run T055–T058 and the gates as in T031, and play the round T052 added to `tests/e2e/smoke.spec.js` in Hard as well
+- [X] T066 [US3] Owner playtest, steps 11–14 of `specs/008-pitch-variety/quickstart.md`, recorded in `tests/browser-smoke.md` (SC-011)
 
 **Checkpoint**: all three modes work.
 

@@ -6,13 +6,16 @@ use derby::app::{
     READY_DWELL_STEPS, RuleClock, SwingLogEntry, build_app,
 };
 use derby::game::Feet;
-use derby::game::hitting::{HitRng, Launch};
+use derby::game::hitting::{HitRng, Launch, LoadState};
 use derby::game::pitch::Pitch;
-use derby::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+use derby::game::pitching::{
+    Difficulty, Location, PitchPlan, PitchType, PitcherRead, choose, pitch_rng,
+};
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
-    NormalizedDirection, PauseRequested, RestartRound, StartRound, SuspendRequested, SwingRequested,
+    NormalizedDirection, PauseRequested, RestartRound, ReturnToTitle, StartRound, SuspendRequested,
+    SwingRequested,
 };
 use derby::platform::persistence::{CameraView, LocalBest, PlayerSettings, ThemeId, UiSize};
 
@@ -272,6 +275,8 @@ fn a_round_is_ten_swings_whatever_is_let_go() {
         let mut app = build_app();
         app.insert_resource(FixedRoundSeed(pattern));
         app.world_mut().remove_resource::<PitchScript>();
+        let difficulty = Difficulty::ALL[pattern as usize % Difficulty::ALL.len()];
+        app.world_mut().resource_mut::<PlayerSettings>().difficulty = difficulty;
         app.world_mut().write_message(AssetsReady);
         app.update();
         app.world_mut().write_message(StartRound);
@@ -387,6 +392,134 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
     assert_eq!(state(&app), RoundState::Result);
     run_fixed_steps(&mut app, 1_000);
     assert_eq!(state(&app), RoundState::Complete);
+}
+
+// --- Spec 008 T057: the modes against each other, and Hard's read of the player ---
+
+/// The score of one round by a human-like player: it swings at four strikes in five and a third of
+/// the pitches outside the zone, with the load from about the release, and its timing is off by a
+/// normal error of 5 steps (42 ms) around no habit.
+fn human_like_round(difficulty: Difficulty, seed: u64) -> u32 {
+    let (mut read, mut thrown, mut swings, mut score) = (PitcherRead::default(), 0, 0, 0);
+    while swings < 10 {
+        let plan = choose(difficulty, &read, &mut pitch_rng(seed, thrown));
+        let pitch = Pitch::new(1, difficulty, plan);
+        let mut player = HitRng::for_pitch(!seed, u64::from(thrown));
+        let chance = if plan.location.is_strike() { 0.8 } else { 0.35 };
+        let swung = player.uniform() < chance;
+        let error = (5.0 * player.normal()).round() as i64;
+        let load_started = 100_u64.saturating_add_signed((4.0 * player.normal()).round() as i64);
+        thrown += 1;
+        if !swung {
+            read.record(plan, None);
+            continue;
+        }
+        let step = pitch.ideal_contact_step().saturating_add_signed(error);
+        let load = LoadState::at(100 + step, Some(load_started), difficulty.load_parts());
+        swings += 1;
+        let result = SwingResult::resolve_pitch(swings, step, load, &pitch, seed);
+        read.record(plan, Some(result.contact_offset()));
+        score += result.points();
+    }
+    score
+}
+
+#[test]
+fn the_same_player_scores_less_in_each_harder_mode() {
+    let average = Difficulty::ALL.map(|difficulty| {
+        let total: u32 = (0..1_000)
+            .map(|seed| human_like_round(difficulty, seed))
+            .sum();
+        total as f32 / 1_000.0
+    });
+    for pair in average.windows(2) {
+        assert!(pair[0] > 1.05 * pair[1], "clearly harder: {average:?}");
+    }
+    assert!(average[2] > 0.4 * average[0], "still playable: {average:?}");
+}
+
+/// FR-027: a pitch over the middle hit the same way scores the same, however fast it came.
+#[test]
+fn the_same_hit_scores_the_same_in_every_mode() {
+    for seed in 0..200 {
+        for offset in -15..=11 {
+            for load in [LoadState::None, LoadState::Perfect, LoadState::Over] {
+                let results = Difficulty::ALL.map(|difficulty| {
+                    let pitch = Pitch::new(1, difficulty, PitchPlan::MIDDLE_FASTBALL);
+                    let step = pitch.ideal_contact_step().saturating_add_signed(offset);
+                    SwingResult::resolve_pitch(4, step, load, &pitch, seed)
+                });
+                assert_eq!(results[0], results[1], "offset {offset}, seed {seed}");
+                assert_eq!(results[0], results[2], "offset {offset}, seed {seed}");
+            }
+        }
+    }
+}
+
+/// Plays 14 pitches of a Hard round, swinging 10 steps early at some and letting the rest go, and
+/// checks that each is the pitcher's choice for what came before it in this round.
+fn check_hard_pitches(app: &mut bevy::app::App) {
+    let mut read = PitcherRead::default();
+    let mut swings = 0;
+    for thrown in 0..14 {
+        let expected = choose(Difficulty::Hard, &read, &mut pitch_rng(TEST_SEED, thrown));
+        run_until_pitch(app);
+        let pitch = Pitch::new(1, Difficulty::Hard, expected);
+        let swung = thrown % 3 != 2 && swings < 8;
+        if swung {
+            let press = rule_step(app) + pitch.ideal_contact_step() - 10;
+            while rule_step(app) < press {
+                run_fixed_steps(app, 1);
+            }
+            let entry = swing_and_snapshot(app, press).last_result.expect("a swing");
+            assert_eq!(entry.contact_offset, -10, "pitch {thrown}");
+            swings += 1;
+        } else {
+            while state(app) == RoundState::PitchInFlight {
+                run_fixed_steps(app, 1);
+            }
+        }
+        let review = app.world().resource::<PresentationSnapshot>().last_pitch;
+        assert_eq!(
+            review.expect("a review").path.plan(),
+            expected,
+            "pitch {thrown}"
+        );
+        read.record(expected, swung.then_some(-10));
+        while state(app) == RoundState::Result {
+            run_fixed_steps(app, 1);
+        }
+    }
+    assert_ne!(read, PitcherRead::default());
+}
+
+#[test]
+fn the_hard_pitcher_reads_this_round_only() {
+    let mut app = build_app();
+    app.insert_resource(FixedRoundSeed(TEST_SEED));
+    app.world_mut().remove_resource::<PitchScript>();
+    app.world_mut().resource_mut::<PlayerSettings>().difficulty = Difficulty::Hard;
+    app.world_mut().write_message(AssetsReady);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+    check_hard_pitches(&mut app);
+
+    // A restart forgets the last round, so the same seed opens the same way.
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    app.world_mut().write_message(RestartRound);
+    app.update();
+    check_hard_pitches(&mut app);
+
+    // And so does leaving for the title and starting again.
+    app.world_mut().write_message(PauseRequested);
+    app.update();
+    app.world_mut().write_message(ReturnToTitle);
+    app.update();
+    app.world_mut().write_message(StartRound);
+    app.update();
+    check_hard_pitches(&mut app);
 }
 
 fn run_until_complete(app: &mut bevy::app::App) -> PresentationSnapshot {

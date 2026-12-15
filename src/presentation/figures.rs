@@ -225,6 +225,11 @@ pub const CATCHER_BARE_HAND_RISE: Vec3 = Vec3::new(-0.33, 0.62, 0.04);
 pub const CATCHER_MITT_TOLERANCE: f32 = 0.005;
 /// Corrections of that shift; a few settle it for every strike.
 const CATCHER_SHIFT_PASSES: usize = 6;
+/// The lowest the crouching catcher's hips get, reaching for a pitch far below the zone.
+pub const CATCHER_HIPS_MIN: f32 = 0.25;
+/// How far the chest bows for each unit the hips would have sunk below that.
+const CATCHER_BOW_DEG_PER_UNIT: f32 = 250.0;
+const CATCHER_BOW_PASSES: usize = 24;
 /// Where the catcher stands: under the pelvis, facing the pitcher (+Z).
 pub const CATCHER_ANCHOR: Vec3 = Vec3::new(0.0, 0.0, CATCHER_PELVIS_DEPTH);
 const _: () = assert!(
@@ -1087,6 +1092,17 @@ pub const PELVIS_TURN_SHARE: f32 = 0.4;
 pub const SWING_LEAN_DEG: f32 = 20.0;
 /// The head's downward tilt watching the bat meet the ball, in degrees.
 pub const SWING_HEAD_DOWN_DEG: f32 = 15.0;
+/// The least distance between the ball's middle and the bat's as a missed chase swings through:
+/// both are drawn clearly apart.
+pub const MISS_CLEARANCE: f32 = 0.3;
+/// How far over the ball a missed chase swings, or under it from this height up.
+const CHASE_OFF: f32 = 0.6;
+const CHASE_UNDER_FROM: f32 = 1.0;
+/// The farthest from the spine's line, across the ground, that the end of the bat meets a ball. A
+/// late swing at a pitch farther off turns less and leans back more instead.
+pub const BAT_SWEEP_REACH: f32 = 1.35;
+/// Share of the leg's whole length a stretch for a far outside pitch may use.
+const STRETCH_LEG_SHARE: f32 = 0.995;
 /// The front foot plants this far ahead of the pelvis on a stride or a lunge, and on a lean
 /// back the back foot sets as far behind it.
 pub const STRIDE_FOOT_LEAD: f32 = 0.35;
@@ -1180,6 +1196,24 @@ fn low_crouch(y: f32) -> f32 {
     LOW_CROUCH_MAX * share.clamp(0.0, 1.0)
 }
 
+/// How much lower the pelvis has to come for both legs to reach their feet from `root`, the hips
+/// turned by `turn`: nothing unless the batter stretches for a pitch well outside the zone.
+fn stretch_drop(root: Vec3, turn: f32) -> f32 {
+    let feet = swing_feet(root.x);
+    let hips = Quat::from_rotation_y(turn);
+    let leg = (THIGH_LENGTH + SHIN_LENGTH) * STRETCH_LEG_SHARE;
+    Side::BOTH
+        .map(|side| {
+            let foot = feet[side.index()];
+            let hip = Vec3::Y * PELVIS_HEIGHT + root + hips * side.hip().rest_offset();
+            let across = (hip - foot).with_y(0.0).length();
+            let reach = (leg * leg - across * across).max(0.0).sqrt();
+            hip.y - foot.y - reach
+        })
+        .into_iter()
+        .fold(0.0, f32::max)
+}
+
 /// How far ahead of the batter's anchor, along the pitch line, the bat can meet a ball at `point`
 /// (world) with the batter in the box: the arc's reach at `MAX_BAT_ANGLE` from the longest natural
 /// stride, the batter leaning to the pitch. A ball met earlier than this comes on along its pitch
@@ -1209,13 +1243,18 @@ pub fn batter_contact_pose(point: Vec3) -> ContactPose {
     let stride = natural_stride(target.x);
     let mut bat_angle = ((target.x - stride) / off_line).atan();
     let mut along = stride;
-    if bat_angle.abs() > MAX_BAT_ANGLE {
-        bat_angle = MAX_BAT_ANGLE.copysign(bat_angle);
+    let most_turn = (off_line / BAT_SWEEP_REACH)
+        .min(1.0)
+        .acos()
+        .min(MAX_BAT_ANGLE);
+    if bat_angle.abs() > most_turn {
+        bat_angle = most_turn.copysign(bat_angle);
         along = target.x - off_line * bat_angle.tan();
     }
     let lunge = (along - stride).abs();
     let drop = SWING_ROOT_DROP + LUNGE_DROP_PER_UNIT * lunge + low_crouch(point.y);
-    let root = Vec3::new(along, -drop, lean);
+    let mut root = Vec3::new(along, -drop, lean);
+    root.y -= stretch_drop(root, bat_angle * PELVIS_TURN_SHARE);
     let knob = heading(bat_angle) * BAT_GRIP_OUT + Vec3::Y * BAT_GRIP_UP;
     let bat = target - spine_joint(root) - knob;
     ContactPose {
@@ -1229,6 +1268,20 @@ pub fn batter_contact_pose(point: Vec3) -> ContactPose {
 /// or behind a ball at least 15 steps off the ideal (research R6, FR-011).
 pub fn batter_miss_pose() -> ContactPose {
     batter_contact_pose(PITCH_CONTACT_POSITION)
+}
+
+/// A missed chase can be timed well, with the ball (world, at the press) right by the bat. The swing
+/// then goes over a low ball or under a high one, and leans back from an inside one, by enough to
+/// see (spec 008 research R11).
+pub fn batter_chase_pose(ball: Vec3) -> ContactPose {
+    let middle = PITCH_CONTACT_POSITION;
+    let height = if ball.y > CHASE_UNDER_FROM {
+        middle.y.min(ball.y - CHASE_OFF)
+    } else {
+        middle.y.max(ball.y + CHASE_OFF)
+    };
+    let back = ball.x.clamp(middle.x, middle.x + LEAN_IN_MAX);
+    batter_contact_pose(Vec3::new(back, height, middle.z))
 }
 
 /// One follow-through key after contact: the body's turn (radians) and forward lean (degrees),
@@ -1538,6 +1591,23 @@ pub fn catcher_crouch_reaching(pocket: Vec3) -> Pose {
         plant_feet(&mut pose);
         reach_with_mitt(&mut pose, catch, CATCHER_MITT_ELBOW);
     }
+    // For a pitch in the dirt the hips stop at `CATCHER_HIPS_MIN` and the chest goes down instead.
+    let sunk = CATCHER_HIPS_MIN - (PELVIS_HEIGHT + pose.root.y);
+    if sunk > 0.0 {
+        pose.root.y += sunk;
+        let bow = CATCHER_CROUCH_LEAN_DEG + CATCHER_BOW_DEG_PER_UNIT * sunk;
+        pose.set(Joint::Spine, lean(bow));
+        pose.set(Joint::Neck, lean(-bow));
+        for _ in 0..CATCHER_BOW_PASSES {
+            plant_feet(&mut pose);
+            reach_with_mitt(&mut pose, catch, CATCHER_MITT_ELBOW);
+            let short = catch - mitt_pocket(&forward_kinematics(Transform::IDENTITY, &pose));
+            if short.length() <= CATCHER_MITT_TOLERANCE {
+                break;
+            }
+            pose.root += short.with_y(0.0);
+        }
+    }
     reach_with_arm(
         &mut pose,
         Side::Right,
@@ -1711,6 +1781,7 @@ impl BatterSwing {
         let contact = match cue.kind {
             ContactKind::Contact => batter_contact_pose(cue.point),
             ContactKind::Miss => batter_miss_pose(),
+            ContactKind::MissedChase => batter_chase_pose(cue.point),
         };
         Self {
             cue,
@@ -2801,19 +2872,24 @@ mod tests {
 
     use crate::app::{meet_contact_step, met_point};
     use crate::game::pitch::Pitch;
-    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, places_outside};
 
-    /// Starter fastballs over the strike zone, its edges and corners included.
+    /// Starter's fastball and every type in Hard, over the strike zone, its edges and corners
+    /// included.
     fn strikes() -> impl Iterator<Item = Pitch> {
-        (-4..=4).flat_map(|u| {
-            (-4..=4).map(move |v| {
-                let plan = PitchPlan {
-                    kind: PitchType::FourSeam,
-                    location: Location::new(u as f32 / 4.0, v as f32 / 4.0).expect("finite"),
-                };
-                Pitch::new(1, Difficulty::Starter, plan)
+        let hard = PitchType::ALL.map(|kind| (Difficulty::Hard, kind));
+        [(Difficulty::Starter, PitchType::FourSeam)]
+            .into_iter()
+            .chain(hard)
+            .flat_map(|(difficulty, kind)| {
+                (-4..=4).flat_map(move |u| {
+                    (-4..=4).map(move |v| {
+                        let location = Location::new(u as f32 / 4.0, v as f32 / 4.0);
+                        let location = location.expect("finite");
+                        Pitch::new(1, difficulty, PitchPlan { kind, location })
+                    })
+                })
             })
-        })
     }
 
     /// Recorded from the code before the batter leaned: the middle pitch is still today's.
@@ -2842,7 +2918,7 @@ mod tests {
             let location = pitch.plan().location;
             for step in pitch.valid_window() {
                 let offset = step as i64 - pitch.ideal_contact_step() as i64;
-                let context = format!("({}, {}) offset {offset}", location.u(), location.v());
+                let context = format!("{:?} {location:?} offset {offset}", pitch.plan().kind);
                 let ball = met_point(&pitch, meet_contact_step(&pitch, step));
                 let contact = batter_contact_pose(ball);
                 assert_limbs_reach(FigureKind::Batter, &contact.pose, &context);
@@ -2904,6 +2980,75 @@ mod tests {
         assert_eq!(root(0.0, 0.2).y, lowest, "and no lower");
     }
 
+    // --- Spec 008 T058, T064: pitches outside the zone ---
+
+    /// Every pitch Hard throws outside the zone.
+    fn chased_pitches() -> impl Iterator<Item = Pitch> {
+        PitchType::ALL.into_iter().flat_map(|kind| {
+            places_outside(kind)
+                .into_iter()
+                .map(move |location| Pitch::new(1, Difficulty::Hard, PitchPlan { kind, location }))
+        })
+    }
+
+    #[test]
+    fn the_bat_reaches_every_chased_pitch_it_hits() {
+        let anchor = FigureKind::Batter.anchor();
+        for pitch in chased_pitches() {
+            for step in pitch.valid_window() {
+                let offset = step as i64 - pitch.ideal_contact_step() as i64;
+                let context = format!("{:?} offset {offset}", pitch.plan());
+                let ball = met_point(&pitch, meet_contact_step(&pitch, step));
+                let contact = batter_contact_pose(ball);
+                assert_limbs_reach(FigureKind::Batter, &contact.pose, &context);
+                let lean = contact.pose.root.z;
+                assert!((-LEAN_IN_MAX..=LEAN_OUT_MAX).contains(&lean), "{context}");
+                let joints = forward_kinematics(anchor, &contact.pose);
+                let gap = bat_point_nearest(&joints, ball).distance(ball);
+                assert!(gap <= 0.25, "{context}: the bat is {gap} off");
+                for since in 1..=BATTER_FOLLOW_THROUGH_STEPS {
+                    let pose = batter_follow_through(&contact, since as f32);
+                    assert_limbs_reach(FigureKind::Batter, &pose, &context);
+                }
+            }
+        }
+    }
+
+    /// A missed chase can be timed well, so the ball may be right at the bat: the swing goes over or
+    /// under it, and the bat stays clear until it is up over the shoulder.
+    #[test]
+    fn a_missed_chase_swings_visibly_clear_of_the_ball() {
+        let anchor = FigureKind::Batter.anchor();
+        for pitch in chased_pitches() {
+            for step in pitch.valid_window() {
+                let offset = step as i64 - pitch.ideal_contact_step() as i64;
+                let context = format!("{:?} offset {offset}", pitch.plan());
+                let cue = ContactCue {
+                    step,
+                    meet_step: step,
+                    point: crate::app::carried_pitch_position(&pitch, step),
+                    kind: ContactKind::MissedChase,
+                    load_held: 0,
+                };
+                for since in 0..=BATTER_FOLLOW_THROUGH_STEPS {
+                    let pose = BatterSwing::new(cue, step + since).pose();
+                    let context = format!("{context}, {since} steps on");
+                    assert_limbs_reach(FigureKind::Batter, &pose, &context);
+                    if since > 12 {
+                        continue;
+                    }
+                    let joints = forward_kinematics(anchor, &pose);
+                    let ball = crate::app::carried_pitch_position(&pitch, step + since);
+                    let gap = bat_point_nearest(&joints, ball).distance(ball);
+                    assert!(
+                        gap >= MISS_CLEARANCE - 1e-3,
+                        "{context}: {gap} from the ball"
+                    );
+                }
+            }
+        }
+    }
+
     /// FR-013: the stance, the load and a miss are the same whatever was thrown.
     #[test]
     fn the_batter_shows_nothing_of_the_location_before_the_bat_meets_the_ball() {
@@ -2925,7 +3070,7 @@ mod tests {
         }
         let anchor = FigureKind::Batter.anchor();
         let joints = forward_kinematics(anchor, &batter_miss_pose().pose);
-        for pitch in strikes() {
+        for pitch in strikes().chain(chased_pitches()) {
             let window = pitch.valid_window();
             for step in (0..*window.start()).chain(window.end() + 1..=pitch.let_go_step()) {
                 let ball = crate::app::carried_pitch_position(&pitch, step);
@@ -3410,8 +3555,6 @@ mod tests {
 
     #[test]
     fn the_mitt_waits_in_the_middle_then_meets_the_pitch_at_the_glove() {
-        use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
-
         let posed = |passed: Option<Pitch>, since: u64| {
             let cues = FigureCues {
                 pause_started_step: Some(0),
@@ -3427,58 +3570,68 @@ mod tests {
             pose_figures(&FigurePoses::default(), &cues, &inputs)
         };
         let middle = catch_point(None);
-        for u in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
-            for v in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
-                let plan = PitchPlan {
-                    kind: PitchType::FourSeam,
-                    location: Location::new(u, v).unwrap(),
-                };
-                let pitch = Pitch::new(1, Difficulty::Starter, plan);
-                let context = format!("({u}, {v})");
-                let catch = catch_point(Some(&pitch));
+        let spots = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        let strikes = spots.iter().flat_map(|&u| {
+            spots.map(|v| {
+                let location = Location::new(u, v).unwrap();
+                let kind = PitchType::FourSeam;
+                Pitch::new(1, Difficulty::Starter, PitchPlan { kind, location })
+            })
+        });
+        // T058: the places Hard misses the zone as well, the lowest far below it.
+        for pitch in strikes.chain(chased_pitches()) {
+            let context = format!("{:?}", pitch.plan());
+            let catch = catch_point(Some(&pitch));
 
-                // Nothing is published before the plate, so the crouch is the waiting one.
-                let mut previous = posed(None, pitch.plate_step());
-                let waiting = previous.get(FigureKind::Catcher).pose;
-                assert_eq!(waiting, catcher_crouch(), "{context}");
-                let caught = (pitch.plate_step()..)
-                    .find(|&step| pitch.position_at(step).z <= catch.z)
-                    .unwrap();
-                for since in pitch.plate_step() + 1..=caught + 1 {
-                    let poses = posed(Some(pitch), since);
-                    let moved = poses.catcher_ball.distance(previous.catcher_ball);
-                    assert!(moved < 0.05, "{context}: jumps {moved} at {since}");
-                    let pose = poses.get(FigureKind::Catcher).pose;
-                    assert_limbs_reach(FigureKind::Catcher, &pose, &context);
-                    previous = poses;
-                }
-                let held = posed(Some(pitch), caught + 60);
-                let pose = held.get(FigureKind::Catcher).pose;
-                assert_eq!(pose, previous.get(FigureKind::Catcher).pose, "held still");
+            // Nothing is published before the plate, so the crouch is the waiting one.
+            let mut previous = posed(None, pitch.plate_step());
+            let waiting = previous.get(FigureKind::Catcher).pose;
+            assert_eq!(waiting, catcher_crouch(), "{context}");
+            let caught = (pitch.plate_step()..)
+                .find(|&step| pitch.position_at(step).z <= catch.z)
+                .unwrap();
+            for since in pitch.plate_step() + 1..=caught + 1 {
+                let poses = posed(Some(pitch), since);
+                let moved = poses.catcher_ball.distance(previous.catcher_ball);
+                // Only a pitch outside the zone takes the glove further.
+                let most = if pitch.plan().location.is_strike() {
+                    0.05
+                } else {
+                    0.1
+                };
+                assert!(moved < most, "{context}: jumps {moved} at {since}");
+                let pose = poses.get(FigureKind::Catcher).pose;
+                let hips = PELVIS_HEIGHT + pose.root.y;
+                assert!(hips >= CATCHER_HIPS_MIN - 1e-4, "{context}: hips at {hips}");
+                assert_limbs_reach(FigureKind::Catcher, &pose, &context);
+                previous = poses;
+            }
+            let held = posed(Some(pitch), caught + 60);
+            let pose = held.get(FigureKind::Catcher).pose;
+            assert_eq!(pose, previous.get(FigureKind::Catcher).pose, "held still");
+            assert!(
+                near(held.catcher_ball, catch, 0.01),
+                "{context}: the mitt is at {}, the ball at {catch}",
+                held.catcher_ball
+            );
+            for corner in mitt_corners(&pose) {
+                let torso = Vec3::Y * TORSO_SIZE.y * 0.5;
                 assert!(
-                    near(held.catcher_ball, catch, 0.01),
-                    "{context}: the mitt is at {}, the ball at {catch}",
-                    held.catcher_ball
+                    !inside_part(&pose, Joint::Spine, torso, TORSO_SIZE, corner, 0.0)
+                        && !inside_part(
+                            &pose,
+                            Joint::Neck,
+                            HEAD_CENTER,
+                            Vec3::splat(HEAD_SIZE),
+                            corner,
+                            0.0
+                        ),
+                    "{context}: the mitt is in the body at {corner}"
                 );
-                for corner in mitt_corners(&pose) {
-                    let torso = Vec3::Y * TORSO_SIZE.y * 0.5;
-                    assert!(
-                        !inside_part(&pose, Joint::Spine, torso, TORSO_SIZE, corner, 0.0)
-                            && !inside_part(
-                                &pose,
-                                Joint::Neck,
-                                HEAD_CENTER,
-                                Vec3::splat(HEAD_SIZE),
-                                corner,
-                                0.0
-                            ),
-                        "{context}: the mitt is in the body at {corner}"
-                    );
-                }
-                if (u, v) == (0.0, 0.0) {
-                    assert_eq!(catch, middle);
-                    assert_eq!(pose, waiting, "a middle pitch moves nothing");
-                }
+            }
+            if pitch.plan() == PitchPlan::MIDDLE_FASTBALL {
+                assert_eq!(catch, middle);
+                assert_eq!(pose, waiting, "a middle pitch moves nothing");
             }
         }
     }

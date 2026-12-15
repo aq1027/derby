@@ -201,6 +201,10 @@ player fell from 1,713 in Starter to 1,337 in Medium and 950 in Hard (SC-009).
 **Alternatives considered**: A pitcher that plans whole sequences, or learns across rounds. It is harder to test
 and explain, and the weights already react within a few swings. It can come later if Hard feels flat.
 
+**Built in T055 to T062**: No tuning constant changed. A human-like player's average over 1,000 rounds fell from 1,835
+in Starter to 1,682 in Medium and 1,282 in Hard (SC-009). The player is not the one simulated above, so only the order
+compares.
+
 ## R10. Pitches let go (FR-001, FR-002, FR-004)
 
 **Decision**: A pitch let go resolves the round's pitch without adding a swing. The round keeps two counts:
@@ -243,6 +247,20 @@ a grid of the zone and every offset in the window, so no tuning was needed. The 
 follow-through; kept to the end of the finish, it slid the front foot by up to 0.035 on inner pitches. How far
 ahead of the plate a low, early pitch can be met now depends on the pitch, since the crouch and lean change the
 batter's reach.
+
+**Built in T058 and T064**, for Hard:
+
+- **Bat**: a late swing at a far outside pitch turned so far that the bat fell 0.49 short. The turn now stops where the end
+  of the bat reaches (1.35 from the spine), and the batter leans back more instead. Chased contact is within 0.25, and
+  every type in Hard within 0.1 over the strike zone; before, the worst late slider was just past it.
+- **Feet**: the hips come down when a stretch would lift a foot.
+- **Missed chase**: it can be timed well, with the ball right at the bat. Distance alone cannot tell it from a badly timed
+  miss, so the contact cue has its own kind, `MissedChase`, known only after the press. The batter swings 0.6 under a ball
+  above 1.0, or 0.6 over a lower one, and leans back from an inside one. The bat stays 0.3 or more from the ball for the
+  first 12 steps of the follow-through. After that the bat is up over the shoulder and the ball is on its way to the glove,
+  so an inside pitch can pass close to the finished bat. Other misses keep today's square swing.
+- **Catcher**: the hips stop at 0.25 above the ground, and the chest bows for the lowest pitches instead of the crouch
+  sinking further. The mitt still meets the ball.
 
 ## R12. The ball's laces (FR-012)
 
@@ -293,6 +311,9 @@ phone 360 px high.
 **Found in T037**: The top edge of a high curveball's hump is 1.1% of the screen's height into the callout zone. The zone
 is empty until the swing, so only an early swing can draw a callout near it. No tuning was done.
 
+**Found in T065**: On a phone the callout's lines sit side by side with too little room, so they ran together as
+`94 mph Outside the zone` and, since User Story 2, `+0 Slider`. They now have 16 pixels more between them there.
+
 ## R14. Picking a mode, and best scores (FR-023 to FR-026)
 
 **Decision**:
@@ -316,3 +337,4 @@ transforms. One small mesh is rebuilt per pitch. No crates, features, images or 
 
 After User Story 1 it is 9,399,917 bytes, 10,008 more than the baseline. After User Story 2 it is 9,415,169 bytes,
 25,260 more. User Story 2 needed no change to the data model's tuning constants.
+After User Story 3 it is 9,421,369 bytes, 31,460 more than the baseline, and again no tuning constant changed.

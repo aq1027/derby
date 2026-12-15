@@ -77,12 +77,19 @@ pub const ROTATE_LINE: &str = "Derby plays in landscape.";
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RotateOverlay;
 
+/// The room beside a [`CompactPart::SpaceAfter`] or [`CompactPart::SpaceBefore`], in logical pixels.
+const COMPACT_SPACE_PX: f32 = 16.0;
+
 /// A node whose arrangement changes on short screens (contracts/touch-ui.md `Compact layout`).
 /// Desktop windows are never short, so the normal arrangement is the spec 005 layout.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactPart {
     /// Stacks its children normally and puts them side by side when compact.
     SideBySide,
+    /// Room after a part of a [`CompactPart::SideBySide`] group, so its neighbour reads apart.
+    SpaceAfter,
+    /// The same, before it.
+    SpaceBefore,
     /// A row of buttons normally, a column when compact.
     StackedActions,
     /// Full width normally; shares the row equally when compact.
@@ -116,6 +123,17 @@ impl CompactPart {
                 };
                 if node.flex_direction != direction {
                     node.flex_direction = direction;
+                }
+            }
+            CompactPart::SpaceAfter | CompactPart::SpaceBefore => {
+                let space = Val::Px(if compact { COMPACT_SPACE_PX } else { 0.0 });
+                let margin = if self == CompactPart::SpaceAfter {
+                    UiRect::right(space)
+                } else {
+                    UiRect::left(space)
+                };
+                if node.margin != margin {
+                    node.margin = margin;
                 }
             }
             CompactPart::Half => {
@@ -1678,6 +1696,10 @@ mod tests {
                     };
                     assert_eq!(node.flex_direction, expected, "{screen:?} {size}");
                 }
+                CompactPart::SpaceAfter | CompactPart::SpaceBefore => {
+                    let spaced = node.margin.left != node.margin.right;
+                    assert_eq!(spaced, compact, "{screen:?} {size}");
+                }
                 CompactPart::StackedActions => {
                     let expected = if compact {
                         FlexDirection::Column
@@ -2086,6 +2108,9 @@ mod tests {
                     CompactPart::SideBySide => {
                         assert_eq!(node.flex_direction, FlexDirection::Column, "{size}");
                     }
+                    CompactPart::SpaceAfter | CompactPart::SpaceBefore => {
+                        assert_eq!(node.margin.left, node.margin.right, "{size}");
+                    }
                     CompactPart::StackedActions => {
                         assert_eq!(node.flex_direction, FlexDirection::Row, "{size}");
                     }
@@ -2486,7 +2511,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<LocalBest>()
             .submit(Difficulty::Starter, LocalRecord::new(1, 0, 10.0).unwrap());
-        for expected in ["Medium", "Starter"] {
+        for expected in ["Medium", "Hard", "Starter"] {
             app.world_mut()
                 .write_message(crate::presentation::ui::UiActionRequested(
                     UiAction::StepSetting(SettingRow::Difficulty, Step::Next),
@@ -2521,7 +2546,9 @@ mod tests {
                 places
             });
             assert_eq!(arrows[0].len(), 2);
-            assert_eq!(arrows[0], arrows[1], "{width}x{height}");
+            for places in &arrows[1..] {
+                assert_eq!(arrows[0], *places, "{width}x{height}");
+            }
         }
     }
 }

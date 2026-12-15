@@ -37,6 +37,18 @@ pub const CORNER_LOSS_MAX: f32 = 0.42;
 /// lowers it (spec 008 research R5).
 pub const HEIGHT_TILT_DEG: f32 = 3.0;
 
+// --- Pitches outside the strike zone (spec 008 research R6) ---
+
+/// Chance that a swing in time misses a pitch just outside the zone, what each half zone farther
+/// out adds, and the most it gets to.
+pub const CHASE_MISS_BASE: f32 = 0.45;
+pub const CHASE_MISS_PER_OUT: f32 = 0.6;
+pub const CHASE_MISS_MAX: f32 = 0.95;
+/// Share of its exit speed a ball keeps off a pitch outside the zone, and its most in feet per
+/// second: too slow to reach the fence at any angle.
+pub const CHASE_SPEED: f32 = 0.6;
+pub const CHASE_SPEED_MAX: f32 = 95.0;
+
 // --- Exit speed (research R3, R6) ---
 
 /// Unloaded exit speed in feet per second at contact quality 0.
@@ -593,6 +605,13 @@ pub fn corner_speed(location: Location, draw: f32) -> f32 {
     1.0 - location.corner() * loss
 }
 
+/// Whether a swing in time still misses the pitch, by its `roll` (uniform): never at a strike, and
+/// more often the farther outside the zone the pitch is.
+pub fn chase_misses(location: Location, roll: f32) -> bool {
+    let chance = CHASE_MISS_BASE + CHASE_MISS_PER_OUT * location.outside();
+    !location.is_strike() && roll < chance.min(CHASE_MISS_MAX)
+}
+
 /// Degrees the pitch's height adds to the launch angle: up off a high pitch and down off a low one.
 pub fn height_tilt_deg(location: Location) -> f32 {
     HEIGHT_TILT_DEG * location.v().clamp(-1.0, 1.0)
@@ -702,7 +721,8 @@ pub fn crush_launch_deg(rng: &mut HitRng) -> f32 {
 /// a pitch's stream always gives the same launch: spray, speed, angle, spin. An overswing first
 /// rolls for a crush, at any timing, so the other kinds keep today's draws (research R5). A
 /// crush keeps the ordinary spray, so it can still go foul or be caught. What the location changes
-/// takes one draw from its own stream, `spot_rng`.
+/// takes one draw from its own stream, `spot_rng`. A pitch outside the zone is met weakly: never a
+/// sweet spot, a crush or a home run (spec 008 FR-021).
 pub fn launch(
     contact: &Contact,
     load: LoadState,
@@ -710,7 +730,8 @@ pub fn launch(
     rng: &mut HitRng,
     spot_rng: &mut HitRng,
 ) -> Launch {
-    let crush = load == LoadState::Over && is_crush(contact, rng.uniform());
+    let chase = !location.is_strike();
+    let crush = load == LoadState::Over && is_crush(contact, rng.uniform()) && !chase;
     let spray = spray_deg(contact, rng) + location_spray_deg(contact, location);
     let (speed, angle) = if crush {
         let speed = crush_exit_speed(rng);
@@ -719,10 +740,13 @@ pub fn launch(
         let speed = exit_speed(contact, load, rng);
         (speed, launch_deg(contact, load, rng))
     };
-    let speed = speed * corner_speed(location, spot_rng.uniform());
+    let mut speed = speed * corner_speed(location, spot_rng.uniform());
+    if chase {
+        speed = (speed * CHASE_SPEED).min(CHASE_SPEED_MAX);
+    }
     let angle = (angle + height_tilt_deg(location)).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
     let (backspin, sidespin) = spin_rpm(angle, spray, rng);
-    let sweet_spot = is_sweet_spot(contact, load);
+    let sweet_spot = is_sweet_spot(contact, load) && !chase;
     Launch::new(spray, angle, speed, backspin, sidespin, sweet_spot, crush)
 }
 
@@ -1249,32 +1273,85 @@ mod tests {
         }
     }
 
-    /// Every Medium pitch on a grid of the strike zone.
-    fn medium_pitches() -> impl Iterator<Item = Pitch> {
-        PitchType::ALL.into_iter().flat_map(|kind| {
+    /// Every strike `difficulty` can throw, on a grid of the zone.
+    fn strikes_in(difficulty: Difficulty) -> impl Iterator<Item = Pitch> {
+        PitchType::ALL.into_iter().flat_map(move |kind| {
             (-4..=4).flat_map(move |u| {
                 (-4..=4).map(move |v| {
                     let location = Location::new(u as f32 / 4.0, v as f32 / 4.0).expect("finite");
-                    Pitch::new(1, Difficulty::Medium, PitchPlan { kind, location })
+                    Pitch::new(1, difficulty, PitchPlan { kind, location })
                 })
             })
         })
     }
 
     #[test]
-    fn a_load_started_near_the_release_is_perfect_for_every_medium_pitch() {
-        let parts = Difficulty::Medium.load_parts();
+    fn a_load_started_near_the_release_is_perfect_for_every_medium_and_hard_pitch() {
         let release = 1_000;
-        for pitch in medium_pitches() {
-            let swing = release + pitch.ideal_contact_step();
-            for start in release - 12..=release + 12 {
-                assert_eq!(
-                    LoadState::at(swing, Some(start), parts),
-                    LoadState::Perfect,
-                    "{:?}, started at {}",
-                    pitch.plan(),
-                    start as i64 - release as i64
-                );
+        for difficulty in [Difficulty::Medium, Difficulty::Hard] {
+            for pitch in strikes_in(difficulty) {
+                let swing = release + pitch.ideal_contact_step();
+                for start in release - 12..=release + 12 {
+                    assert_eq!(
+                        LoadState::at(swing, Some(start), difficulty.load_parts()),
+                        LoadState::Perfect,
+                        "{difficulty:?} {:?}, started at {}",
+                        pitch.plan(),
+                        start as i64 - release as i64
+                    );
+                }
+            }
+        }
+    }
+
+    // --- Spec 008 T056: swings at pitches outside the zone (FR-021) ---
+
+    /// 10,000 swings with each load at a Hard fastball `out` past the zone's edge on each side it
+    /// can miss on, over the part of the window every one of them has.
+    fn chases(out: f32) -> Vec<SwingResult> {
+        let past = 1.0 + out;
+        [(-past, 0.4), (past, -0.4), (0.4, past), (-0.4, -past)]
+            .into_iter()
+            .flat_map(|(u, v)| {
+                let plan = PitchPlan {
+                    kind: PitchType::FourSeam,
+                    location: Location::new(u, v).expect("finite"),
+                };
+                let pitch = Pitch::new(1, Difficulty::Hard, plan);
+                kinds()
+                    .into_iter()
+                    .flat_map(move |load| swings_at_pitch(&pitch, load, -15..=7))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_chase_is_a_miss_or_weak_contact_and_misses_more_the_farther_outside() {
+        let missed = [0.3, 0.5, 0.7].map(|out| {
+            let results = chases(out);
+            for result in &results {
+                let context = format!("{out} outside: {result:?}");
+                assert!(!result.is_home_run(), "{context}");
+                assert!(!result.sweet_spot() && !crushed(result), "{context}");
+                assert!(exit_speed_of(result) <= 95.0, "{context}");
+                assert!(distance(result) < 300.0, "{context}");
+            }
+            share(&results, |result| {
+                result.timing_class() == TimingClass::Miss
+            })
+        });
+        for (share, expected) in missed.into_iter().zip([0.63, 0.75, 0.87]) {
+            assert!((share - expected).abs() < 0.02, "{missed:?}");
+        }
+    }
+
+    #[test]
+    fn a_strike_is_never_missed_inside_the_window() {
+        for pitch in strikes_in(Difficulty::Hard) {
+            for step in pitch.valid_window() {
+                let load = LoadState::Perfect;
+                let result = SwingResult::resolve_pitch(1, step, load, &pitch, step);
+                assert_ne!(result.timing_class(), TimingClass::Miss, "{pitch:?}");
             }
         }
     }
