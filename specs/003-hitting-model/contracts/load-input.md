@@ -16,6 +16,9 @@ canvas so the right button can be held.
 
 ## Load lifecycle (input layer)
 
+> **Partly superseded by spec 007**: a swing within a short grace after letting go now keeps the load.
+> See [load-model.md](../../007-load-timing-tradeoff/contracts/load-model.md).
+
 ```text
 idle --load just pressed, state is Ready or PitchInFlight--> holding(start_step = rule step)
 holding --load released--> idle
@@ -31,6 +34,10 @@ idle --swing pressed in PitchInFlight--> SwingRequested { fixed_step, load_start
 - Loading is never a swing (FR-020).
 
 ## Load gauge (presentation, FR-019)
+
+> **Superseded by spec 007**: the Building, Full and Stale phases below are now Tap, Perfect and Over,
+> with two notches. See
+> [load-feedback.md](../../007-load-timing-tradeoff/contracts/load-feedback.md).
 
 Shown at the bottom center, in the timing-meter zone, only while a load is held and before the swing
 resolves. It is a themed track with:

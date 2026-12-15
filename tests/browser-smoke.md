@@ -667,3 +667,40 @@ Quickstart steps in `specs/006-touch-mobile-controls/quickstart.md`.
 and crowded for the screen. `UiScale` is window height / 720 but never below 0.75
 (`MIN_VIEWPORT_SCALE`), so a landscape phone about 360-390 px tall is drawn as if it were 540 px tall;
 only Title, Settings, and Results have a compact layout, the HUD has none.
+
+## Spec 007 Load Timing Tradeoff (T033) - passed on desktop and an emulated phone, no real phone
+
+Recorded 2026-12-14 at commit `35c46b6`; only the callout fix below (T042) came after. Quickstart steps in
+`specs/007-load-timing-tradeoff/quickstart.md`.
+
+**Desktop**: the project owner played this commit on a PC and reported that it is good. The result was
+given as a whole, not step by step; browser, viewport, and input were not given.
+
+**Phone**: at the owner's request this part was run by Claude, not a person, on an **emulated** phone:
+headless Chromium as a Pixel 7 on its side (863x360 at 2.625x), about 43 fps, with scripted two-finger
+touches on the release build. Five ten-pitch rounds (30 of the swings were overswings), plus the load
+meter and a sweet spot in each theme. No page or console errors. No real phone was used.
+
+- [x] Meter (step 1): TAP, PERFECT, and OVER with both notches and the over stripes in all four themes,
+      and told apart in grayscale (a grayscale copy of the screenshots).
+- [x] Load at the release and a little after (steps 2 and 3): Perfect, the PWR column into its green
+      part, and the SWEET SPOT badge on well-timed swings. Letting go 50 ms before the swing kept it.
+- [x] Tap (step 4): the PWR column fills only its soft part, also when let go 50 ms before the swing.
+      Two taps swung about 7 steps early and late were a home run and a line drive.
+- [x] Overswing (step 5): red PWR part; grounders and pop-ups, some of the high pop flies clearing the
+      fence (FR-007). 5 of 30 crushed, with the CRUSHED! badge, at 510 to 539 ft; the longest sweet spot
+      was 491 ft.
+- [x] Results (step 6): None, Tap, Perfect, Perfect*, Over, and Crush all shown. `Perfect*` is close to
+      the Distance column but does not touch it.
+- [x] Feel (step 7, SC-007): the owner's desktop verdict, "good"; no tuning asked for. Not judged on a
+      phone.
+
+Findings on the phone layout, both cosmetic:
+
+- **Fixed (T042)**: with a SWEET SPOT or CRUSHED! badge, the top edge of the result callout's panel was
+  off the screen in Ballpark, Minimal, and Arcade. Rechecked by Claude on the same emulated phone: the
+  whole panel shows in all four themes with SWEET SPOT, and in Ballpark with CRUSHED! (4 of 20 more
+  overswings). At 1280x720 in Chromium with the keyboard it is still centered at 14% of the height.
+- **Left for a later spec**, with spec 006's accepted exception (the interface is too big for a phone):
+  during the first pitch the controls reminder covers the left border of the load meter in Ballpark,
+  Broadcast, and Minimal. The meter's segments stay clear.

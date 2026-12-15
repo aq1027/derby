@@ -24,6 +24,11 @@ pitch that expires unswung is a miss with `swung = false` (unchanged).
 All in `src/game/hitting.rs`, named, with a one-line comment each. Changing one is a tuning change,
 validated by the seeded tests below.
 
+> **Load rows superseded by spec 007**: `LOAD_FULL_STEPS`, `LOAD_HOLD_STEPS`, `LOAD_FADE_STEPS` and
+> `LAUNCH_SD_MISLOAD_DEG` are removed. The load is now a tap, perfect or over, set by how long it is
+> held. `LOAD_POWER_GAIN` and `LOAD_LAUNCH_DROP_DEG` keep their values. See
+> [load-model.md](../../007-load-timing-tradeoff/contracts/load-model.md).
+
 | Constant | Starting value | Meaning |
 |----------|----------------|---------|
 | `SPRAY_RANGE_DEG` | 46 | Spray angle at the window edges |
@@ -54,6 +59,9 @@ validated by the seeded tests below.
 | `FENCE_FEET`, `FENCE_HEIGHT_FEET` | 325, 8 | Unchanged |
 
 ## Rules the tests enforce
+
+> **Mistimed-load checks superseded by spec 007** (in `Load pays` and `Home-run balance`): see the
+> tests in [load-model.md](../../007-load-timing-tradeoff/contracts/load-model.md).
 
 | Test | Criterion | Sample |
 |------|-----------|--------|
