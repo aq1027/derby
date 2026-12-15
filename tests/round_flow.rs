@@ -3,11 +3,12 @@ use bevy::math::Vec3;
 use derby::app::{
     AssetsReady, BallPresentation, FixedRoundSeed, Initialization, Outcome,
     PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock,
-    build_app,
+    SwingLogEntry, build_app,
 };
 use derby::game::Feet;
 use derby::game::hitting::Launch;
 use derby::game::pitch::Pitch;
+use derby::game::pitching::{Difficulty, PitchPlan};
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
@@ -16,14 +17,7 @@ use derby::game::{
 use derby::platform::persistence::{CameraView, LocalBest, PlayerSettings, ThemeId, UiSize};
 
 fn pitch() -> Pitch {
-    Pitch::new(
-        1,
-        Vec3::new(0.0, 2.0, 18.0),
-        Vec3::new(0.0, -0.2, -20.0),
-        60,
-        45..=75,
-    )
-    .expect("valid pitch")
+    Pitch::new(1, Difficulty::Starter, PitchPlan::MIDDLE_FASTBALL)
 }
 
 fn result(timing_class: TimingClass, distance: f32, home_run: bool, points: u32) -> SwingResult {
@@ -44,17 +38,17 @@ fn result(timing_class: TimingClass, distance: f32, home_run: bool, points: u32)
 fn a_pitch_accepts_only_one_swing() {
     let mut pitch = pitch();
 
-    assert!(pitch.try_swing(60));
-    assert!(!pitch.try_swing(61));
+    assert!(pitch.try_swing(72));
+    assert!(!pitch.try_swing(73));
 }
 
 #[test]
 fn swings_outside_the_window_are_rejected() {
     let mut pitch = pitch();
 
-    assert!(!pitch.try_swing(44));
-    assert!(!pitch.try_swing(76));
-    assert!(pitch.try_swing(45));
+    assert!(!pitch.try_swing(56));
+    assert!(!pitch.try_swing(88));
+    assert!(pitch.try_swing(57));
 }
 
 #[test]
@@ -533,18 +527,46 @@ fn fnv1a(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// Checksum of the rules' flight path for every scripted pitch, flown from the same contact
+/// Checksum of the logged fields that spec 008 must not change, named one by one so that the
+/// entry's other fields can (spec 008 research R10). Landing points are hashed by their bits.
+fn swing_log_hash(log: &[SwingLogEntry]) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325;
+    for entry in log {
+        fnv1a(&mut hash, format!("{:?}", entry.timing).as_bytes());
+        fnv1a(&mut hash, format!("{:?}", entry.outcome).as_bytes());
+        fnv1a(&mut hash, &entry.distance_feet.to_le_bytes());
+        fnv1a(&mut hash, &entry.points.to_le_bytes());
+        fnv1a(&mut hash, &entry.contact_offset.to_le_bytes());
+        fnv1a(&mut hash, format!("{:?}", entry.hit_type).as_bytes());
+        fnv1a(&mut hash, format!("{:?}", entry.zone).as_bytes());
+        match entry.landing {
+            Some(landing) => {
+                for value in landing.to_array() {
+                    fnv1a(&mut hash, &value.to_bits().to_le_bytes());
+                }
+            }
+            None => fnv1a(&mut hash, b"no landing"),
+        }
+        fnv1a(&mut hash, format!("{:?}", entry.load_timing).as_bytes());
+        fnv1a(&mut hash, &[u8::from(entry.sweet_spot)]);
+    }
+    hash
+}
+
+/// The golden round's swings: the last two scripted pitches are let go, so they stop being
+/// entries in spec 008 and are not covered (spec 008 research R10).
+const GOLDEN_SWINGS: usize = 8;
+
+/// Checksum of the rules' flight path for the golden round's swings, flown from the same contact
 /// steps the scripted round swings at. These are the rules' paths, not the shown ball, which
 /// spec 004 blends from the contact point (FR-010a).
 fn golden_flight_checksum() -> (u64, usize) {
     use derby::game::ball_flight::simulate_flight;
     let mut hash = 0xCBF2_9CE4_8422_2325;
     let mut points = 0;
-    for (index, offset) in SC008_SWINGS.iter().enumerate() {
-        let contact_step = match offset {
-            Some(offset) => (PITCH_IDEAL_CONTACT_STEP as i64 + offset).max(0) as u64,
-            None => PITCH_WINDOW_END + 1,
-        };
+    for (index, offset) in SC008_SWINGS.iter().take(GOLDEN_SWINGS).enumerate() {
+        let offset = offset.expect("the golden round's first eight pitches are swung at");
+        let contact_step = (PITCH_IDEAL_CONTACT_STEP as i64 + offset).max(0) as u64;
         let result = SwingResult::resolve(
             index as u64 + 1,
             contact_step,
@@ -568,8 +590,8 @@ fn golden_flight_checksum() -> (u64, usize) {
 #[test]
 fn spec_003_golden_round_is_unchanged() {
     let (snapshot, _) = play_traced_round(GOLDEN_SEED);
-    let log: Vec<_> = snapshot
-        .swing_log
+    let swings = &snapshot.swing_log[..GOLDEN_SWINGS];
+    let log: Vec<_> = swings
         .iter()
         .map(|entry| {
             (
@@ -578,44 +600,41 @@ fn spec_003_golden_round_is_unchanged() {
                 entry.distance_feet,
                 entry.points,
                 entry.contact_offset,
-                entry.swung,
             )
         })
         .collect();
-    let mut log_hash = 0xCBF2_9CE4_8422_2325;
-    fnv1a(
-        &mut log_hash,
-        format!("{:?}", snapshot.swing_log).as_bytes(),
-    );
     let (path_hash, path_points) = golden_flight_checksum();
     use Outcome::{Foul, HomeRun, InPlay, Miss as Missed};
     use TimingClass::{Early, Foul as FoulTiming, Ideal, Late, Miss};
     assert_eq!(
         log,
         [
-            (Ideal, HomeRun, 388, 196, 0, true),
-            (Miss, Missed, 0, 0, -20, true),
-            (FoulTiming, Foul, 141, 0, -15, true),
-            (Early, InPlay, 247, 61, -9, true),
-            (Ideal, HomeRun, 354, 188, -3, true),
-            (Ideal, InPlay, 262, 65, 4, true),
-            (Late, InPlay, 204, 50, 11, true),
-            (Late, InPlay, 135, 33, 15, true),
-            (Miss, Missed, 0, 0, 16, false),
-            // The +40 swing comes after the window has expired, so it is a no-swing too.
-            (Miss, Missed, 0, 0, 16, false),
+            (Ideal, HomeRun, 388, 196, 0),
+            (Miss, Missed, 0, 0, -20),
+            (FoulTiming, Foul, 141, 0, -15),
+            (Early, InPlay, 247, 61, -9),
+            (Ideal, HomeRun, 354, 188, -3),
+            (Ideal, InPlay, 262, 65, 4),
+            (Late, InPlay, 204, 50, 11),
+            (Late, InPlay, 135, 33, 15),
         ]
     );
     assert_eq!(
         (
-            snapshot.score,
-            snapshot.home_runs,
-            snapshot.longest_hit_feet
+            swings.iter().map(|entry| entry.points).sum::<u32>(),
+            swings
+                .iter()
+                .filter(|entry| entry.outcome == HomeRun)
+                .count(),
+            swings.iter().map(|entry| entry.distance_feet).max()
         ),
-        (593, 2, 388)
+        (593, 2, Some(388))
     );
-    // Every logged field, landing points included.
-    assert_eq!(log_hash, 0x5643_0bf2_03e7_9f9e, "swing log changed");
+    assert_eq!(
+        swing_log_hash(swings),
+        0x3bf7_14c8_9cf6_55ff,
+        "swing log changed"
+    );
     assert_eq!(
         (path_hash, path_points),
         (0xe6e3_c8b4_cc74_f087, 4272),
@@ -798,12 +817,11 @@ fn spec_007_loaded_round_is_unchanged() {
         "the label keeps the real timing"
     );
 
-    let mut log_hash = 0xCBF2_9CE4_8422_2325;
-    fnv1a(
-        &mut log_hash,
-        format!("{:?}", snapshot.swing_log).as_bytes(),
+    assert_eq!(
+        swing_log_hash(&snapshot.swing_log),
+        0x328c_5b0b_4421_2605,
+        "loaded swing log changed"
     );
-    assert_eq!(log_hash, 0x2002_846b_b127_3e30, "loaded swing log changed");
     assert_eq!(
         loaded_flight_checksum(),
         (0xa933_4469_5e9d_bc02, 5443),

@@ -22,6 +22,7 @@ use crate::app::{
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::LoadState;
+use crate::game::pitch::Pitch;
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
 use crate::presentation::input::LoadControl;
@@ -218,6 +219,10 @@ pub const CATCHER_RISE_FEET: [Vec3; 2] = [
 pub const CATCHER_RISE_MITT: Vec3 = Vec3::new(0.12, 0.30, 0.55);
 /// The bare hand by the side once risen, figure-local.
 pub const CATCHER_BARE_HAND_RISE: Vec3 = Vec3::new(-0.33, 0.62, 0.04);
+/// How far the mitt's pocket may be from the ball before the catcher's body shifts to it.
+pub const CATCHER_MITT_TOLERANCE: f32 = 0.005;
+/// Corrections of that shift; a few settle it for every strike.
+const CATCHER_SHIFT_PASSES: usize = 6;
 /// Where the catcher stands: under the pelvis, facing the pitcher (+Z).
 pub const CATCHER_ANCHOR: Vec3 = Vec3::new(0.0, 0.0, CATCHER_PELVIS_DEPTH);
 const _: () = assert!(
@@ -1433,11 +1438,23 @@ impl FigureKind {
 
 // --- The catcher's poses (research R8, R11; contracts/figure-timeline.md `Catcher`) ---
 
-/// Where every unhit pitch is caught (world): the pitch at the catcher's glove depth. One pitch,
-/// so it never changes.
-pub fn catch_point() -> Vec3 {
-    let pitch = crate::app::new_pitch(0);
-    crate::app::carried_pitch_position(&pitch, 10 * crate::app::PITCH_WINDOW_END)
+/// Where an unhit pitch is caught (world): the pitch past the plate at the catcher's glove depth,
+/// or the middle pitch there while the glove waits for one.
+pub fn catch_point(passed: Option<&Pitch>) -> Vec3 {
+    passed.map_or_else(
+        || crate::app::new_pitch(0).glove_point(),
+        Pitch::glove_point,
+    )
+}
+
+/// Where the catcher holds its glove's pocket (world) `since_release` rule steps after `passed`
+/// was released: from the middle as the ball crosses the plate, along with the ball, to its catch
+/// point (spec 008 contracts/pitch-view.md `Figures`).
+pub fn glove_target(passed: &Pitch, since_release: u64) -> Vec3 {
+    let plate = PITCH_CONTACT_POSITION.z;
+    let past_plate = plate - passed.position_at(since_release).z;
+    let share = past_plate / (plate - crate::app::CATCHER_GLOVE_DEPTH);
+    catch_point(None).lerp(catch_point(Some(passed)), share.clamp(0.0, 1.0))
 }
 
 /// The catcher's mitt pocket, where a caught ball sits (world, for joints posed at an anchor).
@@ -1457,27 +1474,41 @@ fn reach_with_mitt(pose: &mut Pose, pocket: Vec3, hint: Vec3) {
     reach_with_arm(pose, Side::Left, hand, hint);
 }
 
-/// The crouch: low behind the plate, glove up with its pocket on the catch point.
+/// The waiting crouch: the glove's pocket on the middle pitch's catch point.
 pub fn catcher_crouch() -> Pose {
     static CROUCH: std::sync::OnceLock<Pose> = std::sync::OnceLock::new();
-    *CROUCH.get_or_init(|| {
-        let mut pose = Pose::REST;
-        pose.root = Vec3::new(0.0, -CATCHER_CROUCH_DROP, 0.0);
-        pose.feet = CATCHER_CROUCH_FEET;
-        pose.set(Joint::Spine, lean(CATCHER_CROUCH_LEAN_DEG));
-        pose.set(Joint::Neck, lean(-CATCHER_CROUCH_LEAN_DEG));
+    *CROUCH.get_or_init(|| catcher_crouch_reaching(catch_point(None)))
+}
+
+/// The crouch: low behind the plate, glove up with its pocket on `pocket` (world). The body shifts
+/// toward a catch that is further than the arm reaches.
+pub fn catcher_crouch_reaching(pocket: Vec3) -> Pose {
+    let mut pose = Pose::REST;
+    pose.root = Vec3::new(0.0, -CATCHER_CROUCH_DROP, 0.0);
+    pose.feet = CATCHER_CROUCH_FEET;
+    pose.set(Joint::Spine, lean(CATCHER_CROUCH_LEAN_DEG));
+    pose.set(Joint::Neck, lean(-CATCHER_CROUCH_LEAN_DEG));
+    plant_feet(&mut pose);
+    let anchor = FigureKind::Catcher.anchor();
+    let catch = anchor.rotation.inverse() * (pocket - anchor.translation);
+    reach_with_mitt(&mut pose, catch, CATCHER_MITT_ELBOW);
+    for _ in 0..CATCHER_SHIFT_PASSES {
+        let short = catch - mitt_pocket(&forward_kinematics(Transform::IDENTITY, &pose));
+        let excess = short.length() - CATCHER_MITT_TOLERANCE;
+        if excess <= 0.0 {
+            break;
+        }
+        pose.root += short.normalize() * excess;
         plant_feet(&mut pose);
-        let anchor = FigureKind::Catcher.anchor();
-        let catch = anchor.rotation.inverse() * (catch_point() - anchor.translation);
         reach_with_mitt(&mut pose, catch, CATCHER_MITT_ELBOW);
-        reach_with_arm(
-            &mut pose,
-            Side::Right,
-            CATCHER_BARE_HAND_CROUCH,
-            THROWING_ELBOW,
-        );
-        pose
-    })
+    }
+    reach_with_arm(
+        &mut pose,
+        Side::Right,
+        CATCHER_BARE_HAND_CROUCH,
+        THROWING_ELBOW,
+    );
+    pose
 }
 
 /// Risen to watch a hit: standing, glove at the chest.
@@ -1775,9 +1806,15 @@ pub fn pose_figures(
     };
     next.figures[FigureKind::Batter.index()] = FigurePose { anchor, pose };
 
-    // The catcher: crouched with the glove on the catch point; rises and turns to watch a hit.
+    // The catcher: crouched with the glove in the middle until the ball is past the plate, then
+    // moving it to the catch; rises and turns to watch a hit.
     let rise = react_share(0.0);
-    let mut pose = catcher_pose(rise);
+    let mut pose = match cues.passed.zip(cues.release_step) {
+        Some((pitch, release)) => {
+            catcher_crouch_reaching(glove_target(&pitch, step.saturating_sub(release)))
+        }
+        None => catcher_pose(rise),
+    };
     if lively {
         pose = bobbed(pose, idle_bob(pause));
     }
@@ -3090,11 +3127,11 @@ mod tests {
             "glove at {pocket}"
         );
         assert!(
-            near(pocket, catch_point(), 0.01),
+            near(pocket, catch_point(None), 0.01),
             "the pocket {pocket} is on the catch point {}",
-            catch_point()
+            catch_point(None)
         );
-        assert!((catch_point().z - crate::app::CATCHER_GLOVE_DEPTH).abs() < EPSILON);
+        assert!((catch_point(None).z - crate::app::CATCHER_GLOVE_DEPTH).abs() < EPSILON);
         let pelvis = joints[Joint::Pelvis.index()].translation;
         assert!(pelvis.x.abs() < EPSILON, "on the pitch line");
         assert!((pelvis.z - CATCHER_PELVIS_DEPTH).abs() < EPSILON);
@@ -3186,7 +3223,7 @@ mod tests {
         let face = elbow.rotation * Vec3::NEG_Y;
         assert!(face.z > 0.7, "the mitt's face looks at the pitcher: {face}");
         // The caught ball sits in front of the mitt, clear of the chest.
-        let ball = catch_point() - FigureKind::Catcher.anchor().translation;
+        let ball = catch_point(None) - FigureKind::Catcher.anchor().translation;
         assert!(!inside_part(
             &crouch,
             Joint::Spine,
@@ -3195,6 +3232,83 @@ mod tests {
             ball,
             0.14
         ));
+    }
+
+    // --- Spec 008 T012: the mitt goes to the pitch thrown ---
+
+    #[test]
+    fn the_mitt_waits_in_the_middle_then_meets_the_pitch_at_the_glove() {
+        use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+
+        let posed = |passed: Option<Pitch>, since: u64| {
+            let cues = FigureCues {
+                pause_started_step: Some(0),
+                release_step: Some(RELEASE_STEP),
+                contact: None,
+                passed,
+            };
+            let inputs = FigureInputs {
+                step: RELEASE_STEP + since,
+                reduced_motion: true,
+                ..FigureInputs::default()
+            };
+            pose_figures(&FigurePoses::default(), &cues, &inputs)
+        };
+        let middle = catch_point(None);
+        for u in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
+            for v in [-1.0_f32, -0.5, 0.0, 0.5, 1.0] {
+                let plan = PitchPlan {
+                    kind: PitchType::FourSeam,
+                    location: Location::new(u, v).unwrap(),
+                };
+                let pitch = Pitch::new(1, Difficulty::Starter, plan);
+                let context = format!("({u}, {v})");
+                let catch = catch_point(Some(&pitch));
+
+                // Nothing is published before the plate, so the crouch is the waiting one.
+                let mut previous = posed(None, pitch.plate_step());
+                let waiting = previous.get(FigureKind::Catcher).pose;
+                assert_eq!(waiting, catcher_crouch(), "{context}");
+                let caught = (pitch.plate_step()..)
+                    .find(|&step| pitch.position_at(step).z <= catch.z)
+                    .unwrap();
+                for since in pitch.plate_step() + 1..=caught + 1 {
+                    let poses = posed(Some(pitch), since);
+                    let moved = poses.catcher_ball.distance(previous.catcher_ball);
+                    assert!(moved < 0.05, "{context}: jumps {moved} at {since}");
+                    let pose = poses.get(FigureKind::Catcher).pose;
+                    assert_limbs_reach(FigureKind::Catcher, &pose, &context);
+                    previous = poses;
+                }
+                let held = posed(Some(pitch), caught + 60);
+                let pose = held.get(FigureKind::Catcher).pose;
+                assert_eq!(pose, previous.get(FigureKind::Catcher).pose, "held still");
+                assert!(
+                    near(held.catcher_ball, catch, 0.01),
+                    "{context}: the mitt is at {}, the ball at {catch}",
+                    held.catcher_ball
+                );
+                for corner in mitt_corners(&pose) {
+                    let torso = Vec3::Y * TORSO_SIZE.y * 0.5;
+                    assert!(
+                        !inside_part(&pose, Joint::Spine, torso, TORSO_SIZE, corner, 0.0)
+                            && !inside_part(
+                                &pose,
+                                Joint::Neck,
+                                HEAD_CENTER,
+                                Vec3::splat(HEAD_SIZE),
+                                corner,
+                                0.0
+                            ),
+                        "{context}: the mitt is in the body at {corner}"
+                    );
+                }
+                if (u, v) == (0.0, 0.0) {
+                    assert_eq!(catch, middle);
+                    assert_eq!(pose, waiting, "a middle pitch moves nothing");
+                }
+            }
+        }
     }
 
     #[test]
@@ -3233,6 +3347,7 @@ mod tests {
                 kind: ContactKind::Contact,
                 load_held: 0,
             }),
+            passed: None,
         }
     }
 
@@ -3335,6 +3450,7 @@ mod tests {
             pause_started_step: Some(0),
             release_step: Some(RELEASE_STEP),
             contact: None,
+            passed: None,
         };
 
         // The windup and release play in full either way, the same every pitch.
@@ -3371,7 +3487,7 @@ mod tests {
         assert_eq!(still.get(FigureKind::Batter).pose, batter_stance());
         assert_eq!(still.get(FigureKind::Catcher).pose, catcher_crouch());
         assert!(
-            near(still.catcher_ball, catch_point(), 0.01),
+            near(still.catcher_ball, catch_point(None), 0.01),
             "the catch is still there"
         );
         let bobbing = pose_figures(
@@ -3390,7 +3506,7 @@ mod tests {
         assert!(
             near(
                 bobbing.catcher_ball,
-                catch_point(),
+                catch_point(None),
                 IDLE_BOB_AMPLITUDE + 0.01
             ),
             "the glove barely moves"

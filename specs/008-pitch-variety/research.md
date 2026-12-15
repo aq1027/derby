@@ -231,6 +231,11 @@ poses do not change.
 **Also fixed to one path today**, and now following the pitch thrown: where the catcher's mitt waits
 (`catch_point`), the plate view's ball after the plate (`plate_view_unhit_ball`), and the contact point's default.
 
+**Found while building T012**: The catcher's arm reaches all three Starter spots, but falls up to 0.28 short toward
+the zone's low and outer edges. The crouch now shifts by what the arm lacks, with the feet planted, so the mitt is
+within 0.01 of the ball for every Starter strike. A pitch far below the zone would pull the crouch into the ground
+(at `v` = −1.7), so Hard's places outside the zone need a limit (T058).
+
 ## R12. The ball's laces (FR-012)
 
 **Decision**: One seam-shaped ribbon mesh, built in code, dark red and unlit, as a child of the ball. It turns
