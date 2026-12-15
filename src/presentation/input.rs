@@ -14,12 +14,19 @@ impl Plugin for GameplayInputPlugin {
     }
 }
 
+/// Rule steps (100 ms at 120 Hz) a let-go load still counts for a swing. Letting go of the load
+/// as the swing goes down is one motion to the player; without this a release a frame before
+/// the swing made it unloaded, which read as random.
+pub const LOAD_RELEASE_GRACE_STEPS: u64 = 12;
+
 /// The held load control (contracts/load-input.md lifecycle). Records the rule-clock step at
 /// which Shift or the right mouse button went down, so the rules and the load gauge both time the
 /// load on the same clock.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LoadControl {
     started_step: Option<u64>,
+    /// The last load let go during this pitch: (start step, release step).
+    let_go: Option<(u64, u64)>,
 }
 
 /// This frame's load buttons: Shift on either side, the right mouse button, or a load-zone touch.
@@ -66,16 +73,28 @@ impl LoadControl {
     /// title, a resolved pitch, round end), clears it.
     pub fn update(&mut self, buttons: LoadButtons, state: RoundState, step: u64) {
         let can_load = matches!(state, RoundState::Ready | RoundState::PitchInFlight);
-        if !can_load || !buttons.held {
+        if !can_load {
             self.started_step = None;
+            self.let_go = None;
+        } else if !buttons.held {
+            if let Some(started) = self.started_step.take() {
+                self.let_go = Some((started, step));
+            }
         } else if buttons.just_pressed && self.started_step.is_none() {
             self.started_step = Some(step);
+            self.let_go = None;
         }
     }
 
-    /// The load start a swing carries; the swing ends the load.
-    pub fn take_for_swing(&mut self) -> Option<u64> {
-        self.started_step.take()
+    /// The load start a swing at `step` carries: the held load, or one let go at most
+    /// [`LOAD_RELEASE_GRACE_STEPS`] before. The swing ends the load.
+    pub fn take_for_swing(&mut self, step: u64) -> Option<u64> {
+        let let_go = self.let_go.take();
+        self.started_step.take().or_else(|| {
+            let_go
+                .filter(|&(_, released)| step.saturating_sub(released) <= LOAD_RELEASE_GRACE_STEPS)
+                .map(|(started, _)| started)
+        })
     }
 }
 
@@ -111,7 +130,7 @@ fn map_swing_input(
     if requested && state == RoundState::PitchInFlight {
         swing_writer.write(SwingRequested {
             fixed_step: clock.step(),
-            load_started_step: load.take_for_swing(),
+            load_started_step: load.take_for_swing(clock.step()),
         });
     }
 }
@@ -128,7 +147,7 @@ pub fn should_request_swing(
 mod tests {
     use bevy::prelude::*;
 
-    use super::{LoadButtons, LoadControl, should_request_swing};
+    use super::{LOAD_RELEASE_GRACE_STEPS, LoadButtons, LoadControl, should_request_swing};
     use crate::game::{hitting::LoadState, state::RoundState};
 
     const PRESS: LoadButtons = LoadButtons {
@@ -211,7 +230,53 @@ mod tests {
         assert_eq!(load.started_step(), Some(100), "holding keeps the start");
         load.update(RELEASE, RoundState::PitchInFlight, 140);
         assert_eq!(load.started_step(), None);
-        assert_eq!(load.take_for_swing(), None, "a later swing is unloaded");
+        let late = 140 + LOAD_RELEASE_GRACE_STEPS + 1;
+        assert_eq!(load.take_for_swing(late), None, "a later swing is unloaded");
+    }
+
+    #[test]
+    fn a_load_let_go_just_before_the_swing_still_counts() {
+        // Letting go of Shift as Space goes down (the same frame, or a few frames early) is one
+        // motion to the player: the swing keeps the load.
+        for gap in 0..=LOAD_RELEASE_GRACE_STEPS {
+            let mut load = LoadControl::default();
+            load.update(PRESS, RoundState::Ready, 100);
+            load.update(HOLD, RoundState::PitchInFlight, 130);
+            load.update(RELEASE, RoundState::PitchInFlight, 140);
+            assert_eq!(load.started_step(), None, "the gauge ends at the release");
+            assert_eq!(load.take_for_swing(140 + gap), Some(100), "gap {gap}");
+            assert_eq!(load.take_for_swing(140 + gap), None, "the swing used it up");
+        }
+        let mut load = LoadControl::default();
+        load.update(PRESS, RoundState::Ready, 100);
+        load.update(RELEASE, RoundState::PitchInFlight, 140);
+        assert_eq!(
+            load.take_for_swing(141 + LOAD_RELEASE_GRACE_STEPS),
+            None,
+            "past the grace the swing is unloaded"
+        );
+    }
+
+    #[test]
+    fn a_new_press_or_leaving_the_pitch_drops_a_let_go_load() {
+        let mut load = LoadControl::default();
+        load.update(PRESS, RoundState::Ready, 100);
+        load.update(RELEASE, RoundState::PitchInFlight, 140);
+        load.update(PRESS, RoundState::PitchInFlight, 142);
+        assert_eq!(load.take_for_swing(143), Some(142), "the new load wins");
+
+        for state in [
+            RoundState::Paused,
+            RoundState::Title,
+            RoundState::Result,
+            RoundState::Complete,
+        ] {
+            let mut load = LoadControl::default();
+            load.update(PRESS, RoundState::Ready, 100);
+            load.update(RELEASE, RoundState::PitchInFlight, 140);
+            load.update(RELEASE, state, 141);
+            assert_eq!(load.take_for_swing(142), None, "{state:?}");
+        }
     }
 
     #[test]
@@ -257,7 +322,7 @@ mod tests {
         let mut load = LoadControl::default();
         load.update(PRESS, RoundState::Ready, 200);
         load.update(HOLD, RoundState::PitchInFlight, 260);
-        assert_eq!(load.take_for_swing(), Some(200));
+        assert_eq!(load.take_for_swing(260), Some(200));
         assert_eq!(load.started_step(), None);
         assert_eq!(LoadState::at(260, Some(200)), LoadState::Perfect);
     }
@@ -266,7 +331,7 @@ mod tests {
     fn a_load_and_a_swing_on_the_same_step_give_an_unloaded_swing() {
         let mut load = LoadControl::default();
         load.update(PRESS, RoundState::PitchInFlight, 300);
-        let started = load.take_for_swing();
+        let started = load.take_for_swing(300);
         assert_eq!(started, Some(300));
         assert_eq!(LoadState::at(300, started), LoadState::None);
     }

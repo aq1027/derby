@@ -145,6 +145,8 @@ lights 1–4, 5–8, 9–12 (with red over) and none.
 - [X] T037 [US3] Add `load_held` to `ContactCue` in `src/app.rs`, set from `SwingRequested::valid_load_start`, and fill it in every `ContactCue` literal (`src/presentation/figures.rs`, `src/presentation/camera.rs` tests)
 - [X] T038 [US3] Add `SurfaceRole::Danger` in `src/presentation/ui/roles.rs`. Spawn the PWR column beside the timing bar in `spawn_meter` and fill it in `update_result_feedback` in `src/presentation/ui/hud.rs` (contracts/load-feedback.md `Power column`)
 - [X] T039 [US3] Run fmt, clippy, `cargo test` (the golden round hashes unchanged), the wasm check and the Playwright smoke run; check the column in the phone and desktop screenshots
+- [X] T040 [US2] [US3] Part colors (playtest follow-up): in `src/presentation/ui/roles.rs` add `SurfaceRole::LoadLow`, `LoadGood` and `Mark` and test that in every theme the soft fill stands out from the track, green from soft, and the notch color from all three fills; in `src/presentation/ui/hud.rs` color lit segments of both the load meter and the PWR column with `load_part_fill` (soft, green, red) and paint every notch `Mark`, updating the gauge and column tests; check the Retro Arcade theme in desktop screenshots
+- [X] T041 [US3] Playtest follow-up: in `src/presentation/input.rs` test, then make a swing within `LOAD_RELEASE_GRACE_STEPS` (12) of letting go keep the load (a new press or leaving the pitch drops it); in `src/presentation/ui/hud.rs` remove the meter's `Load:` text, leaving the PWR column to show the load
 
 ---
 

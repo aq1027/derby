@@ -10,7 +10,7 @@ use bevy::text::FontSize;
 
 use super::widgets::WidgetState;
 use crate::presentation::theme::{
-    ActiveTheme, ButtonKind, GameFonts, Theme, TimingKind, TypeSize, zones,
+    ActiveTheme, ButtonKind, GameFonts, Theme, TimingKind, TypeSize, blend_over, zones,
 };
 
 /// A painted container.
@@ -26,8 +26,16 @@ pub enum SurfaceRole {
     Accent,
     /// Second highlight, such as Broadcast's red tag blocks.
     Secondary,
-    /// Warning fill in the theme's danger red, such as the power column's over part.
+    /// Warning fill in the theme's danger red, such as the load meter's over part.
     Danger,
+    /// Lit load-meter segment in the tap part: the theme's ideal green faded into the track, a
+    /// soft color for a low load.
+    LoadLow,
+    /// Lit load-meter segment in the perfect part: the theme's ideal green.
+    LoadGood,
+    /// A meter mark, such as the load meter's part notches: the theme's main text color, so it
+    /// stands apart from every fill.
+    Mark,
     /// Unlit bar segment: a flat raised-color block with no frame or rounding, so a row
     /// of them reads as an empty bar rather than as outlined glyphs.
     Track,
@@ -203,6 +211,9 @@ pub fn text_color(theme: &Theme, tone: TextTone) -> Color {
     }
 }
 
+/// How much of the ideal green the tap part's soft fill keeps over the track.
+const LOAD_LOW_STRENGTH: f32 = 0.5;
+
 fn surface_colors(theme: &Theme, role: SurfaceRole) -> (Color, Color) {
     let palette = theme.palette;
     let border = theme.edges.border_color;
@@ -213,6 +224,15 @@ fn surface_colors(theme: &Theme, role: SurfaceRole) -> (Color, Color) {
         SurfaceRole::Accent => (palette.accent, palette.accent),
         SurfaceRole::Secondary => (palette.secondary, palette.secondary),
         SurfaceRole::Danger => (palette.danger, palette.danger),
+        SurfaceRole::LoadLow => {
+            let soft = blend_over(
+                palette.timing.ideal.with_alpha(LOAD_LOW_STRENGTH),
+                palette.surface_raised,
+            );
+            (soft, soft)
+        }
+        SurfaceRole::LoadGood => (palette.timing.ideal, palette.timing.ideal),
+        SurfaceRole::Mark => (palette.surface_text, palette.surface_text),
         SurfaceRole::Track => (palette.surface_raised, palette.surface_raised),
         SurfaceRole::Clear => (Color::NONE, Color::NONE),
     }
@@ -498,10 +518,12 @@ mod tests {
     use bevy::prelude::*;
     use bevy::text::FontSize;
 
-    use super::{ButtonLabel, ButtonRole, FaceRole, SurfaceRole, TextRole, TextTone, restyle};
+    use super::{
+        ButtonLabel, ButtonRole, FaceRole, SurfaceRole, TextRole, TextTone, restyle, surface_colors,
+    };
     use crate::platform::persistence::ThemeId;
     use crate::presentation::theme::{
-        ActiveTheme, BALLPARK, ButtonKind, ButtonState, GameFonts, TypeSize,
+        ActiveTheme, BALLPARK, ButtonKind, ButtonState, GameFonts, Theme, TypeSize, contrast_ratio,
     };
     use crate::presentation::ui::widgets::WidgetState;
 
@@ -511,6 +533,45 @@ mod tests {
             .init_resource::<GameFonts>()
             .add_systems(Update, restyle);
         app
+    }
+
+    /// Straight-line distance between two colors in sRGB, 0 (same) to about 1.7.
+    fn rgb_distance(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.to_srgba(), b.to_srgba());
+        ((a.red - b.red).powi(2) + (a.green - b.green).powi(2) + (a.blue - b.blue).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn load_meter_parts_and_notches_read_apart_in_every_theme() {
+        for id in ThemeId::ALL {
+            let theme = Theme::get(id);
+            let fill = |role| surface_colors(theme, role).0;
+            let track = fill(SurfaceRole::Track);
+            let low = fill(SurfaceRole::LoadLow);
+            let good = fill(SurfaceRole::LoadGood);
+            let over = fill(SurfaceRole::Danger);
+            let mark = fill(SurfaceRole::Mark);
+            // Lit stands out from unlit, and the soft part is darker than the green one, so the
+            // fill also reads in grayscale.
+            let lit_contrast = contrast_ratio(low, track);
+            assert!(
+                lit_contrast >= 2.0,
+                "{id:?} soft vs track {lit_contrast:.2}"
+            );
+            let step = contrast_ratio(good, low);
+            assert!(step >= 1.5, "{id:?} green vs soft {step:.2}");
+            for (name, a, b) in [
+                ("soft/green", low, good),
+                ("green/red", good, over),
+                ("soft/red", low, over),
+                ("notch/soft", mark, low),
+                ("notch/green", mark, good),
+                ("notch/red", mark, over),
+            ] {
+                let apart = rgb_distance(a, b);
+                assert!(apart >= 0.3, "{id:?} {name} only {apart:.2} apart");
+            }
+        }
     }
 
     #[test]

@@ -39,6 +39,16 @@ choice." (owner, 2026-12-13)
   → A: A small upright power column beside the timing bar, labeled PWR: the higher it is filled, the
   more power. It shows where the load meter was at the swing, with the tap and perfect parts in the
   accent color and the over part in red, as if maxed out.
+- Q: Should the load meter's parts and notches have their own colors? (Playtest: in Retro Arcade the
+  notches and the fill were the same color.) → A: Yes, in both the live load meter and the PWR column:
+  a soft color for tap, green for perfect and red for over, so a low load looks low and too much looks
+  maxed out, with the notches in a color of their own, apart from every fill.
+- Q: Should the after-swing meter still spell out the load (`Load: none`)? (Playtest: it took room
+  from the timing word, and the PWR column already shows it.) → A: No. The PWR column alone shows the
+  load after the swing; the results table still names it.
+- Q: Some loaded swings read as unloaded at random. (Playtest.) → A: A fix: letting go of the load a
+  moment before the swing (up to 100 ms, one motion to the player) still counts, at the hold it had
+  reached by the swing.
 
 ## Background: the load today
 
@@ -118,22 +128,22 @@ in grayscale, and on a phone.
    steadily and shows TAP, then PERFECT, then OVER as the hold crosses each part.
 2. **Given** the meter is showing, **When** the screen is viewed without color, **Then** the three parts
    and the current part can still be told apart.
-3. **Given** a load is held, **When** the swing goes off, **Then** the meter hides and the readout after
-   the swing names the load kind (none, tap, perfect, over or crush), as it does today after a swing.
+3. **Given** a load is held, **When** the swing goes off, **Then** the meter hides and the PWR column
+   after the swing shows how far the load got.
 
 ---
 
 ### User Story 3 - Read each swing's load in the results (Priority: P3)
 
 The results table's Load column names each swing's load: None, Tap, Perfect or Over. A perfect swing is
-marked (Perfect*), as the sweet spot is marked today (Full*), and a crush is named as one (Crush). The
-same words appear in the swing's on-screen readout after each pitch.
+marked (Perfect*), as the sweet spot is marked today (Full*), and a crush is named as one (Crush). After
+each pitch, the PWR column shows how far the load got.
 
 **Why this priority**: It helps the player learn which loads paid off, but the swing itself already shows
 what happened.
 
-**Independent Test**: Play a round using each kind of load and check that the Load column and the
-per-swing readout name each one correctly, including a perfect swing and, by a fixed test round, a crush.
+**Independent Test**: Play a round using each kind of load and check that the Load column names each
+one correctly and the PWR column shows it after each swing, including a perfect swing and, by a fixed test round, a crush.
 
 **Acceptance Scenarios**:
 
@@ -157,7 +167,8 @@ per-swing readout name each one correctly, including a perfect swing and, by a f
   ready, and a press during the windup counts (unchanged from specs 003 and 006, for every input; the
   owner confirmed it on 2026-12-14).
 - Pausing, leaving the round, or the rotate message during a load cancels it (unchanged).
-- Letting go of the load before swinging leaves the swing unloaded (unchanged).
+- Letting go of the load before swinging leaves the swing unloaded, unless it was let go at most 100 ms
+  before the swing: letting go as the swing goes down is one motion, so that swing keeps the load.
 - A load still held when the swing window ends gives a no-swing (unchanged).
 - A very long hold stays an overswing; it never turns into a different result the longer it is held.
 - A swing on the exact boundary between two parts belongs to the later part (a hold that just reaches the
@@ -195,18 +206,20 @@ per-swing readout name each one correctly, including a perfect swing and, by a f
 - **FR-010**: Every load result MUST be deterministic: the same round, pitch, swing timing and load timing
   MUST always give the same hit, crushes included.
 - **FR-011**: While the load is held, the load meter MUST show how far along the hold is, mark the tap,
-  perfect and over parts, and show the current part's word (TAP, PERFECT, OVER). It MUST be readable
-  without color, in every theme and interface size, and with touch, keyboard and mouse.
-- **FR-012**: The results table and the per-swing readout MUST name the load as None, Tap, Perfect,
+  perfect and over parts, and show the current part's word (TAP, PERFECT, OVER). It MUST fill the tap
+  part in a soft color, the perfect part in green and the over part in red, and draw the notches in a
+  color apart from all three. It MUST be readable without color, in every theme and interface size, and with touch, keyboard and mouse.
+- **FR-012**: The results table MUST name the load as None, Tap, Perfect,
   Perfect* (a perfect swing), Over (an overswing that is not a crush) or Crush.
 - **FR-012a**: A fair crush MUST show a "CRUSHED!" callout with the hit's result callout, in every theme
   and with reduced motion (where it appears without its entrance animation). A crush hit foul reads FOUL,
   and the results still name it Crush. It uses the existing hit sounds.
 - **FR-012b**: After each swing, the per-swing readout MUST show a power column beside the timing bar,
   labeled PWR, filled from the bottom to where the load meter stood at the swing (empty with no load).
-  It MUST mark the tap/perfect and perfect/over boundaries with notches and show the over part in red,
-  in every theme and interface size. Without color it reads by its fill height against the notches and
-  by the readout's load word.
+  It MUST mark the tap/perfect and perfect/over boundaries with notches and use the load meter's part
+  colors (soft tap, green perfect, red over) and notch color, in every theme and interface size. Without
+  color it reads by its fill height against the notches. The after-swing meter shows no load text, so
+  its label row keeps its room for the timing word.
 - **FR-013**: The load controls MUST stay as they are: Shift or the right mouse button on a computer, the
   load half of the screen on touch.
 - **FR-014**: Scoring MUST stay unchanged: points still come from the hit's result and distance.

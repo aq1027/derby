@@ -19,7 +19,7 @@ use super::roles::{
     FaceRole, MarkerRole, MarkerShape, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole,
     TextTone, text_color,
 };
-use super::{load_timing_text, outcome_text, timing_text, widgets, zone_text};
+use super::{outcome_text, timing_text, widgets, zone_text};
 use crate::app::{
     FigureCues, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END,
     PresentationSnapshot, RuleClock, SwingLogEntry,
@@ -551,14 +551,6 @@ pub fn callout_badge(entry: &SwingLogEntry) -> Option<&'static str> {
     }
 }
 
-/// The meter's load timing, on its label row.
-pub fn meter_load_label(entry: &SwingLogEntry) -> String {
-    format!(
-        "Load: {}",
-        load_timing_text(entry.load_timing).to_lowercase()
-    )
-}
-
 /// The callout and meter show only while a result is on screen; never before the swing resolves.
 pub fn shows_result_feedback(state: RoundState, snapshot: &PresentationSnapshot) -> bool {
     state == RoundState::Result && snapshot.last_result.is_some()
@@ -609,10 +601,6 @@ pub struct CalloutBadge;
 /// The text inside a [`CalloutBadge`].
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalloutBadgeText;
-
-/// The `Load: ...` text on the meter's label row.
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MeterLoadLabel;
 
 /// The callout's badge on the accent surface; it is text, so it never relies on color. It is a
 /// child of the callout, so it enters and scales with it (at once with reduced motion).
@@ -954,26 +942,14 @@ fn spawn_meter(commands: &mut Commands) {
                         let caption =
                             TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body);
                         labels.spawn((HudElement, Text::new("EARLY"), caption));
-                        widgets::panel(
-                            labels,
-                            SurfaceRole::Clear,
-                            SpacingRole::gap(SpaceSize::Md),
-                            Node {
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::Baseline,
-                                ..default()
-                            },
-                        )
-                        .insert(HudElement)
-                        .with_children(|center| {
-                            center.spawn((
-                                HudElement,
-                                MeterLabel,
-                                Text::new(""),
-                                TextRole::body(TextTone::Muted),
-                            ));
-                            center.spawn((HudElement, MeterLoadLabel, Text::new(""), caption));
-                        });
+                        // The load at the swing reads in the PWR column, so the label row keeps
+                        // its room for the timing word.
+                        labels.spawn((
+                            HudElement,
+                            MeterLabel,
+                            Text::new(""),
+                            TextRole::body(TextTone::Muted),
+                        ));
                         labels.spawn((HudElement, Text::new("LATE"), caption));
                     });
                 });
@@ -1028,17 +1004,6 @@ type BadgeTextQuery<'w, 's> = Query<
         With<CalloutBadgeText>,
         Without<CalloutField>,
         Without<MeterLabel>,
-        Without<MeterLoadLabel>,
-    ),
->;
-type LoadLabelQuery<'w, 's> = Query<
-    'w,
-    's,
-    &'static mut Text,
-    (
-        With<MeterLoadLabel>,
-        Without<MeterLabel>,
-        Without<CalloutField>,
     ),
 >;
 
@@ -1057,7 +1022,6 @@ pub fn update_result_feedback(
     mut markers: MarkerQuery,
     mut badges: BadgeQuery,
     mut badge_texts: BadgeTextQuery,
-    mut load_labels: LoadLabelQuery,
     cues: Res<FigureCues>,
     mut power: Query<(&PowerSegment, &mut SurfaceRole)>,
 ) {
@@ -1130,12 +1094,6 @@ pub fn update_result_feedback(
             if text.0 != badge {
                 text.0 = badge.to_owned();
             }
-        }
-    }
-    let load = meter_load_label(&entry);
-    for mut text in &mut load_labels {
-        if text.0 != load {
-            text.0.clone_from(&load);
         }
     }
     let reading = TimingReading::of(&entry);
@@ -1239,10 +1197,20 @@ impl LoadGaugeReading {
         let in_over_part = index >= 2 * LOAD_PART_SEGMENTS;
         let stripe_gap = self.phase == LoadGaugePhase::Over && in_over_part && index % 2 == 1;
         if lit && !stripe_gap {
-            SurfaceRole::Accent
+            load_part_fill(index)
         } else {
             SurfaceRole::Track
         }
+    }
+}
+
+/// Fill of a lit load-meter segment by the part it sits in: a soft color in tap, green in
+/// perfect, red in over, as if maxed out. The live meter and the PWR column share it.
+pub fn load_part_fill(index: usize) -> SurfaceRole {
+    match index / LOAD_PART_SEGMENTS {
+        0 => SurfaceRole::LoadLow,
+        1 => SurfaceRole::LoadGood,
+        _ => SurfaceRole::Danger,
     }
 }
 
@@ -1260,16 +1228,13 @@ pub struct PowerNotch;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PowerLabel;
 
-/// Surface for PWR segment `index` (from 0, the bottom): solid accent through the perfect part,
-/// red in the over part, as if maxed out. No stripes: the notches and the readout's load word
-/// mark over without color.
+/// Surface for PWR segment `index` (from 0, the bottom): the part's fill (soft, green, red) when
+/// lit. No stripes: the notches and the readout's load word mark over without color.
 pub fn power_segment_surface(reading: LoadGaugeReading, index: usize) -> SurfaceRole {
     if index >= reading.lit {
         SurfaceRole::Track
-    } else if index >= 2 * LOAD_PART_SEGMENTS {
-        SurfaceRole::Danger
     } else {
-        SurfaceRole::Accent
+        load_part_fill(index)
     }
 }
 
@@ -1313,7 +1278,7 @@ fn power_column(parent: &mut ChildSpawnerCommands) {
                         stack.spawn((
                             HudElement,
                             PowerNotch,
-                            SurfaceRole::Accent,
+                            SurfaceRole::Mark,
                             Node {
                                 width: Val::Px(POWER_NOTCH_WIDTH_PX),
                                 height: Val::Px(POWER_NOTCH_HEIGHT_PX),
@@ -1420,7 +1385,7 @@ pub fn spawn_load_gauge(mut commands: Commands) {
                             track.spawn((
                                 HudElement,
                                 LoadGaugeNotch,
-                                SurfaceRole::Accent,
+                                SurfaceRole::Mark,
                                 LOAD_NOTCH_SIZE,
                                 Node::default(),
                                 BackgroundColor::default(),
@@ -2054,7 +2019,7 @@ mod tests {
 
     use super::{
         CRUSH_BADGE, SWEET_SPOT_BADGE, banner_direction, banner_stats, callout_badge,
-        meter_load_label, shows_crush_badge, shows_sweet_spot_badge,
+        shows_crush_badge, shows_sweet_spot_badge,
     };
     use crate::game::hitting::{FieldZone, HitType};
 
@@ -2239,23 +2204,6 @@ mod tests {
     }
 
     #[test]
-    fn the_meter_label_row_names_the_load_timing() {
-        for (load, text) in [
-            (LoadTiming::None, "Load: none"),
-            (LoadTiming::Tap, "Load: tap"),
-            (LoadTiming::Perfect, "Load: perfect"),
-            (LoadTiming::Over, "Load: over"),
-            (LoadTiming::Crush, "Load: crush"),
-        ] {
-            let entry = SwingLogEntry {
-                load_timing: load,
-                ..swing(0, TimingClass::Ideal, Outcome::InPlay)
-            };
-            assert_eq!(meter_load_label(&entry), text);
-        }
-    }
-
-    #[test]
     fn entrance_scales_in_within_150_ms_or_appears_at_once() {
         let mut feedback = ResultFeedback::default();
         feedback.advance(1, 0.0);
@@ -2369,13 +2317,15 @@ mod tests {
             .unwrap();
         assert_eq!(headline, callout_headline(&entry));
         assert!(entry.swung && entry.outcome != Outcome::Miss, "{entry:?}");
-        let load = world
-            .query_filtered::<&Text, With<super::MeterLoadLabel>>()
-            .single(world)
-            .unwrap()
-            .0
-            .clone();
-        assert_eq!(load, "Load: none", "an unloaded swing");
+        let load_words = world
+            .query::<&Text>()
+            .iter(world)
+            .filter(|text| text.0.starts_with("Load:"))
+            .count();
+        assert_eq!(
+            load_words, 0,
+            "the PWR column shows the load; no Load: text"
+        );
         let badges: Vec<_> = world
             .query_filtered::<&Node, With<super::CalloutBadge>>()
             .iter(world)
@@ -2519,7 +2469,7 @@ mod tests {
 
     use super::{
         LoadGaugeLabel, LoadGaugeNotch, LoadGaugePhase, LoadGaugeReading, LoadGaugeRoot,
-        LoadGaugeSegment, shows_load_gauge,
+        LoadGaugeSegment, load_part_fill, shows_load_gauge,
     };
     use crate::game::hitting::{LOAD_OVER_FROM_STEPS, LOAD_PERFECT_FROM_STEPS, LoadState};
     use crate::presentation::input::{LoadButtons, LoadControl};
@@ -2618,19 +2568,25 @@ mod tests {
                     && over_part.contains(&segment)
                     && segment % 2 == 0;
                 let expected = if lit && !striped {
-                    SurfaceRole::Accent
+                    load_part_fill(index)
                 } else {
                     SurfaceRole::Track
                 };
                 assert_eq!(role, expected, "held {held}, segment {segment}");
             }
         }
-        let accent = SurfaceRole::Accent;
-        let track = SurfaceRole::Track;
-        let mut full = vec![accent; 8];
-        full.extend([accent, track, accent, track]);
-        assert_eq!(pattern(gauge(500)), full, "solid, solid, then striped");
-        let mut perfect = vec![accent; 8];
+        let (low, good, red, track) = (
+            SurfaceRole::LoadLow,
+            SurfaceRole::LoadGood,
+            SurfaceRole::Danger,
+            SurfaceRole::Track,
+        );
+        let mut full = vec![low; 4];
+        full.extend([good; 4]);
+        full.extend([red, track, red, track]);
+        assert_eq!(pattern(gauge(500)), full, "soft, green, then striped red");
+        let mut perfect = vec![low; 4];
+        perfect.extend([good; 4]);
         perfect.extend([track; 4]);
         assert_eq!(pattern(gauge(83)), perfect, "a full perfect part is solid");
     }
@@ -2695,6 +2651,17 @@ mod tests {
         positions
     }
 
+    /// Every `N` notch is painted as a mark, apart from the fills it separates.
+    fn notches_are_marks<N: Component>(app: &mut App) -> bool {
+        let world = app.world_mut();
+        let roles: Vec<SurfaceRole> = world
+            .query_filtered::<&SurfaceRole, With<N>>()
+            .iter(world)
+            .copied()
+            .collect();
+        !roles.is_empty() && roles.iter().all(|role| *role == SurfaceRole::Mark)
+    }
+
     /// How many segments come before each notch in the gauge's track, in track order.
     fn notch_positions(app: &mut App) -> Vec<usize> {
         marks_after::<LoadGaugeSegment, LoadGaugeNotch>(app)
@@ -2705,7 +2672,7 @@ mod tests {
         world
             .query::<(&LoadGaugeSegment, &SurfaceRole)>()
             .iter(world)
-            .filter(|(_, role)| **role == SurfaceRole::Accent)
+            .filter(|(_, role)| **role != SurfaceRole::Track)
             .count()
     }
 
@@ -2728,6 +2695,7 @@ mod tests {
         app.update();
         assert!(visible::<LoadGaugeRoot>(&mut app));
         assert_eq!(notch_positions(&mut app), [4, 8], "after segments 4 and 8");
+        assert!(notches_are_marks::<LoadGaugeNotch>(&mut app));
         assert!(
             visible::<LoadGaugeNotch>(&mut app),
             "notches show from the start"
@@ -2752,7 +2720,7 @@ mod tests {
         // The swing takes the load, so the gauge goes away before the result shows.
         app.world_mut()
             .resource_mut::<LoadControl>()
-            .take_for_swing();
+            .take_for_swing(0);
         app.update();
         assert!(!visible::<LoadGaugeRoot>(&mut app));
     }
@@ -2762,15 +2730,17 @@ mod tests {
     use super::{PowerLabel, PowerNotch, PowerSegment, power_segment_surface};
 
     #[test]
-    fn the_power_column_is_accent_up_to_perfect_and_red_above() {
+    fn the_power_column_is_soft_then_green_then_red() {
         for held in 0..=200 {
             let reading = gauge(held);
             for index in 0..SEGMENTS {
                 let segment = index + 1;
                 let expected = if segment > reading.lit {
                     SurfaceRole::Track
+                } else if segment <= 4 {
+                    SurfaceRole::LoadLow
                 } else if segment <= 8 {
-                    SurfaceRole::Accent
+                    SurfaceRole::LoadGood
                 } else {
                     SurfaceRole::Danger
                 };
@@ -2786,14 +2756,23 @@ mod tests {
                 .map(|index| power_segment_surface(gauge(held), index))
                 .collect()
         };
-        let (accent, red, track) = (SurfaceRole::Accent, SurfaceRole::Danger, SurfaceRole::Track);
-        assert_eq!(column(0), vec![track; SEGMENTS], "no load, empty");
-        let mut maxed = vec![accent; 8];
+        let (low, good, red) = (
+            SurfaceRole::LoadLow,
+            SurfaceRole::LoadGood,
+            SurfaceRole::Danger,
+        );
+        assert_eq!(
+            column(0),
+            vec![SurfaceRole::Track; SEGMENTS],
+            "no load, empty"
+        );
+        let mut maxed = vec![low; 4];
+        maxed.extend([good; 4]);
         maxed.extend([red; 4]);
         assert_eq!(column(500), maxed, "solid, no stripes");
     }
 
-    /// Lit power segments after the last swing: (accent, red).
+    /// Lit power segments after the last swing: (below over, red).
     fn power_lit(app: &mut App) -> (usize, usize) {
         let world = app.world_mut();
         let roles: Vec<SurfaceRole> = world
@@ -2803,7 +2782,8 @@ mod tests {
             .collect();
         assert_eq!(roles.len(), SEGMENTS);
         let count = |role| roles.iter().filter(|r| **r == role).count();
-        (count(SurfaceRole::Accent), count(SurfaceRole::Danger))
+        let below_over = count(SurfaceRole::LoadLow) + count(SurfaceRole::LoadGood);
+        (below_over, count(SurfaceRole::Danger))
     }
 
     #[test]
@@ -2816,6 +2796,7 @@ mod tests {
             [4, 8],
             "notches after segments 4 and 8, from the bottom"
         );
+        assert!(notches_are_marks::<PowerNotch>(&mut app));
         let world = app.world_mut();
         let label = world
             .query_filtered::<&Text, With<PowerLabel>>()

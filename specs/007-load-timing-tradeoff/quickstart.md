@@ -46,12 +46,13 @@ Record the browser, device, viewport, input and result in `tests/browser-smoke.m
    fills through TAP, PERFECT and OVER, with two notches between the parts, and stripes in the over
    part. Check in each theme, and in grayscale (OS or DevTools "emulate vision deficiency:
    achromatopsia").
-2. **Load at the release**: press the load as the pitcher releases and swing on time. The readout says
-   `Load: perfect`, and a well-timed swing gets the SWEET SPOT badge (FR-002).
+2. **Load at the release**: press the load as the pitcher releases and swing on time. The PWR column
+   fills into its green part, and a well-timed swing gets the SWEET SPOT badge (FR-002).
 3. **Wait a little**: start the load a beat after the release and swing on time. Still perfect.
-4. **Tap**: press the load briefly just before swinging. `Load: tap`. Swing a little early or late on
+4. **Tap**: press the load briefly just before swinging. The PWR column fills only its soft part. Let
+   go of the load as you swing: it still counts. Swing a little early or late on
    purpose: the hit is still mostly a liner or a fly ball.
-5. **Overswing**: start the load during the windup and hold. `Load: over`: hard grounders and choppers,
+5. **Overswing**: start the load during the windup and hold. The PWR column reaches its red part: hard grounders and choppers,
    or high pop flies. Over a few rounds a well-timed overswing shows CRUSHED! and goes farther than
    anything else.
 6. **Results**: the Load column shows None, Tap, Perfect, Perfect*, Over and Crush where they happened,
