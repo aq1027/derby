@@ -147,15 +147,16 @@ lights 1–4, 5–8, 9–12 (with red over) and none.
 - [X] T039 [US3] Run fmt, clippy, `cargo test` (the golden round hashes unchanged), the wasm check and the Playwright smoke run; check the column in the phone and desktop screenshots
 - [X] T040 [US2] [US3] Part colors (playtest follow-up): in `src/presentation/ui/roles.rs` add `SurfaceRole::LoadLow`, `LoadGood` and `Mark` and test that in every theme the soft fill stands out from the track, green from soft, and the notch color from all three fills; in `src/presentation/ui/hud.rs` color lit segments of both the load meter and the PWR column with `load_part_fill` (soft, green, red) and paint every notch `Mark`, updating the gauge and column tests; check the Retro Arcade theme in desktop screenshots
 - [X] T041 [US3] Playtest follow-up: in `src/presentation/input.rs` test, then make a swing within `LOAD_RELEASE_GRACE_STEPS` (12) of letting go keep the load (a new press or leaving the pitch drops it); in `src/presentation/ui/hud.rs` remove the meter's `Load:` text, leaving the PWR column to show the load
+- [X] T042 [US3] Playtest follow-up: in `src/presentation/ui/hud.rs` test with Bevy's layout, then keep a callout with a badge on the screen on a phone (its panel ran off the top at 863×360): the callout zone in `src/presentation/theme.rs` takes a minimum height, so a tall callout grows downward and one that fits stays centered at 14%
 
 ---
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T031 [P] Add a short "superseded by spec 007" note to the load sections of `specs/003-hitting-model/contracts/load-input.md` and `specs/003-hitting-model/contracts/hitting-model.md` (the gauge table, and `LOAD_*` and `LAUNCH_SD_MISLOAD_DEG` in the constants table), pointing to `specs/007-load-timing-tradeoff/contracts/`
-- [ ] T032 Run the gates in `specs/007-load-timing-tradeoff/quickstart.md`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo check --target wasm32-unknown-unknown`, and `trunk build --release` `.wasm` growth ≤ 187,736 bytes. Record the results in the quickstart
-- [ ] T033 Owner playtest, steps 1–7 of `specs/007-load-timing-tradeoff/quickstart.md`, on desktop and on a phone. Record browser, device, viewport, input and result in `tests/browser-smoke.md`, plus any tuning the owner asks for (SC-007)
-- [ ] T034 Set the status in `specs/007-load-timing-tradeoff/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
+- [X] T031 [P] Add a short "superseded by spec 007" note to the load sections of `specs/003-hitting-model/contracts/load-input.md` and `specs/003-hitting-model/contracts/hitting-model.md` (the gauge table, and `LOAD_*` and `LAUNCH_SD_MISLOAD_DEG` in the constants table), pointing to `specs/007-load-timing-tradeoff/contracts/`
+- [X] T032 Run the gates in `specs/007-load-timing-tradeoff/quickstart.md`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo check --target wasm32-unknown-unknown`, and `trunk build --release` `.wasm` growth ≤ 187,736 bytes. Record the results in the quickstart
+- [X] T033 Owner playtest, steps 1–7 of `specs/007-load-timing-tradeoff/quickstart.md`, on desktop and on a phone. Record browser, device, viewport, input and result in `tests/browser-smoke.md`, plus any tuning the owner asks for (SC-007)
+- [X] T034 Set the status in `specs/007-load-timing-tradeoff/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
 
 ---
 

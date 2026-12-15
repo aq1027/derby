@@ -4,7 +4,11 @@
 
 **Created**: 2026-12-14
 
-**Status**: Draft
+**Status**: Complete (2026-12-14; all tasks done, release gates pass (wasm +3,096 bytes gzipped, within
+budget), and the playtest is recorded in `tests/browser-smoke.md`: the owner on a PC, and scripted touch
+rounds on an emulated phone. Exceptions: no real phone was used, so the feel of each load was judged on
+the PC only; on a phone the controls reminder covers the load meter's left border during the first pitch,
+left for the phone interface spec with spec 006's exception)
 
 **Input**: User description: "The load should be a timing tradeoff, not just a meter to fill. A tap (short
 hold) gives a little extra power and better odds of good contact: the safe choice. The middle of the hold

@@ -66,3 +66,18 @@ Record the browser, device, viewport, input and result in `tests/browser-smoke.m
 - `cargo test`, fmt, clippy and the wasm check clean.
 - Playwright smoke passes.
 - The playtest above recorded in `tests/browser-smoke.md`.
+
+**Recorded (T032, 2026-12-14, commit `35c46b6` plus the T042 callout fix, trunk 0.22.2 as in CI)**:
+
+| Gate | Result |
+|------|--------|
+| `cargo fmt --check` | clean |
+| `cargo clippy --all-targets -- -D warnings` | clean |
+| `cargo test` | 428 lib + 18 `round_flow` passed, 1 ignored (the `report_distribution` report) |
+| `cargo check --target wasm32-unknown-unknown` | clean |
+| Release `.wasm` (gzip) | 9,389,909 bytes: +3,096 (0.03%), budget 187,736 |
+| Playwright smoke | 8 passed, 1 skipped (the touch round on desktop) |
+| Playtest | recorded in `tests/browser-smoke.md`: owner on desktop, emulated phone; no real phone (T033) |
+
+The release was built with `npm run build` in `tests/e2e`: the same `trunk build --release`, written to
+`target/e2e-dist` so a running `trunk serve` keeps `dist/`.
