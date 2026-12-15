@@ -282,7 +282,12 @@ A mesh needs no image asset and stays sharp at any size.
 
 **Built in T047**: The laces are a ribbon along a tennis-ball curve, 0.24 of the ball's radius wide and 2% off its
 middle. Turned as a four-seam, the seam passes four times a turn. Every other pitch turns the same ball about its
-own axis. A hit ball keeps the turn it was met with.
+own axis.
+
+**Changed after the playtest (2026-12-15)**: a hit ball used to keep the turn it was met with, and the owner found it looked
+like a knuckleball. It now carries on turning from there with the spin the launch already has: 2.7 turns a second for each
+1,000 rpm, at most 6, so fly balls turn backward, grounders forward, and hooks and slices sideways. Once it lands it rolls
+the way it moves and stops when it stops. Only the drawing changed: the flight, distance and points are the same.
 
 ## R13. The strike zone box and the pitch review (FR-012a, FR-014, FR-014a)
 

@@ -745,7 +745,9 @@ fn settings_never_change_results_or_scores() {
 /// Advances one rule step and records the ball's flight offset, if it is in flight.
 fn step_and_trace(app: &mut bevy::app::App, trace: &mut Vec<Vec3>) {
     run_fixed_steps(app, 1);
-    if let BallPresentation::Flight { offset_feet } = *app.world().resource::<BallPresentation>() {
+    if let BallPresentation::Flight { offset_feet, .. } =
+        *app.world().resource::<BallPresentation>()
+    {
         trace.push(offset_feet);
     }
 }

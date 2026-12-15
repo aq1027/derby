@@ -365,7 +365,10 @@ mod tests {
             let mut max_tracking_distance: f32 = 0.0;
             for &point in &path {
                 let offset_feet = point - CONTACT_ORIGIN_FEET;
-                let offset = camera_tracking_offset(BallPresentation::Flight { offset_feet });
+                let offset = camera_tracking_offset(BallPresentation::Flight {
+                    offset_feet,
+                    spin: Quat::IDENTITY,
+                });
                 max_tracking_distance = max_tracking_distance.max(offset.length());
                 let mut transform = gameplay_camera_transform();
                 transform.translation += offset;
@@ -386,7 +389,10 @@ mod tests {
             let spray = spray_deg.to_radians();
             let landing = Vec3::new(spray.sin(), 0.0, spray.cos()) * 325.0;
             let offset_feet = landing - CONTACT_ORIGIN_FEET;
-            let tracking = camera_tracking_offset(BallPresentation::Flight { offset_feet });
+            let tracking = camera_tracking_offset(BallPresentation::Flight {
+                offset_feet,
+                spin: Quat::IDENTITY,
+            });
 
             for viewport in [
                 Vec2::new(1280.0, 720.0),
@@ -513,6 +519,7 @@ mod tests {
             },
             BallPresentation::Flight {
                 offset_feet: path[path.len() / 2] - CONTACT_ORIGIN_FEET,
+                spin: Quat::IDENTITY,
             },
         ];
         for ball in balls {
@@ -752,7 +759,10 @@ mod tests {
             for step in meet..=cue.replay_end_step() {
                 let index = cue.index_at(step);
                 let offset_feet = display.shown(&path, index) - CONTACT_ORIGIN_FEET;
-                let ball = BallPresentation::Flight { offset_feet };
+                let ball = BallPresentation::Flight {
+                    offset_feet,
+                    spin: Quat::IDENTITY,
+                };
                 let ball_point = flight_scene_position(offset_feet);
                 assert_eq!(ball_point, cue.shown_at(index));
                 let inputs = PlateViewInputs {

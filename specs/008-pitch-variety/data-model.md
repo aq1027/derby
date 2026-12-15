@@ -129,6 +129,7 @@ nothing can point at the target early (FR-013).
 
 `Pitch { position }` gains `spin`: how far the ball has turned since the release, as a rotation, from the pitch's
 type and the rule clock (research R12). It is the only part of a pitch's type published while it is in flight.
+`Flight { offset_feet }` gains `spin` too: the same turn carried on with the hit's own spin, then rolling once it lands.
 
 ## SwingLogEntry (app, revised)
 

@@ -150,12 +150,11 @@ fn add_laces(
     }
 }
 
-/// Turns the laces as the rules turn the pitch. A hit ball keeps the turn it was met with.
+/// Turns the laces as the ball is shown turning, pitched or hit.
 fn turn_laces(ball: Res<BallPresentation>, mut laces: Query<&mut Transform, With<BallLaces>>) {
     let turned = match *ball {
         BallPresentation::Waiting => Quat::IDENTITY,
-        BallPresentation::Pitch { spin, .. } => spin,
-        BallPresentation::Flight { .. } => return,
+        BallPresentation::Pitch { spin, .. } | BallPresentation::Flight { spin, .. } => spin,
     };
     for mut transform in &mut laces {
         transform.set_if_neq(Transform::from_rotation(turned));
@@ -643,6 +642,42 @@ mod tests {
             };
             assert_eq!(now, spin);
             assert!(now.angle_between(previous) > 0.1, "it turns every step");
+            previous = now;
+        }
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        run_steps(&mut app, 50);
+        assert_eq!(turn(&mut app), previous, "frozen while paused");
+    }
+
+    #[test]
+    fn the_drawn_laces_keep_turning_on_a_hit_ball_and_freeze_while_paused() {
+        use crate::app::PITCH_IDEAL_CONTACT_STEP;
+        let mut app = app_with_box(PlayerSettings::default());
+        app.world_mut().spawn(BallVisual);
+        app.update();
+        run_to(&mut app, RoundState::PitchInFlight);
+        run_steps(&mut app, PITCH_IDEAL_CONTACT_STEP);
+        swing(&mut app);
+        let turn = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query_filtered::<&Transform, With<BallLaces>>()
+                .single(world)
+                .expect("the ball's laces")
+                .rotation
+        };
+        while !matches!(
+            *app.world().resource::<BallPresentation>(),
+            BallPresentation::Flight { .. }
+        ) {
+            run_steps(&mut app, 1);
+        }
+        let mut previous = turn(&mut app);
+        for _ in 0..10 {
+            run_steps(&mut app, 1);
+            let now = turn(&mut app);
+            assert!(now.angle_between(previous) > 0.03, "it turns every step");
             previous = now;
         }
         app.world_mut().write_message(PauseRequested);
