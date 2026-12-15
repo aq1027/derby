@@ -3,6 +3,7 @@
 
 use bevy::math::Vec3;
 
+use super::hitting::HitRng;
 use super::pitch::PITCH_CONTACT_POSITION;
 
 /// Half the strike zone's width and height, in scene units (spec 008 research R1). The zone is
@@ -12,6 +13,12 @@ pub const ZONE_HALF_HEIGHT: f32 = 0.4;
 
 /// Rule steps the ideal swing moves at the zone's inner or outer edge (spec 008 research R4).
 pub const LOCATION_SHIFT_STEPS: f32 = 4.0;
+
+/// Where Starter's pitches cross, from inner to outer, all at middle height (spec 008 research R1).
+const STARTER_SPOTS: [f32; 3] = [0.5, 0.0, -0.5];
+
+/// Keeps the pitcher's draws apart from the hits' draws in a round with the same seed.
+const PITCHER_SALT: u64 = 0x5049_5443_4845_5221;
 
 /// How hard a round's pitches are; fixed for the round.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
@@ -126,12 +133,35 @@ impl PitchPlan {
     };
 }
 
+/// The random stream behind one pitch: from the round's seed and the pitches thrown before it, so
+/// neither swings nor the hits' draws change what is thrown.
+pub fn pitch_rng(round_seed: u64, pitches_thrown: u32) -> HitRng {
+    HitRng::for_pitch(round_seed ^ PITCHER_SALT, u64::from(pitches_thrown))
+}
+
+/// The pitcher's next pitch. Draws in a fixed order (contracts/pitch-model.md `Draw order`).
+pub fn choose(difficulty: Difficulty, rng: &mut HitRng) -> PitchPlan {
+    match difficulty {
+        Difficulty::Starter => {
+            let spot = (rng.uniform() * STARTER_SPOTS.len() as f32) as usize;
+            PitchPlan {
+                kind: PitchType::FourSeam,
+                location: Location {
+                    u: STARTER_SPOTS[spot.min(STARTER_SPOTS.len() - 1)],
+                    v: 0.0,
+                },
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::math::Vec3;
 
-    use super::{Difficulty, Location, PitchPlan, PitchType};
-    use crate::game::pitch::PITCH_CONTACT_POSITION;
+    use super::{Difficulty, Location, PitchPlan, PitchType, choose, pitch_rng};
+    use crate::game::hitting::HitRng;
+    use crate::game::pitch::{PITCH_CONTACT_POSITION, Pitch};
 
     fn at(u: f32, v: f32) -> Location {
         Location::new(u, v).expect("finite")
@@ -188,5 +218,54 @@ mod tests {
     fn a_location_must_be_finite() {
         assert!(Location::new(f32::NAN, 0.0).is_none());
         assert!(Location::new(0.0, f32::INFINITY).is_none());
+    }
+
+    // --- Spec 008 T014: what the Starter pitcher throws ---
+
+    #[test]
+    fn starter_throws_fastballs_evenly_over_three_spots() {
+        let mut thrown = [0_u32; 3];
+        for seed in 0..500_u64 {
+            for pitch in 0..20 {
+                let plan = choose(Difficulty::Starter, &mut pitch_rng(seed, pitch));
+                assert_eq!(plan.kind, PitchType::FourSeam);
+                assert!(plan.location.is_strike());
+                assert_eq!(plan.location.v(), 0.0, "middle height");
+                let spot = [0.0, 0.5, -0.5]
+                    .iter()
+                    .position(|&u| u == plan.location.u())
+                    .expect("one of the three spots");
+                thrown[spot] += 1;
+                let pitch = Pitch::new(1, Difficulty::Starter, plan);
+                assert_eq!(pitch.plate_step(), 72, "today's speed at every spot");
+            }
+        }
+        assert_eq!(thrown.iter().sum::<u32>(), 10_000);
+        for count in thrown {
+            assert!(count >= 2_500, "each spot at least 25%: {thrown:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_seed_and_pitch_count_give_the_same_pitch() {
+        let round = |seed| -> Vec<PitchPlan> {
+            (0..30)
+                .map(|pitch| choose(Difficulty::Starter, &mut pitch_rng(seed, pitch)))
+                .collect()
+        };
+        for seed in 0..50 {
+            assert_eq!(round(seed), round(seed), "seed {seed}");
+        }
+        assert_ne!(round(1), round(2), "another seed, another round");
+    }
+
+    #[test]
+    fn the_pitchers_stream_is_not_the_hitting_stream() {
+        for (seed, pitch) in [(0, 0), (7, 1), (0xC0FFEE, 9)] {
+            assert_ne!(
+                pitch_rng(seed, pitch).next_u64(),
+                HitRng::for_pitch(seed, u64::from(pitch)).next_u64()
+            );
+        }
     }
 }

@@ -1047,7 +1047,13 @@ mod tests {
 
         // Play again by Space and by click from Results.
         for play_again_by_click in [false, true] {
-            run_fixed_until(&mut app, RoundState::Complete);
+            while state(&app) != RoundState::Complete {
+                if state(&app) == RoundState::PitchInFlight {
+                    tap(&mut app, &[KeyCode::Space]);
+                }
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            app.update();
             let before = swings(&app);
             if play_again_by_click {
                 click(&mut app, UiAction::Start);

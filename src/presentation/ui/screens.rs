@@ -178,8 +178,8 @@ fn best_text(best: Option<u32>, storage_available: bool) -> Option<String> {
 
 pub fn paused_line(snapshot: &PresentationSnapshot) -> String {
     format!(
-        "Pitch {} of {}  |  Score {}  |  HR {}",
-        snapshot.pitch_number, snapshot.swing_limit, snapshot.score, snapshot.home_runs
+        "Swing {} of {}  |  Score {}  |  HR {}",
+        snapshot.swing_number, snapshot.swing_limit, snapshot.score, snapshot.home_runs
     )
 }
 
@@ -289,7 +289,7 @@ pub struct ResultsRow {
     pub timing: Option<TimingKind>,
 }
 
-/// The Hit column: the hit type, home run, foul, or a dash for a miss or no-swing.
+/// The Hit column: the hit type, home run, foul, or a dash for a miss.
 fn hit_cell(entry: &SwingLogEntry) -> &'static str {
     match entry.outcome {
         Outcome::Miss => MISSING_DISTANCE,
@@ -309,20 +309,15 @@ fn load_cell(entry: &SwingLogEntry) -> String {
     }
 }
 
-fn results_row(pitch: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
+fn results_row(swing: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
     let Some(entry) = entry else {
         let mut cells: [String; RESULTS_COLUMN_COUNT] =
             std::array::from_fn(|_| MISSING_DISTANCE.to_owned());
-        cells[0] = pitch.to_string();
+        cells[0] = swing.to_string();
         return ResultsRow {
             cells,
             timing: None,
         };
-    };
-    let timing = if entry.swung {
-        timing_text(entry.timing)
-    } else {
-        "No swing"
     };
     let distance = if entry.outcome == Outcome::Miss {
         MISSING_DISTANCE.to_owned()
@@ -331,8 +326,8 @@ fn results_row(pitch: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
     };
     ResultsRow {
         cells: [
-            entry.pitch_number.to_string(),
-            timing.to_owned(),
+            entry.swing_number.to_string(),
+            timing_text(entry.timing).to_owned(),
             hit_cell(entry).to_owned(),
             entry.zone.map_or(MISSING_DISTANCE, zone_text).to_owned(),
             load_cell(entry),
@@ -343,7 +338,7 @@ fn results_row(pitch: usize, entry: Option<&SwingLogEntry>) -> ResultsRow {
     }
 }
 
-/// Always ten rows, in pitch order; pitches not in the log show blanks.
+/// Always ten rows, in swing order; swings not in the log show blanks.
 pub fn results_rows(log: &[SwingLogEntry]) -> Vec<ResultsRow> {
     (0..RESULTS_ROWS)
         .map(|index| results_row(index + 1, log.get(index)))
@@ -1075,7 +1070,7 @@ mod tests {
 
     fn entry(pitch: u32, timing: TimingClass, outcome: Outcome, feet: u32) -> SwingLogEntry {
         SwingLogEntry {
-            pitch_number: pitch,
+            swing_number: pitch,
             timing,
             outcome,
             distance_feet: feet,
@@ -1085,7 +1080,6 @@ mod tests {
                 feet / 4
             },
             contact_offset: 0,
-            swung: true,
             hit_type: None,
             zone: None,
             load_timing: LoadTiming::None,
@@ -1110,7 +1104,7 @@ mod tests {
     fn title_shows_no_last_swing_details() {
         let log = full_round();
         let snapshot = PresentationSnapshot {
-            pitch_number: 10,
+            swing_number: 10,
             score: 2400,
             longest_hit_feet: 410,
             last_result: log.last().copied(),
@@ -1232,7 +1226,7 @@ mod tests {
             let rows = results_rows(&log);
             assert_eq!(rows.len(), RESULTS_ROWS);
             for (index, row) in rows.iter().enumerate() {
-                assert_eq!(row.cells[0], (index + 1).to_string(), "pitch order");
+                assert_eq!(row.cells[0], (index + 1).to_string(), "swing order");
             }
         }
     }
@@ -1378,18 +1372,15 @@ mod tests {
         assert_eq!(cells[3], MISSING_DISTANCE, "a foul has no direction");
         assert_eq!(cells[6], "+0");
 
-        let take = SwingLogEntry {
-            swung: false,
-            ..entry(4, TimingClass::Miss, Outcome::Miss, 0)
-        };
+        let miss = entry(4, TimingClass::Miss, Outcome::Miss, 0);
         assert_eq!(
-            row(take),
-            ["4", "No swing", "-", "-", "None", "-", "+0"].map(String::from)
+            row(miss),
+            ["4", "Miss", "-", "-", "None", "-", "+0"].map(String::from)
         );
     }
 
     #[test]
-    fn unplayed_pitches_show_dashes_in_every_column() {
+    fn swings_not_taken_show_dashes_in_every_column() {
         let rows = results_rows(&[]);
         assert_eq!(rows[6].cells[0], "7");
         assert!(
@@ -1497,7 +1488,7 @@ mod tests {
             .map(|(_, text)| text.0.clone());
         assert_eq!(
             paused_line.as_deref(),
-            Some("Pitch 1 of 10  |  Score 0  |  HR 0")
+            Some("Swing 1 of 10  |  Score 0  |  HR 0")
         );
     }
 

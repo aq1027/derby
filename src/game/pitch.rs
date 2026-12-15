@@ -139,8 +139,9 @@ impl Pitch {
         self.elapsed_steps += 1;
     }
 
+    /// Whether the pitch was let go: no swing up to `let_go_step`, which comes after the window.
     pub fn is_expired(&self) -> bool {
-        self.elapsed_steps > self.window_end && !self.has_been_swung
+        self.elapsed_steps > self.let_go_step && !self.has_been_swung
     }
 
     pub fn try_swing(&mut self, fixed_step: u64) -> bool {
@@ -211,15 +212,73 @@ mod tests {
         assert_eq!(outer.let_go_step(), 106);
     }
 
+    /// A pitch can still be swung at for 0.25 seconds after its ideal moment, past the window's
+    /// end; only then was it let go (FR-003).
     #[test]
-    fn advances_to_expiration_at_fixed_steps() {
-        let mut pitch = starter(0.0, 0.0);
-        for _ in 0..87 {
+    fn a_pitch_expires_only_after_its_let_go_step() {
+        for (u, let_go) in [(0.0, 102), (0.5, 100), (-0.5, 104)] {
+            let mut pitch = starter(u, 0.0);
+            assert_eq!(pitch.let_go_step(), let_go, "u {u}");
+            for _ in 0..let_go {
+                assert!(!pitch.is_expired(), "u {u}: step {}", pitch.elapsed_steps());
+                pitch.advance();
+            }
+            assert!(!pitch.is_expired(), "u {u}: the last step still counts");
             pitch.advance();
+            assert!(pitch.is_expired(), "u {u}");
         }
-        assert!(!pitch.is_expired());
-        pitch.advance();
-        assert!(pitch.is_expired());
+    }
+
+    // --- Spec 008 T015: the ideal moment and the window over the zone ---
+
+    /// Locations from -1 to +1 in tenths, both ways.
+    fn zone_grid() -> impl Iterator<Item = (f32, f32)> {
+        (-10..=10).flat_map(|u| (-10..=10).map(move |v| (u as f32 / 10.0, v as f32 / 10.0)))
+    }
+
+    #[test]
+    fn the_ideal_moment_is_sooner_inside_and_later_outside_by_at_most_four_steps() {
+        for (u, v) in zone_grid() {
+            let pitch = starter(u, v);
+            let shift = pitch.ideal_contact_step() as i64 - pitch.plate_step() as i64;
+            let context = format!("({u}, {v}): {shift}");
+            assert!(shift.abs() <= 4, "{context}");
+            if u >= 0.2 {
+                assert!(shift < 0, "{context}: sooner inside");
+            } else if u <= -0.2 {
+                assert!(shift > 0, "{context}: later outside");
+            }
+            assert_eq!(
+                shift,
+                starter(u, 0.0).ideal_contact_step() as i64 - 72,
+                "{context}: height does not move it"
+            );
+            if u < 1.0 {
+                let inner = starter(u + 0.1, v);
+                assert!(
+                    inner.ideal_contact_step() <= pitch.ideal_contact_step(),
+                    "{context}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_window_never_reaches_the_glove_and_keeps_the_good_contact_band() {
+        for (u, v) in zone_grid() {
+            let pitch = starter(u, v);
+            let (window, ideal) = (pitch.valid_window(), pitch.ideal_contact_step());
+            let context = format!("({u}, {v}): {window:?}");
+            assert!(
+                pitch.position_at(*window.end()).z > CATCHER_GLOVE_DEPTH,
+                "{context}"
+            );
+            assert!(*window.end() >= ideal + 6, "{context}");
+            assert!(*window.end() <= ideal + 15, "{context}");
+            assert_eq!(*window.start(), ideal - 15, "{context}");
+            assert!(pitch.let_go_step() > *window.end(), "{context}");
+        }
+        assert_eq!(starter(0.0, 0.0).valid_window(), 57..=87);
     }
 
     /// Spec 008 T003: the one pitch of specs 001 to 007, recorded before any spec 008 rule

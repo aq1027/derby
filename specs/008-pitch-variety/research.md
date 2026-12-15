@@ -236,6 +236,12 @@ the zone's low and outer edges. The crouch now shifts by what the arm lacks, wit
 within 0.01 of the ball for every Starter strike. A pitch far below the zone would pull the crouch into the ground
 (at `v` = −1.7), so Hard's places outside the zone need a limit (T058).
 
+**Found while building T026**: With the lean and the crouch, the bat passes within 0.03 of the contact point over
+a grid of the zone and every offset in the window, so no tuning was needed. The lean eases out again during the
+follow-through; kept to the end of the finish, it slid the front foot by up to 0.035 on inner pitches. How far
+ahead of the plate a low, early pitch can be met now depends on the pitch, since the crouch and lean change the
+batter's reach.
+
 ## R12. The ball's laces (FR-012)
 
 **Decision**: One seam-shaped ribbon mesh, built in code, dark red and unlit, as a child of the ball. It turns
@@ -270,6 +276,9 @@ A mesh needs no image asset and stays sharp at any size.
 26%) and the timing meter (84% to 95%). The shot is still after a pitch that was not hit, so nothing has to
 follow it.
 
+**Built in T030**: The strips are 0.02 wide, white, at 85% opacity while fully shown. The box's outside edges are the
+zone's.
+
 ## R14. Picking a mode, and best scores (FR-023 to FR-026)
 
 **Decision**:
@@ -290,3 +299,5 @@ focus stops. One record holding all three scores needs a migration.
 
 The release `.wasm` is 9,389,909 bytes. The budget is 2% growth (187,798 bytes). New work each frame is a few
 transforms. One small mesh is rebuilt per pitch. No crates, features, images or sounds are added.
+
+After User Story 1 it is 9,399,917 bytes, 10,008 more than the baseline.

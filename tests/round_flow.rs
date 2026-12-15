@@ -2,13 +2,13 @@ use bevy::app::FixedUpdate;
 use bevy::math::Vec3;
 use derby::app::{
     AssetsReady, BallPresentation, FixedRoundSeed, Initialization, Outcome,
-    PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RuleClock,
-    SwingLogEntry, build_app,
+    PITCH_IDEAL_CONTACT_STEP, PITCH_LET_GO_STEP, PitchScript, PresentationSnapshot,
+    READY_DWELL_STEPS, RuleClock, SwingLogEntry, build_app,
 };
 use derby::game::Feet;
-use derby::game::hitting::Launch;
+use derby::game::hitting::{HitRng, Launch};
 use derby::game::pitch::Pitch;
-use derby::game::pitching::{Difficulty, PitchPlan};
+use derby::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
 use derby::game::state::{Round, RoundState};
 use derby::game::swing::{SwingResult, TimingClass};
 use derby::game::{
@@ -125,6 +125,16 @@ fn app_with_pitch_in_flight() -> (bevy::app::App, u64) {
     (app, launch_step)
 }
 
+/// Runs to the next pitch's release, or stays in the pitch already in flight.
+fn run_until_pitch(app: &mut bevy::app::App) {
+    let mut guard = 0;
+    while state(app) != RoundState::PitchInFlight {
+        run_fixed_steps(app, 1);
+        guard += 1;
+        assert!(guard < 2_000, "pitch never launched");
+    }
+}
+
 fn swing_and_snapshot(app: &mut bevy::app::App, fixed_step: u64) -> PresentationSnapshot {
     app.world_mut().write_message(SwingRequested {
         fixed_step,
@@ -149,9 +159,8 @@ fn snapshot_reports_rule_owned_contact_result() {
     let snapshot = swing_and_snapshot(&mut app, launch_step + PITCH_IDEAL_CONTACT_STEP);
 
     let last = snapshot.last_result.expect("contact result");
-    assert_eq!(snapshot.pitch_number, 1);
+    assert_eq!(snapshot.swing_number, 1);
     assert_eq!(last.timing, TimingClass::Ideal);
-    assert!(last.swung);
     assert!(expected.points() > 0, "an ideal swing scores");
     assert_eq!(last.zone, expected.zone());
     assert_eq!(last.landing, expected.landing());
@@ -173,29 +182,165 @@ fn snapshot_reports_rule_owned_miss_result() {
     let snapshot = swing_and_snapshot(&mut app, launch_step + 30);
 
     let last = snapshot.last_result.expect("miss result");
-    assert_eq!(snapshot.pitch_number, 1);
+    assert_eq!(snapshot.swing_number, 1);
     assert_eq!(last.timing, TimingClass::Miss);
     assert_eq!(last.outcome, Outcome::Miss);
-    assert!(last.swung, "a swing outside the window is still a swing");
+    assert_eq!(
+        snapshot.swing_log.len(),
+        1,
+        "outside the window, still a swing"
+    );
     assert_eq!(snapshot.score, 0);
     assert_eq!(snapshot.home_runs, 0);
     assert_eq!(last.distance_feet, 0);
 }
 
 #[test]
-fn unswung_pitch_expires_as_a_single_miss() {
+fn a_pitch_let_go_uses_no_swing_and_another_follows() {
     let (mut app, _) = app_with_pitch_in_flight();
+    for pitch in 0..12 {
+        run_until_pitch(&mut app);
+        run_fixed_steps(&mut app, PITCH_LET_GO_STEP);
+        assert_eq!(state(&app), RoundState::PitchInFlight, "pitch {pitch}");
+        run_fixed_steps(&mut app, 1);
 
-    run_fixed_steps(&mut app, PITCH_WINDOW_END);
-    assert_eq!(state(&app), RoundState::PitchInFlight);
-    run_fixed_steps(&mut app, 1);
+        assert_eq!(state(&app), RoundState::Result, "pitch {pitch}");
+        let snapshot = app.world().resource::<PresentationSnapshot>();
+        assert_eq!(snapshot.swing_number, 1, "still the first swing");
+        assert_eq!(snapshot.last_result, None);
+        assert!(snapshot.swing_log.is_empty());
+        assert_eq!((snapshot.score, snapshot.home_runs), (0, 0));
+        assert_eq!(snapshot.last_pitch.expect("a review").swing, None);
+    }
+}
 
-    assert_eq!(state(&app), RoundState::Result);
-    let snapshot = app.world().resource::<PresentationSnapshot>();
-    let last = snapshot.last_result.expect("expired pitch result");
-    assert_eq!(snapshot.pitch_number, 1);
-    assert_eq!(last.timing, TimingClass::Miss);
-    assert!(!last.swung);
+/// Late swings (FR-003): after the window closes a swing still counts, as a miss, up to 30 steps
+/// after the ideal moment. One step later the pitch was let go and a press does nothing.
+#[test]
+fn a_late_swing_is_a_miss_until_the_pitch_is_let_go() {
+    for (u, ideal, window_end) in [(0.5, 70, 85), (0.0, 72, 87), (-0.5, 74, 87)] {
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(u, 0.0).expect("finite"),
+        };
+        let pitch = Pitch::new(1, Difficulty::Starter, plan);
+        assert_eq!(pitch.ideal_contact_step(), ideal);
+        assert_eq!(*pitch.valid_window().end(), window_end);
+        let swing_at = |contact_step: u64| {
+            let (mut app, _) = app_with_pitch_in_flight();
+            app.insert_resource(PitchScript(vec![plan]));
+            // The pitch in flight was scripted as the middle fastball: let it go first.
+            run_fixed_steps(&mut app, PITCH_LET_GO_STEP + 1);
+            run_until_pitch(&mut app);
+            let press = rule_step(&app) + contact_step;
+            while rule_step(&app) < press {
+                run_fixed_steps(&mut app, 1);
+            }
+            swing_and_snapshot(&mut app, press)
+        };
+        let context = |step: u64| format!("u {u}, step {step}");
+
+        let in_time = swing_at(window_end);
+        let swing = in_time.last_result.expect("a swing");
+        assert_ne!(swing.outcome, Outcome::Miss, "{}", context(window_end));
+        assert!(!in_time.last_pitch.expect("a review").too_late);
+
+        for step in [window_end + 1, ideal + 30] {
+            let snapshot = swing_at(step);
+            assert_eq!(snapshot.swing_log.len(), 1, "{}", context(step));
+            let swing = snapshot.last_result.expect("a swing");
+            assert_eq!(swing.outcome, Outcome::Miss, "{}", context(step));
+            assert_eq!(swing.contact_offset, step as i64 - ideal as i64);
+            let review = snapshot.last_pitch.expect("a review");
+            assert!(review.too_late, "{}", context(step));
+            assert_eq!(review.swing, Some(swing));
+        }
+
+        let snapshot = swing_at(ideal + 31);
+        assert!(snapshot.swing_log.is_empty(), "the press does nothing");
+        assert_eq!(snapshot.last_result, None);
+        let review = snapshot.last_pitch.expect("a review");
+        assert_eq!((review.swing, review.too_late), (None, false));
+    }
+}
+
+/// However many pitches are let go, and wherever, a round is 10 swings and 10 rows (SC-001).
+#[test]
+fn a_round_is_ten_swings_whatever_is_let_go() {
+    for pattern in 0..24_u64 {
+        let mut draws = HitRng::for_pitch(pattern, 0);
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(pattern));
+        app.world_mut().remove_resource::<PitchScript>();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+
+        // Pattern 0 lets nothing go; the others let 0 to 4 pitches go before each swing.
+        let most_let_go = (pattern % 5) as f32;
+        let (mut swings, mut let_go) = (0, 0);
+        while swings < 10 {
+            for _ in 0..(draws.uniform() * (most_let_go + 1.0)) as u32 {
+                run_until_pitch(&mut app);
+                while state(&app) == RoundState::PitchInFlight {
+                    run_fixed_steps(&mut app, 1);
+                }
+                let_go += 1;
+                let snapshot = app.world().resource::<PresentationSnapshot>();
+                assert_eq!(snapshot.swing_log.len(), swings, "pattern {pattern}");
+            }
+            run_until_pitch(&mut app);
+            let press = rule_step(&app) + 50 + (draws.uniform() * 52.0) as u64;
+            while rule_step(&app) < press && state(&app) == RoundState::PitchInFlight {
+                run_fixed_steps(&mut app, 1);
+            }
+            if state(&app) != RoundState::PitchInFlight {
+                let_go += 1;
+                continue;
+            }
+            let snapshot = swing_and_snapshot(&mut app, press);
+            swings += 1;
+            assert_eq!(snapshot.swing_log.len(), swings, "pattern {pattern}");
+            assert_eq!(snapshot.swing_number as usize, swings);
+        }
+        let done = run_until_complete(&mut app);
+        assert_eq!(
+            done.swing_log.len(),
+            10,
+            "pattern {pattern}: {let_go} let go"
+        );
+        let numbers: Vec<_> = done.swing_log.iter().map(|row| row.swing_number).collect();
+        assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
+        assert_eq!(
+            done.score,
+            done.swing_log.iter().map(|row| row.points).sum::<u32>()
+        );
+    }
+}
+
+/// Pitches let go never change a later swing's draws (FR-022).
+#[test]
+fn letting_pitches_go_does_not_change_the_swings_that_follow() {
+    let play = |let_go_before_each: usize| {
+        let (mut app, _) = app_with_pitch_in_flight();
+        for _ in 0..10 {
+            for _ in 0..let_go_before_each {
+                run_until_pitch(&mut app);
+                run_fixed_steps(&mut app, PITCH_LET_GO_STEP + 1);
+            }
+            run_until_pitch(&mut app);
+            let press = rule_step(&app) + PITCH_IDEAL_CONTACT_STEP + 3;
+            while rule_step(&app) < press {
+                run_fixed_steps(&mut app, 1);
+            }
+            swing_and_snapshot(&mut app, press);
+        }
+        run_until_complete(&mut app).swing_log
+    };
+    let straight = play(0);
+    assert_eq!(straight, play(1));
+    assert_eq!(straight, play(3));
 }
 
 #[test]
@@ -219,7 +364,7 @@ fn result_dwell_advances_to_the_next_pitch_until_the_round_completes() {
         });
         app.update();
         let snapshot = app.world().resource::<PresentationSnapshot>();
-        assert_eq!(snapshot.pitch_number, swing);
+        assert_eq!(snapshot.swing_number, swing);
         assert_eq!(
             snapshot.last_result.map(|last| last.timing),
             Some(TimingClass::Ideal)
@@ -259,12 +404,38 @@ fn run_until_complete(app: &mut bevy::app::App) -> PresentationSnapshot {
     app.world().resource::<PresentationSnapshot>().clone()
 }
 
+/// Finishes the round with swinging misses: a round never ends by not swinging (FR-001).
+fn miss_until_complete(app: &mut bevy::app::App) -> PresentationSnapshot {
+    while app
+        .world()
+        .resource::<PresentationSnapshot>()
+        .swing_log
+        .len()
+        < 10
+    {
+        run_until_pitch(app);
+        let press = rule_step(app);
+        swing_and_snapshot(app, press);
+    }
+    run_until_complete(app)
+}
+
+#[test]
+fn a_round_without_swings_never_ends_and_saves_no_best() {
+    let (mut app, _) = app_with_pitch_in_flight();
+    run_fixed_steps(&mut app, 20_000);
+    assert_ne!(state(&app), RoundState::Complete);
+    let snapshot = app.world().resource::<PresentationSnapshot>();
+    assert!(snapshot.swing_log.is_empty());
+    assert_eq!(snapshot.local_best_score, None);
+}
+
 #[test]
 fn local_best_is_judged_once_per_completed_round() {
     let (mut app, _) = app_with_pitch_in_flight();
     assert_eq!(app.world().resource::<LocalBest>().record(), None);
 
-    let first = run_until_complete(&mut app);
+    let first = miss_until_complete(&mut app);
     assert!(first.is_new_local_record);
     assert_eq!(first.local_best_score, Some(0));
     run_fixed_steps(&mut app, 10);
@@ -282,7 +453,7 @@ fn local_best_is_judged_once_per_completed_round() {
             .resource::<PresentationSnapshot>()
             .is_new_local_record
     );
-    let second = run_until_complete(&mut app);
+    let second = miss_until_complete(&mut app);
     assert!(
         !second.is_new_local_record,
         "an equal round is not a new best"
@@ -323,8 +494,10 @@ fn suspend_pauses_but_never_resumes() {
     assert_eq!(state(&app), RoundState::Paused);
 }
 
-/// Contact offsets from the ideal step; `None` lets the pitch window expire.
-const SC008_SWINGS: [Option<i64>; 10] = [
+/// Contact offsets from the ideal step; `None` lets the pitch go, and so does a press 40 steps
+/// late, which comes after the pitch was let go (spec 008 FR-003). The last two swings finish the
+/// round those two used to be part of.
+const SC008_SWINGS: [Option<i64>; 12] = [
     Some(0),
     Some(-20),
     Some(-15),
@@ -335,6 +508,8 @@ const SC008_SWINGS: [Option<i64>; 10] = [
     Some(15),
     None,
     Some(40),
+    Some(2),
+    Some(-7),
 ];
 
 fn play_scripted_round(settings: PlayerSettings) -> PresentationSnapshot {
@@ -367,7 +542,7 @@ fn play_scripted_round(settings: PlayerSettings) -> PresentationSnapshot {
                 });
                 app.update();
             }
-            None => run_fixed_steps(&mut app, PITCH_WINDOW_END + 1),
+            None => run_fixed_steps(&mut app, PITCH_LET_GO_STEP + 1),
         }
         assert_eq!(state(&app), RoundState::Result);
     }
@@ -473,7 +648,7 @@ fn play_traced_round_in(seed: u64, settings: PlayerSettings) -> (PresentationSna
                 app.update();
             }
             None => {
-                for _ in 0..=PITCH_WINDOW_END {
+                for _ in 0..=PITCH_LET_GO_STEP {
                     step_and_trace(&mut app, &mut trace);
                 }
             }
@@ -553,8 +728,8 @@ fn swing_log_hash(log: &[SwingLogEntry]) -> u64 {
     hash
 }
 
-/// The golden round's swings: the last two scripted pitches are let go, so they stop being
-/// entries in spec 008 and are not covered (spec 008 research R10).
+/// The golden round's swings: spec 003's last two pitches are let go, so they are no longer
+/// entries, and the two swings after them are spec 008's own (spec 008 research R10).
 const GOLDEN_SWINGS: usize = 8;
 
 /// Checksum of the rules' flight path for the golden round's swings, flown from the same contact
@@ -999,7 +1174,6 @@ mod touch_round {
         let by_touch = play(Input::Touch);
         let by_space = play(Input::Space);
         assert_eq!(by_touch.swing_log.len(), 10);
-        assert!(by_touch.swing_log.iter().all(|entry| entry.swung));
         assert_eq!(by_touch.swing_log, by_space.swing_log);
         assert_eq!(by_touch.score, by_space.score);
         assert_eq!(by_touch.home_runs, by_space.home_runs);

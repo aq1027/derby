@@ -13,6 +13,7 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
+use super::pitching::Location;
 use super::{NormalizedDirection, ball_flight};
 
 // --- Spray direction (research R2) ---
@@ -25,6 +26,9 @@ pub const SPRAY_JITTER_DEG: f32 = 4.0;
 pub const FORCED_FOUL_SPRAY_MIN_DEG: f32 = 60.0;
 /// Largest spray angle for window-start contact.
 pub const FORCED_FOUL_SPRAY_MAX_DEG: f32 = 75.0;
+/// Degrees a pitch at the strike zone's inner edge turns the hit toward left field, and one at the
+/// outer edge toward right field (spec 008 research R4).
+pub const LOCATION_SPRAY_DEG: f32 = 16.0;
 
 // --- Exit speed (research R3, R6) ---
 
@@ -538,6 +542,16 @@ pub fn spray_deg(contact: &Contact, rng: &mut HitRng) -> f32 {
     aim + deviation * rng.normal()
 }
 
+/// Degrees the pitch's location turns the hit by: toward left field off an inner pitch, toward
+/// right field off an outer one, and no further past the zone's edges. A forced foul stays as it is.
+pub fn location_spray_deg(contact: &Contact, location: Location) -> f32 {
+    if contact.forced_foul {
+        0.0
+    } else {
+        LOCATION_SPRAY_DEG * location.u().clamp(-1.0, 1.0)
+    }
+}
+
 // --- Exit speed, launch angle, and spin (research R3, R5) ---
 
 /// Exit speed in feet per second for a contact: from `V_FLOOR` at power 0 to `V_TOP` at power 1
@@ -637,13 +651,14 @@ pub fn crush_launch_deg(rng: &mut HitRng) -> f32 {
         .clamp(CRUSH_LAUNCH_MIN_DEG, CRUSH_LAUNCH_MAX_DEG)
 }
 
-/// The launch for a contact and load (contracts/load-model.md `Flow`). Draws in a fixed order so
+/// The launch for a contact, a load and where the pitch crossed (contracts/load-model.md `Flow`,
+/// spec 008 contracts/pitch-model.md `Flow`). Draws in a fixed order so
 /// a pitch's stream always gives the same launch: spray, speed, angle, spin. An overswing first
 /// rolls for a crush, at any timing, so the other kinds keep today's draws (research R5). A
 /// crush keeps the ordinary spray, so it can still go foul or be caught.
-pub fn launch(contact: &Contact, load: LoadState, rng: &mut HitRng) -> Launch {
+pub fn launch(contact: &Contact, load: LoadState, location: Location, rng: &mut HitRng) -> Launch {
     let crush = load == LoadState::Over && is_crush(contact, rng.uniform());
-    let spray = spray_deg(contact, rng);
+    let spray = spray_deg(contact, rng) + location_spray_deg(contact, location);
     let (speed, angle) = if crush {
         let speed = crush_exit_speed(rng);
         (speed, crush_launch_deg(rng))
@@ -950,6 +965,152 @@ mod tests {
                 count * 10 >= fair,
                 "{zone:?}: {count} of {fair} fair hits, fewer than 10%"
             );
+        }
+    }
+
+    // --- Spec 008 T016: the location turns the hit (FR-008, FR-009) ---
+
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+
+    /// A Starter fastball at middle height, `u` across the zone.
+    fn fastball(u: f32) -> Pitch {
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(u, 0.0).expect("finite"),
+        };
+        Pitch::new(1, Difficulty::Starter, plan)
+    }
+
+    /// 10,000 swings at `fastball(u)`, at offsets from its ideal step spread evenly over `offsets`.
+    fn swings_at(
+        u: f32,
+        load: LoadState,
+        offsets: std::ops::RangeInclusive<i64>,
+    ) -> Vec<SwingResult> {
+        let pitch = fastball(u);
+        let offsets: Vec<i64> = offsets.collect();
+        (0..10_000_u64)
+            .map(|seed| {
+                let offset = offsets[seed as usize % offsets.len()];
+                let step = pitch.ideal_contact_step().saturating_add_signed(offset);
+                SwingResult::resolve_pitch(seed % 10 + 1, step, load, &pitch, 700_000 + seed)
+            })
+            .collect()
+    }
+
+    /// Share of the fair hits that land left of straightaway center.
+    fn left_share(results: &[SwingResult]) -> f32 {
+        let fair: Vec<_> = results.iter().filter(|result| result.fair()).collect();
+        let left = fair
+            .iter()
+            .filter(|result| landing_spray(result.landing().expect("a hit lands")) > 0.0)
+            .count();
+        left as f32 / fair.len() as f32
+    }
+
+    /// Share of all the swings that are home runs to left field: left center or the left line.
+    fn left_homer_share(results: &[SwingResult]) -> f32 {
+        let homers = results
+            .iter()
+            .filter(|result| {
+                result.is_home_run()
+                    && matches!(
+                        result.zone(),
+                        Some(FieldZone::LeftCenter | FieldZone::LeftLine)
+                    )
+            })
+            .count();
+        homers as f32 / results.len() as f32
+    }
+
+    #[test]
+    fn on_time_hits_go_left_off_inner_pitches_and_right_off_outer_ones() {
+        for load in [
+            LoadState::None,
+            LoadState::from_held(20),
+            LoadState::Perfect,
+        ] {
+            for u in [0.5, 1.0] {
+                let inner = left_share(&swings_at(u, load, 0..=0));
+                assert!(inner >= 0.9, "{load:?}, u {u}: {inner} left");
+                let outer = left_share(&swings_at(-u, load, 0..=0));
+                assert!(outer <= 0.1, "{load:?}, u -{u}: {outer} left");
+            }
+            let middle = left_share(&swings_at(0.0, load, 0..=0));
+            assert!((0.45..=0.55).contains(&middle), "{load:?}: {middle} left");
+        }
+    }
+
+    #[test]
+    fn the_direction_changes_smoothly_with_the_location() {
+        let spray = |u: f32| {
+            let results = swings_at(u, LoadState::None, 0..=0);
+            let total: f32 = results
+                .iter()
+                .map(|result| result.launch().spray_deg())
+                .sum();
+            total / results.len() as f32
+        };
+        let mean: Vec<f32> = (-4..=4)
+            .map(|quarter| spray(quarter as f32 / 4.0))
+            .collect();
+        for pair in mean.windows(2) {
+            let turn = pair[1] - pair[0];
+            assert!(
+                (turn - 4.0).abs() < 0.2,
+                "4 degrees a quarter zone: {mean:?}"
+            );
+        }
+        assert!(mean[4].abs() < 0.2, "the middle goes to center: {mean:?}");
+    }
+
+    #[test]
+    fn pulling_a_home_run_is_easiest_inside_and_harder_the_further_out() {
+        let pulled = |u| swings_at(u, LoadState::Perfect, -6..=6);
+        let (inner, middle, slightly_outer, outer) =
+            (pulled(0.5), pulled(0.0), pulled(-0.25), pulled(-0.5));
+        let shares = [&inner, &middle, &slightly_outer, &outer].map(|r| left_homer_share(r));
+        for pair in shares.windows(2) {
+            assert!(pair[0] > pair[1], "inner to outer: {shares:?}");
+        }
+        let left_center = slightly_outer
+            .iter()
+            .filter(|r| r.is_home_run() && r.zone() == Some(FieldZone::LeftCenter))
+            .count();
+        assert!(
+            left_center >= 500,
+            "a slightly outer pitch still goes out to left center: {left_center} of 10,000"
+        );
+    }
+
+    #[test]
+    fn the_location_never_turns_a_forced_foul() {
+        for u in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+            let pitch = fastball(u);
+            let start = *pitch.valid_window().start();
+            for seed in 0..200 {
+                let result = SwingResult::resolve_pitch(1, start, LoadState::None, &pitch, seed);
+                let middle = swing(1, *WINDOW.start(), seed);
+                assert_eq!(result, middle, "u {u}, seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_middle_pitch_resolves_exactly_as_before() {
+        let pitch = fastball(0.0);
+        for seed in 0..50 {
+            for step in 50..=95 {
+                for held in [0, 20, 60, 100] {
+                    let load = LoadState::from_held(held);
+                    assert_eq!(
+                        SwingResult::resolve_pitch(3, step, load, &pitch, seed),
+                        loaded_swing(3, step, load, seed),
+                        "seed {seed}, step {step}, held {held}"
+                    );
+                }
+            }
         }
     }
 
@@ -1596,7 +1757,7 @@ mod tests {
                 let mut rng = HitRng::for_pitch(seed, 4);
                 let mut after_roll = rng.clone();
                 after_roll.uniform();
-                let launched = launch(&contact, LoadState::Over, &mut rng);
+                let launched = launch(&contact, LoadState::Over, Location::MIDDLE, &mut rng);
                 if !launched.crush() {
                     assert_eq!(
                         launched.spray_deg(),

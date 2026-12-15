@@ -450,11 +450,11 @@ mod tests {
         tap(&mut app, 2, SWING_HALF);
         assert!(swings(&app).is_empty(), "Result");
         assert!(
-            !app.world()
+            app.world()
                 .resource::<crate::app::PresentationSnapshot>()
-                .last_result
-                .expect("the pitch expired")
-                .swung
+                .swing_log
+                .is_empty(),
+            "the pitch was let go"
         );
     }
 
@@ -487,12 +487,8 @@ mod tests {
         test_input::start(&mut app, 3, SWING_HALF - Vec2::X * 80.0);
         app.update();
         assert_eq!(swings(&app).len(), 1, "two together, then a third");
-        let entry = app
-            .world()
-            .resource::<crate::app::PresentationSnapshot>()
-            .last_result
-            .expect("the swing resolved");
-        assert!(entry.swung);
+        let snapshot = app.world().resource::<crate::app::PresentationSnapshot>();
+        assert_eq!(snapshot.swing_log.len(), 1, "one swing is logged");
     }
 
     #[test]
@@ -618,18 +614,18 @@ mod tests {
             ]
         );
         let log = &app.world().resource::<PresentationSnapshot>().swing_log;
-        let read: Vec<(u32, bool, LoadTiming)> = log
+        let read: Vec<(u32, LoadTiming)> = log
             .iter()
-            .map(|entry| (entry.pitch_number, entry.swung, entry.load_timing))
+            .map(|entry| (entry.swing_number, entry.load_timing))
             .collect();
         assert_eq!(
             read,
             [
-                (1, true, LoadTiming::None),
-                (2, true, LoadTiming::None),
-                (3, true, LoadTiming::None),
-                (4, true, LoadTiming::Tap),
-                (5, true, LoadTiming::Perfect),
+                (1, LoadTiming::None),
+                (2, LoadTiming::None),
+                (3, LoadTiming::None),
+                (4, LoadTiming::Tap),
+                (5, LoadTiming::Perfect),
             ]
         );
     }

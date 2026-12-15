@@ -18,7 +18,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 
 use crate::app::{
-    ContactCue, ContactKind, FigureCues, PITCH_CONTACT_POSITION, PresentationSnapshot, RuleClock,
+    CONTACT_HEIGHT_MIN, ContactCue, ContactKind, FigureCues, PITCH_CONTACT_POSITION,
+    PresentationSnapshot, RuleClock,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::LoadState;
@@ -1064,6 +1065,15 @@ impl BatterLoadTracker {
 
 // --- The batter's swing (research R5, R6; data-model.md `BatterState` Swing) ---
 
+/// Most the batter leans toward the plate for an outer pitch, and away from it for an inner one
+/// (spec 008 research R11).
+pub const LEAN_OUT_MAX: f32 = 0.45;
+pub const LEAN_IN_MAX: f32 = 0.20;
+/// Contact below this height, in scene units, makes the batter crouch as well, by up to
+/// `LOW_CROUCH_MAX` at the lowest contact (`CONTACT_HEIGHT_MIN`).
+pub const LOW_CROUCH_FROM: f32 = 0.9;
+pub const LOW_CROUCH_MAX: f32 = 0.3;
+
 /// Share of the contact's depth (along the pitch line) the natural stride follows, within
 /// `NATURAL_STRIDE_MIN..=NATURAL_STRIDE_MAX`. None at the ideal contact, which stays square.
 pub const STRIDE_FOLLOW: f32 = 0.25;
@@ -1156,11 +1166,27 @@ fn spine_joint(root: Vec3) -> Vec3 {
     Vec3::Y * PELVIS_HEIGHT + root + SPINE_OFFSET
 }
 
-/// How far ahead of the batter's anchor, along the pitch line, the bat can meet the ball with the
-/// batter in the box: the arc's reach at `MAX_BAT_ANGLE` from the longest natural stride. A ball
-/// met earlier than this comes on along its pitch to this point and meets the bat there.
-pub fn batter_reach_ahead() -> f32 {
-    NATURAL_STRIDE_MAX + BATTER_SPINE_OFF_PITCH_LINE * MAX_BAT_ANGLE.tan()
+/// How far the batter leans toward the plate for contact at `point` (world): the pitch's distance
+/// outside today's line, so the swing keeps its shape; negative is away, for an inner pitch.
+fn swing_lean(point: Vec3) -> f32 {
+    // World +X is the batter's side of the plate.
+    (PITCH_CONTACT_POSITION.x - point.x).clamp(-LEAN_IN_MAX, LEAN_OUT_MAX)
+}
+
+/// How far the batter crouches for contact at height `y`: nothing from `LOW_CROUCH_FROM` up.
+fn low_crouch(y: f32) -> f32 {
+    let share = (LOW_CROUCH_FROM - y) / (LOW_CROUCH_FROM - CONTACT_HEIGHT_MIN);
+    LOW_CROUCH_MAX * share.clamp(0.0, 1.0)
+}
+
+/// How far ahead of the batter's anchor, along the pitch line, the bat can meet a ball at `point`
+/// (world) with the batter in the box: the arc's reach at `MAX_BAT_ANGLE` from the longest natural
+/// stride, the batter leaning to the pitch. A ball met earlier than this comes on along its pitch
+/// to this point and meets the bat there.
+pub fn batter_reach_ahead(point: Vec3) -> f32 {
+    let off_line =
+        BATTER_SPINE_OFF_PITCH_LINE + (PITCH_CONTACT_POSITION.x - point.x) - swing_lean(point);
+    NATURAL_STRIDE_MAX + off_line * MAX_BAT_ANGLE.tan()
 }
 
 /// The batter's pose with the bat on `point` (world), where the bat meets the ball (research
@@ -1170,11 +1196,15 @@ pub fn batter_reach_ahead() -> f32 {
 /// `±MAX_BAT_ANGLE` that is the whole reach, with only a natural stride for the look. The batter
 /// never lunges out of the box: a point further out front is met at `batter_reach_ahead`. Past
 /// the arc behind, the heading caps and the body leans back by the remainder.
+///
+/// The batter also leans to an inner or outer pitch and crouches for a low one (spec 008 research
+/// R11). Both belong to the contact, so nothing before the swing shows where the pitch is going.
 pub fn batter_contact_pose(point: Vec3) -> ContactPose {
     let anchor = FigureKind::Batter.anchor();
     let mut target = anchor.rotation.inverse() * (point - anchor.translation);
-    target.x = target.x.min(batter_reach_ahead());
-    let off_line = target.z.max(BAT_GRIP_OUT);
+    target.x = target.x.min(batter_reach_ahead(point));
+    let lean = swing_lean(point);
+    let off_line = (target.z - lean).max(BAT_GRIP_OUT);
     let stride = natural_stride(target.x);
     let mut bat_angle = ((target.x - stride) / off_line).atan();
     let mut along = stride;
@@ -1183,7 +1213,8 @@ pub fn batter_contact_pose(point: Vec3) -> ContactPose {
         along = target.x - off_line * bat_angle.tan();
     }
     let lunge = (along - stride).abs();
-    let root = Vec3::new(along, -SWING_ROOT_DROP - LUNGE_DROP_PER_UNIT * lunge, 0.0);
+    let drop = SWING_ROOT_DROP + LUNGE_DROP_PER_UNIT * lunge + low_crouch(point.y);
+    let root = Vec3::new(along, -drop, lean);
     let knob = heading(bat_angle) * BAT_GRIP_OUT + Vec3::Y * BAT_GRIP_UP;
     let bat = target - spine_joint(root) - knob;
     ContactPose {
@@ -1310,7 +1341,10 @@ pub fn batter_follow_through(contact: &ContactPose, since: f32) -> Pose {
         }
         from = next;
     }
-    follow_through_pose(contact.pose.root, &key)
+    // The batter comes back upright from a lean as the swing finishes; kept to the end, a lean away
+    // from an inner pitch would pull the front foot off its spot.
+    let root = contact.pose.root;
+    follow_through_pose(root.with_z(root.z * (1.0 - u)), &key)
 }
 
 // --- The swing streak (research R6) ---
@@ -2754,6 +2788,144 @@ mod tests {
                 gap >= 1.0,
                 "step {step}: the bat passes {gap} from the ball"
             );
+        }
+    }
+
+    // --- Spec 008 T020: the batter meets every strike ---
+
+    use crate::app::{meet_contact_step, met_point};
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+
+    /// Starter fastballs over the strike zone, its edges and corners included.
+    fn strikes() -> impl Iterator<Item = Pitch> {
+        (-4..=4).flat_map(|u| {
+            (-4..=4).map(move |v| {
+                let plan = PitchPlan {
+                    kind: PitchType::FourSeam,
+                    location: Location::new(u as f32 / 4.0, v as f32 / 4.0).expect("finite"),
+                };
+                Pitch::new(1, Difficulty::Starter, plan)
+            })
+        })
+    }
+
+    /// Recorded from the code before the batter leaned: the middle pitch is still today's.
+    #[test]
+    fn a_middle_pitch_keeps_todays_contact_poses() {
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        for step in window() {
+            let contact = batter_contact_pose(met_ball(step));
+            for byte in format!("{contact:?}").bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0100_0000_01B3);
+            }
+        }
+        assert_eq!(
+            hash, 0xc26d_8cd9_ec90_6b71,
+            "the middle pitch's poses changed"
+        );
+    }
+
+    #[test]
+    fn the_bat_meets_every_strike_with_limbs_in_reach_and_feet_planted() {
+        use crate::presentation::stadium::{BATTERS_BOX_CENTER, BATTERS_BOX_SIZE};
+        let anchor = FigureKind::Batter.anchor();
+        let box_front = BATTERS_BOX_CENTER.z + BATTERS_BOX_SIZE.y * 0.5;
+        for pitch in strikes() {
+            let location = pitch.plan().location;
+            for step in pitch.valid_window() {
+                let offset = step as i64 - pitch.ideal_contact_step() as i64;
+                let context = format!("({}, {}) offset {offset}", location.u(), location.v());
+                let ball = met_point(&pitch, meet_contact_step(&pitch, step));
+                let contact = batter_contact_pose(ball);
+                assert_limbs_reach(FigureKind::Batter, &contact.pose, &context);
+                let joints = forward_kinematics(anchor, &contact.pose);
+                let gap = bat_point_nearest(&joints, ball).distance(ball);
+                if offset.abs() <= IDEAL_BAND_STEPS {
+                    assert!(gap <= 0.05, "{context}: the bat is {gap} off");
+                } else {
+                    assert!(gap <= 0.1, "{context}: the bat is {gap} off");
+                }
+                // Spec 004's limits: no lunge out of the box, and the feet stay on their lines.
+                if step <= pitch.ideal_contact_step() {
+                    assert!(
+                        contact.pose.root.x <= NATURAL_STRIDE_MAX + 1e-4,
+                        "{context}: lunges {}",
+                        contact.pose.root.x
+                    );
+                    for side in Side::BOTH {
+                        let toe = ankle_position(&joints, side).z + FOOT_SIZE.z * 0.5;
+                        assert!(
+                            toe <= box_front + 1e-4,
+                            "{context}: {side:?} foot out of the box"
+                        );
+                    }
+                }
+                for (foot, stance) in contact.pose.feet.iter().zip(BATTER_STANCE_FEET) {
+                    assert_eq!((foot.y, foot.z), (stance.y, stance.z), "{context}");
+                }
+                for since in 1..=BATTER_FOLLOW_THROUGH_STEPS {
+                    let pose = batter_follow_through(&contact, since as f32);
+                    let context = format!("{context}, {since} steps on");
+                    assert_limbs_reach(FigureKind::Batter, &pose, &context);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_batter_leans_with_the_pitch_and_crouches_for_low_contact() {
+        let root = |x: f32, y: f32| {
+            let point = Vec3::new(x, y, PITCH_CONTACT_POSITION.z);
+            batter_contact_pose(point).pose.root
+        };
+        let middle = root(0.0, 1.1);
+        assert_eq!(middle.z, 0.0);
+        // Figure-local +Z is toward the plate: out to an outer pitch, back from an inner one.
+        assert!((root(-0.3, 1.1).z - 0.3).abs() < 1e-6);
+        assert!((root(0.15, 1.1).z + 0.15).abs() < 1e-6);
+        assert_eq!(root(-0.9, 1.1).z, LEAN_OUT_MAX);
+        assert_eq!(root(0.9, 1.1).z, -LEAN_IN_MAX);
+        assert_eq!(
+            root(0.0, LOW_CROUCH_FROM).y,
+            middle.y,
+            "no crouch from there up"
+        );
+        assert_eq!(root(0.0, 1.5).y, middle.y);
+        let lowest = root(0.0, crate::app::CONTACT_HEIGHT_MIN).y;
+        assert!((lowest - (middle.y - LOW_CROUCH_MAX)).abs() < 1e-6);
+        assert_eq!(root(0.0, 0.2).y, lowest, "and no lower");
+    }
+
+    /// FR-013: the stance, the load and a miss are the same whatever was thrown.
+    #[test]
+    fn the_batter_shows_nothing_of_the_location_before_the_bat_meets_the_ball() {
+        use crate::app::{PitchScript, READY_DWELL_STEPS};
+        let mut apps = [0.5, -0.5].map(|u| {
+            let mut app = app_with_figures();
+            app.insert_resource(PitchScript(vec![PitchPlan {
+                kind: PitchType::FourSeam,
+                location: Location::new(u, 0.0).expect("finite"),
+            }]));
+            app
+        });
+        for step in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+            for app in &mut apps {
+                step_and_draw(app, 1);
+            }
+            let [inner, outer] = [0, 1].map(|app: usize| drawn_batter(&apps[app]));
+            assert_eq!(inner, outer, "step {step}");
+        }
+        let anchor = FigureKind::Batter.anchor();
+        let joints = forward_kinematics(anchor, &batter_miss_pose().pose);
+        for pitch in strikes() {
+            let window = pitch.valid_window();
+            for step in (0..*window.start()).chain(window.end() + 1..=pitch.let_go_step()) {
+                let ball = crate::app::carried_pitch_position(&pitch, step);
+                let gap = bat_point_nearest(&joints, ball).distance(ball);
+                assert!(gap >= 1.0, "a miss passes {gap} from the ball at {step}");
+            }
         }
     }
 
