@@ -762,6 +762,7 @@ Two suggestions, for after spec 008:
   **Fixed** the same day (research R12); the owner then looked at it: "looks good".
 - The plate view's camera is a bit high, which makes it hard to tell whether a knee-high fastball is in the zone. The owner
   suggests a height setting: today's height as the highest, and two lower ones, with the middle one the default.
+  **Planned as spec 009** (owner, 2026-12-15), after the v0.2.0 release.
 
 **Checked by Claude only**, 2026-12-15, at commit `a0813bc`, in headless Chromium on the release build, in Hard, at
 1280x720 with a keyboard and on an emulated Pixel 7 on its side (863x360). No real phone was used. No page or console
@@ -777,3 +778,15 @@ errors.
 Finding, cosmetic and left alone: in Arcade on the phone, the callout for `Two-seam fastball`, `Outside the zone` comes
 within a few pixels of the scoreboard. `Four-seam fastball`, one letter longer, would slightly overlap its edge. It belongs
 with spec 006's accepted exception (the interface is too big for a phone).
+
+## Release v0.2.0 (spec 008 and the hit-ball spin) - checks passed, run by Claude
+
+Recorded 2026-12-15 on `008-pitch-variety` at `5e82050` plus the version change to 0.2.0. No real phone was used.
+
+- [x] The CI checks: format, lints, `cargo test` (533 and 25 passed, 1 ignored) and the wasm check.
+- [x] The release build with the deploy workflow's version and cache stamps. `.wasm` 9,422,391 bytes: 32,482 more than
+      v0.1.0, within spec 008's 187,798.
+- [x] Playwright on that stamped build: 14 passed, 1 skipped (the touch round on desktop, as expected).
+- [x] Updating from v0.1.0 (desktop Chromium, both release builds on one local address): the first visit loads v0.2.0 and
+      removes the old offline cache, the saved best shows as the Starter best, the Arcade theme is kept, and the title
+      screen then loads with the server stopped. No console errors.
