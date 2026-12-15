@@ -759,6 +759,7 @@ nor whether a real phone was used, so none of that is claimed here.
 Two suggestions, for after spec 008:
 
 - A hit ball does not turn in the air, so it looks like a knuckleball. Its laces keep the turn they had at contact.
+  **Fixed** the same day (research R12); the owner then looked at it: "looks good".
 - The plate view's camera is a bit high, which makes it hard to tell whether a knee-high fastball is in the zone. The owner
   suggests a height setting: today's height as the highest, and two lower ones, with the middle one the default.
 

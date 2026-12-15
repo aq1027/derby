@@ -13,7 +13,7 @@ use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
     SuspendRequested, SwingRequested,
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
-    hitting::{FieldZone, HitType, LoadState, LoadTiming, mix64},
+    hitting::{FieldZone, HitType, Launch, LoadState, LoadTiming, mix64},
     pitch::{CONTACT_WINDOW_STEPS, LET_GO_STEPS, Pitch},
     pitching::{Difficulty, Location, PitchPlan, PitchType, PitcherRead, choose, pitch_rng},
     state::{Round, RoundState},
@@ -26,6 +26,7 @@ use crate::presentation::{
     figures::FiguresPlugin,
     input::GameplayInputPlugin,
     pitch_view::PitchViewPlugin,
+    plate_view::PLATE_VIEW_BALL_RADIUS,
     stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
     touch::TouchPlugin,
@@ -241,6 +242,8 @@ pub enum BallPresentation {
     },
     Flight {
         offset_feet: Vec3,
+        /// How far the ball has turned, carrying on from the pitch's turn at the contact.
+        spin: Quat,
     },
 }
 
@@ -476,6 +479,55 @@ pub fn pitch_spin(kind: PitchType, elapsed: u64) -> Quat {
     Quat::from_axis_angle(axis, turns.fract() * std::f32::consts::TAU)
 }
 
+/// Turns a second a hit ball is shown making for each 1,000 rpm the rules gave it: slower than
+/// real, like a pitch's, so the laces read (spec 008 research R12).
+pub const HIT_TURNS_PER_1000_RPM: f32 = 2.7;
+/// Fastest a hit ball is shown turning, in turns a second: the fastest pitch's. Much faster and
+/// the laces seem to flicker or turn backward at 60 fps.
+pub const HIT_MAX_TURNS_A_SECOND: f32 = 6.0;
+
+/// How a hit ball is shown turning while its flight replays. Drawing only: the rules have already
+/// flown the path, spin included.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct HitSpin {
+    /// The launch's spin in the air: its direction is the axis, its length turns a second.
+    turns_a_second: Vec3,
+    /// The path index the ball first touches the ground at, or the path's end.
+    ground_index: usize,
+}
+
+impl HitSpin {
+    fn new(launch: &Launch, path: &[Vec3]) -> Self {
+        let (sin, cos) = launch.spray_deg().to_radians().sin_cos();
+        let outward = Vec3::new(sin, 0.0, cos);
+        // The axes the flight uses: backspin across the launch, sidespin upright.
+        let rpm = outward.cross(Vec3::Y) * launch.backspin_rpm() + Vec3::Y * launch.sidespin_rpm();
+        Self {
+            turns_a_second: (rpm / 1_000.0 * HIT_TURNS_PER_1000_RPM)
+                .clamp_length_max(HIT_MAX_TURNS_A_SECOND),
+            ground_index: path
+                .iter()
+                .position(|point| point.y <= 0.0)
+                .unwrap_or(path.len()),
+        }
+    }
+
+    /// The turn made in the rule step that takes the replay from path index `from` to `to`: the
+    /// launch's spin until the ball lands, then rolling the way it moves, so it stops when it does.
+    fn turn(&self, path: &[Vec3], from: usize, to: usize) -> Quat {
+        let turns = if to < self.ground_index {
+            self.turns_a_second / FIXED_UPDATE_HZ as f32
+        } else {
+            let last = path.len() - 1;
+            let moved = (path[to.min(last)] - path[from.min(last)]).with_y(0.0);
+            let around = std::f32::consts::TAU * PLATE_VIEW_BALL_RADIUS;
+            (Vec3::Y.cross(moved) * SCENE_UNITS_PER_FOOT / around)
+                .clamp_length_max(HIT_MAX_TURNS_A_SECOND / FIXED_UPDATE_HZ as f32)
+        };
+        Quat::from_scaled_axis(turns * std::f32::consts::TAU)
+    }
+}
+
 /// Seed of the current round's hitting randomness; the rules derive each pitch's stream from it.
 /// Chosen by the app on start and restart, never shown to the player.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -516,6 +568,8 @@ struct GameplaySession {
     result_dwell_steps: u64,
     flight_path: Vec<Vec3>,
     flight_elapsed_steps: u64,
+    /// How the current hit's ball is shown turning, if it is a hit.
+    hit_spin: Option<HitSpin>,
     /// Invariant: one entry per result recorded in `round`; cleared whenever the round resets.
     swing_log: Vec<SwingLogEntry>,
     /// The last pitch's swing; `None` before the first and after a pitch let go.
@@ -554,6 +608,7 @@ impl Default for GameplaySession {
             result_dwell_steps: 0,
             flight_path: Vec::new(),
             flight_elapsed_steps: 0,
+            hit_spin: None,
             swing_log: Vec::new(),
             last_swing: None,
             last_pitch: None,
@@ -624,6 +679,7 @@ impl GameplaySession {
         self.pitch = None;
         self.flight_path.clear();
         self.flight_elapsed_steps = 0;
+        self.hit_spin = None;
         self.begin_phase(step);
         *ball = BallPresentation::Waiting;
     }
@@ -943,12 +999,21 @@ fn advance_rules(
                 session.flight_elapsed_steps += 1;
                 let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
                 let path = &session.flight_path;
+                let met = match *ball {
+                    BallPresentation::Pitch { spin, .. }
+                    | BallPresentation::Flight { spin, .. } => spin,
+                    BallPresentation::Waiting => Quat::IDENTITY,
+                };
+                let turn = session.hit_spin.map_or(Quat::IDENTITY, |spin| {
+                    spin.turn(path, index - FLIGHT_PLAYBACK_RATE as usize, index)
+                });
                 let point = session.flight_display.map_or_else(
                     || path[index.min(path.len() - 1)],
                     |display| display.shown(path, index),
                 );
                 *ball = BallPresentation::Flight {
                     offset_feet: point - CONTACT_ORIGIN_FEET,
+                    spin: (turn * met).normalize(),
                 };
             } else if let Some(carry) = session.carry.as_mut() {
                 carry.advance();
@@ -1022,6 +1087,9 @@ fn end_pitch(
     session.hit_cue = session
         .flight_display
         .map(|display| HitFlightCue::new(&display, &flight_path, step + session.meet_wait));
+    session.hit_spin = swing
+        .filter(|_| !flight_path.is_empty())
+        .map(|(result, _)| HitSpin::new(&result.launch(), &flight_path));
     session.flight_path = flight_path;
     session.flight_elapsed_steps = 0;
     session.begin_phase(step);
@@ -1975,7 +2043,7 @@ mod tests {
                 assert_eq!(ball(&app), pitched_ball(&pitch, contact_step + waited));
             }
             app.world_mut().run_schedule(FixedUpdate);
-            let BallPresentation::Flight { offset_feet } = ball(&app) else {
+            let BallPresentation::Flight { offset_feet, .. } = ball(&app) else {
                 panic!("the hit is in flight");
             };
             let shown = scene_point(offset_feet + CONTACT_ORIGIN_FEET);
@@ -2568,7 +2636,7 @@ mod tests {
                     break;
                 }
                 assert_eq!(hit_cue(&app).as_ref(), Some(&cue), "{context}: unchanged");
-                if let BallPresentation::Flight { offset_feet } = ball(&app) {
+                if let BallPresentation::Flight { offset_feet, .. } = ball(&app) {
                     let index = (step(&app) - cue.replay_start_step) as usize * rate;
                     let drawn = flight_scene_position(offset_feet);
                     assert!(
@@ -2867,5 +2935,123 @@ mod tests {
             }
         }
         assert_ne!(snapshot(&inner).last_pitch, snapshot(&outer).last_pitch);
+    }
+
+    // --- A hit ball turns as it flies ---
+
+    use super::{HIT_MAX_TURNS_A_SECOND, HitSpin};
+    use crate::game::hitting::Launch;
+    use bevy::math::Vec3;
+
+    const REPLAY: usize = FLIGHT_PLAYBACK_RATE as usize;
+    /// The most any shown ball turns in a rule step, in radians.
+    const MOST_A_STEP: f32 = HIT_MAX_TURNS_A_SECOND * std::f32::consts::TAU / 120.0 + 1e-3;
+
+    /// The flight of a launch, and the turn it is shown making in each step of its replay.
+    fn shown_turns(launch: &Launch) -> (Vec<Vec3>, Vec<Quat>) {
+        let path = simulate_flight(launch).expect("a hit").path;
+        let spin = HitSpin::new(launch, &path);
+        let turns = (0..path.len())
+            .step_by(REPLAY)
+            .map(|from| spin.turn(&path, from, from + REPLAY))
+            .collect();
+        (path, turns)
+    }
+
+    /// Which way a point of the ball moves in `turn`.
+    fn moves(turn: Quat, point: Vec3) -> Vec3 {
+        turn * point - point
+    }
+
+    #[test]
+    fn a_fly_ball_turns_backward_and_a_grounder_forward() {
+        for spray in [-40.0_f32, 0.0, 30.0] {
+            let (sin, cos) = spray.to_radians().sin_cos();
+            let outward = Vec3::new(sin, 0.0, cos);
+            let fly = Launch::new(spray, 30.0, 130.0, 2_250.0, 0.0, false, false);
+            let (_, turns) = shown_turns(&fly);
+            assert!(
+                moves(turns[0], Vec3::Y).dot(outward) < -0.1,
+                "{spray}: back"
+            );
+            let grounder = Launch::new(spray, -5.0, 110.0, -1_200.0, 0.0, false, false);
+            let (_, turns) = shown_turns(&grounder);
+            assert!(moves(turns[0], Vec3::Y).dot(outward) > 0.1, "{spray}: over");
+        }
+    }
+
+    #[test]
+    fn a_hooking_ball_turns_toward_its_curve() {
+        for (sidespin, side) in [(1_400.0, 1.0), (-1_400.0, -1.0)] {
+            let launch = Launch::new(0.0, 25.0, 130.0, 0.0, sidespin, false, false);
+            let (path, turns) = shown_turns(&launch);
+            assert!(path[path.len() / 2].x * side > 1.0, "the path curves");
+            // The outfield side of the ball turns the way the ball curves.
+            assert!(moves(turns[0], Vec3::Z).x * side > 0.05);
+        }
+    }
+
+    #[test]
+    fn every_hit_turns_until_it_lands_then_rolls_and_stops() {
+        let pitch = new_pitch(0);
+        let mut hits = 0;
+        for seed in 0..100_u64 {
+            for contact_step in PITCH_WINDOW_START..=PITCH_WINDOW_END {
+                let load =
+                    [LoadState::None, LoadState::Perfect, LoadState::Over][(seed % 3) as usize];
+                let result = SwingResult::resolve_pitch(1, contact_step, load, &pitch, seed);
+                let (path, turns) = shown_turns(&result.launch());
+                let context = format!("seed {seed}, contact {contact_step}");
+                let landed = path.iter().position(|point| point.y <= 0.0);
+                let landed = landed.unwrap_or(path.len());
+                for (step, turn) in turns.iter().enumerate() {
+                    let (from, to) = (step * REPLAY, (step + 1) * REPLAY);
+                    let angle = turn.angle_between(Quat::IDENTITY);
+                    assert!(angle <= MOST_A_STEP, "{context}, step {step}: {angle}");
+                    if to < landed {
+                        assert!(angle > 0.03, "{context}, step {step}: hangs still");
+                    } else if from >= landed && to < path.len() {
+                        // Rolling forward: the top goes the way the ball goes.
+                        let moved = (path[to] - path[from]).with_y(0.0);
+                        let top = moves(*turn, Vec3::Y);
+                        assert!(top.dot(moved) >= 0.0, "{context}, step {step}: backward");
+                        if moved.length() < 1e-4 {
+                            assert!(angle < 1e-3, "{context}, step {step}: turns in place");
+                        }
+                    }
+                }
+                let end = HitSpin::new(&result.launch(), &path);
+                let after = end.turn(&path, path.len() + 30, path.len() + 30 + REPLAY);
+                assert!(
+                    after.angle_between(Quat::IDENTITY) < 1e-3,
+                    "{context}: at rest"
+                );
+                hits += 1;
+            }
+        }
+        assert_eq!(hits, 3_100);
+    }
+
+    #[test]
+    fn a_hit_ball_carries_on_from_the_pitchs_turn_without_a_jump() {
+        for contact_step in [PITCH_WINDOW_START, PITCH_IDEAL_CONTACT_STEP] {
+            let mut app = started_app();
+            swing_at(&mut app, contact_step);
+            let turned = |app: &App| match ball(app) {
+                BallPresentation::Pitch { spin, .. } => (spin, false),
+                BallPresentation::Flight { spin, .. } => (spin, true),
+                BallPresentation::Waiting => panic!("the ball is in play"),
+            };
+            let (mut before, mut flown) = (turned(&app).0, 0);
+            while flown < 20 {
+                app.world_mut().run_schedule(FixedUpdate);
+                let (now, flying) = turned(&app);
+                let angle = now.angle_between(before);
+                assert!(angle <= MOST_A_STEP, "{contact_step}, {flown}: {angle}");
+                assert!(angle > 0.03, "{contact_step}, {flown}: stopped turning");
+                flown += u32::from(flying);
+                before = now;
+            }
+        }
     }
 }

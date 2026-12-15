@@ -606,7 +606,7 @@ pub fn ball_scene_position(ball: BallPresentation) -> Vec3 {
     match ball {
         BallPresentation::Waiting => PITCH_RELEASE_POSITION,
         BallPresentation::Pitch { position, .. } => position,
-        BallPresentation::Flight { offset_feet } => flight_scene_position(offset_feet),
+        BallPresentation::Flight { offset_feet, .. } => flight_scene_position(offset_feet),
     }
 }
 
