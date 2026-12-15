@@ -202,3 +202,40 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
   await expectFullScreenNoScroll(page);
   expect(problems).toEqual([]);
 });
+
+test("Medium, picked before: the title's picker, the strike zone box, and the review of a pitch let go", async ({
+  page,
+}, testInfo) => {
+  const settings = {
+    schema_version: 5,
+    sound_enabled: true,
+    reduced_motion: null,
+    theme: "ballpark",
+    volume_percent: 50,
+    ui_size: "medium",
+    camera_shake: true,
+    timing_meter: true,
+    camera_view: "plate",
+    touch_zones: "left_loads",
+    difficulty: "medium",
+  };
+  await page.addInitScript((saved) => {
+    if (!localStorage.getItem("derby.settings")) localStorage.setItem("derby.settings", saved);
+  }, JSON.stringify(settings));
+  const problems = await openGame(page);
+  await shot(page, testInfo, "medium-title");
+
+  if (testInfo.project.metadata.touch) await tapPrimaryButton(page);
+  else await page.keyboard.press("Enter");
+  // The box shows in full for a quarter of a second, then fades over half a second.
+  await shot(page, testInfo, "medium-zone-box");
+  // No swing: pitch after pitch is let go. Each one's review stays up for 1.2 of about 3.2 seconds,
+  // so shots a little apart catch it whatever the screenshots cost.
+  for (let index = 1; index <= 6; index++) {
+    await page.waitForTimeout(600);
+    await shot(page, testInfo, `medium-let-go-${index}`);
+  }
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("derby.settings")));
+  expect(saved.difficulty).toBe("medium");
+  expect(problems).toEqual([]);
+});

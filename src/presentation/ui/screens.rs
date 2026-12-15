@@ -11,6 +11,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use super::roles::{FaceRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
+use super::settings::SettingRow;
 use super::widgets::{self, FocusOrder, FocusScope, Focusable, TableCell};
 use super::{
     SettingsOverlay, UiScreen, hit_type_text, input_map::UiAction, load_timing_text, outcome_text,
@@ -20,6 +21,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::app::{Initialization, Outcome, PresentationSnapshot, SwingLogEntry};
 use crate::game::hitting::LoadTiming;
+use crate::game::pitching::Difficulty;
 use crate::platform::persistence::{PlayerSettings, StorageStatus, TouchZones};
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
@@ -85,6 +87,21 @@ pub enum CompactPart {
     StackedActions,
     /// Full width normally; shares the row equally when compact.
     Half,
+    /// The title's parts: one column normally, a two-column grid when compact.
+    TitleGrid,
+    /// The title's controls list: beside the other parts, over the full height, when compact.
+    TitleList,
+    /// A title part in the grid's second column, in this row, when compact.
+    TitleSide(i16),
+}
+
+/// Puts a node in a grid's `column`. A node whose parent is not a grid ignores it.
+fn place(node: &mut Mut<Node>, column: i16, row: GridPlacement) {
+    let column = GridPlacement::start(column);
+    if node.grid_column != column || node.grid_row != row {
+        node.grid_column = column;
+        node.grid_row = row;
+    }
 }
 
 impl CompactPart {
@@ -113,6 +130,18 @@ impl CompactPart {
                     node.flex_basis = basis;
                 }
             }
+            CompactPart::TitleGrid => {
+                let display = if compact {
+                    Display::Grid
+                } else {
+                    Display::Flex
+                };
+                if node.display != display {
+                    node.display = display;
+                }
+            }
+            CompactPart::TitleList => place(node, 1, GridPlacement::span(2)),
+            CompactPart::TitleSide(row) => place(node, 2, GridPlacement::start(row)),
         }
     }
 }
@@ -132,8 +161,11 @@ pub struct MenuScreen(pub UiScreen);
 /// A menu text that depends on the round or on the stored best.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenField {
+    /// What the picked mode is like.
+    TitleMode,
     TitleBest,
     PausedLine,
+    ResultsHeading,
     ResultsScore,
     ResultsHomeRuns,
     ResultsLongest,
@@ -171,9 +203,9 @@ pub fn record_line(snapshot: &PresentationSnapshot, storage_available: bool) -> 
     }
 }
 
-fn best_text(best: Option<u32>, storage_available: bool) -> Option<String> {
-    best.filter(|_| storage_available)
-        .map(|best| format!("Best: {best}"))
+/// A best score and the mode it was made in.
+fn best_text(difficulty: Difficulty, best: u32) -> String {
+    format!("{} best: {best}", difficulty.name())
 }
 
 pub fn paused_line(snapshot: &PresentationSnapshot) -> String {
@@ -190,7 +222,14 @@ pub fn field_text(
     storage_available: bool,
 ) -> Option<String> {
     match field {
-        ScreenField::TitleBest => best_text(snapshot.local_best_score, storage_available),
+        ScreenField::TitleMode => Some(snapshot.difficulty.title_line().to_owned()),
+        ScreenField::TitleBest => snapshot
+            .local_best_score
+            .filter(|_| storage_available)
+            .map(|best| best_text(snapshot.difficulty, best)),
+        ScreenField::ResultsHeading => {
+            Some(format!("{RESULTS_HEADING}: {}", snapshot.difficulty.name()))
+        }
         ScreenField::PausedLine => Some(paused_line(snapshot)),
         ScreenField::ResultsScore => Some(snapshot.score.to_string()),
         ScreenField::ResultsHomeRuns => Some(format!("Home runs: {}", snapshot.home_runs)),
@@ -198,7 +237,7 @@ pub fn field_text(
             Some(format!("Longest hit: {} ft", snapshot.longest_hit_feet))
         }
         ScreenField::ResultsBest => match record_line(snapshot, storage_available) {
-            RecordLine::Best(best) => Some(format!("Best: {best}")),
+            RecordLine::Best(best) => Some(best_text(snapshot.difficulty, best)),
             RecordLine::NewBest | RecordLine::Hidden => None,
         },
     }
@@ -398,11 +437,14 @@ pub(super) fn menu_frame(
                 },
             )
             .with_children(|panel| {
-                widgets::text(
+                let mut heading = widgets::text(
                     panel,
                     heading,
                     TextRole::new(TypeSize::Heading, heading_tone, FaceRole::Heading),
                 );
+                if screen == UiScreen::Results {
+                    heading.insert(ScreenField::ResultsHeading);
+                }
                 body(panel);
             });
         });
@@ -534,28 +576,85 @@ fn spawn_title(commands: &mut Commands) {
         TextTone::Primary,
         zones::MENU_PANEL_MAX_WIDTH_PX,
         |panel| {
-            field(
+            // Compact: the controls list on the left, and the mode and the buttons on the right.
+            widgets::panel(
                 panel,
-                ScreenField::TitleBest,
-                TextRole::new(TypeSize::Title, TextTone::Accent, FaceRole::Numeral),
-            );
-            // Compact: the controls list beside the buttons.
-            side_by_side(panel, SpaceSize::Md, AlignItems::Center).with_children(|body| {
-                half(body, SpaceSize::Md, AlignItems::Center).with_children(|list| {
-                    controls_list(list, UiScreen::Title);
-                    widgets::text(list, SCORING_RULE, TextRole::body(TextTone::Muted));
-                });
-                action_row(
-                    body,
-                    &[
-                        ("Start", UiAction::Start),
-                        ("Settings", UiAction::OpenSettings),
-                    ],
-                )
-                .insert(CompactPart::StackedActions);
+                SurfaceRole::Clear,
+                SpacingRole::gap(SpaceSize::Md),
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    // Equal, so the picker stays put whatever its mode's line says.
+                    grid_template_columns: vec![GridTrack::flex(1.0); 2],
+                    width: Val::Percent(zones::FULL),
+                    ..default()
+                },
+            )
+            .insert(CompactPart::TitleGrid)
+            .with_children(|body| {
+                mode_picker(body);
+                title_part(body, SpaceSize::Md)
+                    .insert(CompactPart::TitleList)
+                    .with_children(|list| {
+                        controls_list(list, UiScreen::Title);
+                        widgets::text(list, SCORING_RULE, TextRole::body(TextTone::Muted));
+                    });
+                title_part(body, SpaceSize::Md)
+                    .insert(CompactPart::TitleSide(2))
+                    .with_children(|side| {
+                        action_row(
+                            side,
+                            &[
+                                ("Start", UiAction::Start),
+                                ("Settings", UiAction::OpenSettings),
+                            ],
+                        )
+                        .insert(CompactPart::StackedActions);
+                    });
             });
         },
     );
+}
+
+/// A full-width centered column of the title.
+fn title_part<'a>(parent: &'a mut ChildSpawnerCommands, gap: SpaceSize) -> EntityCommands<'a> {
+    widgets::panel(
+        parent,
+        SurfaceRole::Clear,
+        SpacingRole::gap(gap),
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            width: Val::Percent(zones::FULL),
+            ..default()
+        },
+    )
+}
+
+/// The `< Starter >` picker, what the mode is like, and its best score (spec 008
+/// contracts/round-and-modes.md `Title picker`).
+fn mode_picker(parent: &mut ChildSpawnerCommands) {
+    title_part(parent, SpaceSize::Xs)
+        .insert(CompactPart::TitleSide(1))
+        .with_children(|mode| {
+            widgets::stepper(
+                mode,
+                SettingRow::Difficulty,
+                "",
+                zones::MODE_VALUE_MIN_WIDTH_PX,
+            );
+            field(
+                mode,
+                ScreenField::TitleMode,
+                TextRole::new(TypeSize::Caption, TextTone::Muted, FaceRole::Body),
+            );
+            field(
+                mode,
+                ScreenField::TitleBest,
+                // Body size keeps the line clear of the list on a phone in the wide pixel face.
+                TextRole::new(TypeSize::Body, TextTone::Accent, FaceRole::Numeral),
+            );
+        });
 }
 
 fn spawn_paused(commands: &mut Commands) {
@@ -1098,7 +1197,7 @@ mod tests {
             .collect()
     }
 
-    const TITLE_FIELDS: [ScreenField; 1] = [ScreenField::TitleBest];
+    const TITLE_FIELDS: [ScreenField; 2] = [ScreenField::TitleMode, ScreenField::TitleBest];
 
     #[test]
     fn title_shows_no_last_swing_details() {
@@ -1148,7 +1247,7 @@ mod tests {
         };
         assert_eq!(
             field_text(ScreenField::TitleBest, &with_best, true).as_deref(),
-            Some("Best: 1880")
+            Some("Starter best: 1880")
         );
         assert_eq!(
             field_text(
@@ -1193,7 +1292,7 @@ mod tests {
         assert_eq!(record_line(&not_new, true), RecordLine::Best(2400));
         assert_eq!(
             field_text(ScreenField::ResultsBest, &not_new, true).as_deref(),
-            Some("Best: 2400")
+            Some("Starter best: 2400")
         );
         assert_eq!(
             record_line(&PresentationSnapshot::default(), true),
@@ -1566,7 +1665,7 @@ mod tests {
         assert!(
             parts
                 .iter()
-                .any(|(part, _)| *part == CompactPart::SideBySide),
+                .any(|(part, _)| matches!(part, CompactPart::SideBySide | CompactPart::TitleGrid)),
             "{screen:?} has a compact arrangement"
         );
         for (part, node) in parts {
@@ -1595,6 +1694,16 @@ mod tests {
                     };
                     assert_eq!(node.width, expected, "{screen:?} {size}");
                 }
+                CompactPart::TitleGrid => {
+                    let expected = if compact {
+                        Display::Grid
+                    } else {
+                        Display::Flex
+                    };
+                    assert_eq!(node.display, expected, "{screen:?} {size}");
+                }
+                // Where they sit matters only in the grid.
+                CompactPart::TitleList | CompactPart::TitleSide(_) => {}
             }
         }
     }
@@ -1987,6 +2096,10 @@ mod tests {
                             "{size}"
                         );
                     }
+                    CompactPart::TitleGrid => {
+                        assert_eq!(node.display, Display::Flex, "{size}");
+                    }
+                    CompactPart::TitleList | CompactPart::TitleSide(_) => {}
                 }
             }
         }
@@ -2273,5 +2386,142 @@ mod tests {
         app.world_mut().get_mut::<ComputedNode>(area).unwrap().size = Vec2::ZERO;
         app.update();
         assert_eq!(scrolled(&app, area), 0.0, "back to the top while not shown");
+    }
+
+    // --- Spec 008 T046: the title and results fit, with the mode picker ---
+
+    use crate::presentation::ui::layout_support::{
+        SCREENS, assert_menu_fits, laid_out_app, settle,
+    };
+    use crate::presentation::ui::settings::{SettingRow, Step};
+    use crate::presentation::ui::test_support::shown_texts;
+
+    use crate::game::pitching::Difficulty;
+    use crate::platform::persistence::{LocalBest, LocalRecord, StorageStatus, ThemeId, UiSize};
+
+    fn every_look(mut check: impl FnMut(u32, u32, bool, PlayerSettings, &str)) {
+        for (width, height, touch) in SCREENS {
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    let context = format!("{width}x{height} {theme:?} {ui_size:?}");
+                    check(width, height, touch, settings, &context);
+                }
+            }
+        }
+    }
+
+    /// Sizes of the two arrows that step `row`.
+    fn button_sizes(app: &mut App, row: SettingRow) -> [Vec2; 2] {
+        let world = app.world_mut();
+        let mut buttons = world.query::<(&UiButton, &ComputedNode)>();
+        [Step::Previous, Step::Next].map(|step| {
+            buttons
+                .iter(world)
+                .find(|(button, _)| button.action == UiAction::StepSetting(row, step))
+                .map(|(_, node)| node.size())
+                .expect("an arrow")
+        })
+    }
+
+    #[test]
+    fn the_title_fits_with_the_picker_and_a_best_in_every_theme_and_size() {
+        every_look(|width, height, touch, settings, context| {
+            let mut app = laid_out_app(width, height, touch, settings);
+            for difficulty in Difficulty::ALL {
+                app.world_mut().resource_mut::<LocalBest>().submit(
+                    difficulty,
+                    LocalRecord::new(12_880, 9, 480.0).expect("a valid record"),
+                );
+            }
+            for difficulty in Difficulty::ALL {
+                app.world_mut().resource_mut::<PlayerSettings>().difficulty = difficulty;
+                settle(&mut app);
+                let texts = shown_texts(&mut app);
+                let best = format!("{} best: 12880", difficulty.name());
+                for expected in [difficulty.name(), difficulty.title_line(), &best] {
+                    assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+                }
+                assert_menu_fits(
+                    &mut app,
+                    UiScreen::Title,
+                    &format!("{context} {difficulty:?}"),
+                );
+                if touch {
+                    for size in button_sizes(&mut app, SettingRow::Difficulty) {
+                        assert!(size.min_element() >= 43.9, "{context}: {size}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_results_name_the_mode_and_still_fit() {
+        let medium = PresentationSnapshot {
+            difficulty: Difficulty::Medium,
+            local_best_score: Some(640),
+            ..PresentationSnapshot::default()
+        };
+        assert_eq!(
+            field_text(ScreenField::ResultsHeading, &medium, true).as_deref(),
+            Some("Round Complete: Medium")
+        );
+        for best in [ScreenField::ResultsBest, ScreenField::TitleBest] {
+            assert_eq!(
+                field_text(best, &medium, true).as_deref(),
+                Some("Medium best: 640")
+            );
+        }
+    }
+
+    #[test]
+    fn without_storage_the_picker_still_works_and_no_best_shows() {
+        let mut app = laid_out_app(960, 540, false, PlayerSettings::default());
+        app.insert_resource(StorageStatus { available: false });
+        app.world_mut()
+            .resource_mut::<LocalBest>()
+            .submit(Difficulty::Starter, LocalRecord::new(1, 0, 10.0).unwrap());
+        for expected in ["Medium", "Starter"] {
+            app.world_mut()
+                .write_message(crate::presentation::ui::UiActionRequested(
+                    UiAction::StepSetting(SettingRow::Difficulty, Step::Next),
+                ));
+            settle(&mut app);
+            let texts = shown_texts(&mut app);
+            assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+            assert!(!texts.iter().any(|text| text.contains("best")), "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn the_pickers_arrows_stay_put_as_the_mode_changes() {
+        for (width, height, touch) in SCREENS {
+            let mut app = laid_out_app(width, height, touch, PlayerSettings::default());
+            let arrows = Difficulty::ALL.map(|difficulty| {
+                app.world_mut().resource_mut::<PlayerSettings>().difficulty = difficulty;
+                settle(&mut app);
+                let world = app.world_mut();
+                let mut buttons = world.query::<(&UiButton, &ComputedNode, &UiGlobalTransform)>();
+                let mut places: Vec<f32> = buttons
+                    .iter(world)
+                    .filter(|(button, ..)| {
+                        matches!(
+                            button.action,
+                            UiAction::StepSetting(SettingRow::Difficulty, _)
+                        )
+                    })
+                    .map(|(_, _, place)| place.translation.x)
+                    .collect();
+                places.sort_by(f32::total_cmp);
+                places
+            });
+            assert_eq!(arrows[0].len(), 2);
+            assert_eq!(arrows[0], arrows[1], "{width}x{height}");
+        }
     }
 }

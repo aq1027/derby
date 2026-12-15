@@ -324,7 +324,14 @@ mod tests {
         load.update(HOLD, RoundState::PitchInFlight, 260);
         assert_eq!(load.take_for_swing(260), Some(200));
         assert_eq!(load.started_step(), None);
-        assert_eq!(LoadState::at(260, Some(200)), LoadState::Perfect);
+        assert_eq!(
+            LoadState::at(
+                260,
+                Some(200),
+                crate::game::pitching::Difficulty::Starter.load_parts()
+            ),
+            LoadState::Perfect
+        );
     }
 
     #[test]
@@ -333,7 +340,14 @@ mod tests {
         load.update(PRESS, RoundState::PitchInFlight, 300);
         let started = load.take_for_swing(300);
         assert_eq!(started, Some(300));
-        assert_eq!(LoadState::at(300, started), LoadState::None);
+        assert_eq!(
+            LoadState::at(
+                300,
+                started,
+                crate::game::pitching::Difficulty::Starter.load_parts()
+            ),
+            LoadState::None
+        );
     }
 
     // --- Spec 006 US1: touch swings (T011) --------------------------------------------------
@@ -508,7 +522,7 @@ mod tests {
     // --- Spec 006 US4: mixed input on a touchscreen laptop (T024) ---------------------------
 
     use crate::app::PresentationSnapshot;
-    use crate::game::hitting::{LOAD_PERFECT_FROM_STEPS, LoadTiming};
+    use crate::game::hitting::LoadTiming;
 
     fn press_key(app: &mut App, key: KeyCode) {
         app.world_mut()
@@ -597,7 +611,12 @@ mod tests {
         let touch_from = step(&app);
         test_input::start(&mut app, 2, LOAD_HALF);
         app.update();
-        run_fixed_steps(&mut app, LOAD_PERFECT_FROM_STEPS);
+        run_fixed_steps(
+            &mut app,
+            crate::game::pitching::Difficulty::Starter
+                .load_parts()
+                .perfect_from(),
+        );
         let touch_swing_at = step(&app);
         tap(&mut app, 3, SWING_HALF);
         test_input::end(&mut app, 2, LOAD_HALF);
@@ -693,8 +712,19 @@ mod tests {
         // the pitch window.
         for (held, lead) in [
             (10, 0),
-            (LOAD_PERFECT_FROM_STEPS, 0),
-            (LOAD_PERFECT_FROM_STEPS + 50, 72),
+            (
+                crate::game::pitching::Difficulty::Starter
+                    .load_parts()
+                    .perfect_from(),
+                0,
+            ),
+            (
+                crate::game::pitching::Difficulty::Starter
+                    .load_parts()
+                    .perfect_from()
+                    + 50,
+                72,
+            ),
         ] {
             let mut app = touch_app();
             let shift_from = load_and_swing(&mut app, false, held, lead);

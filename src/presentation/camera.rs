@@ -344,6 +344,7 @@ mod tests {
         assert_eq!(
             camera_tracking_offset(BallPresentation::Pitch {
                 position: PITCH_CONTACT_POSITION,
+                spin: Quat::IDENTITY,
             }),
             Vec3::ZERO
         );
@@ -508,6 +509,7 @@ mod tests {
             BallPresentation::Waiting,
             BallPresentation::Pitch {
                 position: PITCH_RELEASE_POSITION,
+                spin: Quat::IDENTITY,
             },
             BallPresentation::Flight {
                 offset_feet: path[path.len() / 2] - CONTACT_ORIGIN_FEET,
@@ -542,6 +544,7 @@ mod tests {
                 CameraView::Plate,
                 BallPresentation::Pitch {
                     position: PITCH_CONTACT_POSITION,
+                    spin: Quat::IDENTITY,
                 },
                 PlateViewInputs::default(),
                 aspect,

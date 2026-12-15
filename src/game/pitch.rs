@@ -29,6 +29,9 @@ const _: () = assert!(
 pub const CONTACT_WINDOW_STEPS: u64 = 15;
 /// Rule steps after the ideal step until a pitch is let go (spec 008 research R8).
 pub const LET_GO_STEPS: u64 = 30;
+/// The lowest a pitched ball's center gets, in scene units: one that falls farther after the plate
+/// skids into the mitt (spec 008 research R2).
+pub const PITCH_HEIGHT_MIN: f32 = 0.12;
 
 const STEPS_PER_SECOND: f32 = 120.0;
 
@@ -38,7 +41,10 @@ pub struct Pitch {
     id: u64,
     plan: PitchPlan,
     mph: u32,
+    /// The ball's path without its bend: the whole path of a pitch that does not break.
     velocity: Vec3,
+    /// How far the ball breaks off a straight line by the time it is at the plate.
+    bend: Vec3,
     elapsed_steps: u64,
     plate_step: u64,
     ideal_contact_step: u64,
@@ -59,6 +65,7 @@ impl Pitch {
             plan,
             mph: (difficulty.fastball_mph() as f32 * ratio).round() as u32,
             velocity: (plan.location.target() - PITCH_RELEASE_POSITION) / seconds_to_plate,
+            bend: plan.kind.bend(),
             elapsed_steps: 0,
             plate_step,
             ideal_contact_step,
@@ -121,8 +128,17 @@ impl Pitch {
         self.position_after(fixed_step as f32 / STEPS_PER_SECOND)
     }
 
+    /// The straight line to the target, plus the bend: none at the release or at the plate, and
+    /// growing with the square of the time, so most of it shows late (spec 008 research R2).
     fn position_after(&self, seconds: f32) -> Vec3 {
-        PITCH_RELEASE_POSITION + self.velocity * seconds
+        let mut position = PITCH_RELEASE_POSITION + self.velocity * seconds;
+        // Skipped for a straight pitch, which keeps its path from before spec 008 bit for bit.
+        if self.bend != Vec3::ZERO {
+            let share = seconds * STEPS_PER_SECOND / self.plate_step as f32;
+            position += self.bend * (share * share - share);
+        }
+        position.y = position.y.max(PITCH_HEIGHT_MIN);
+        position
     }
 
     /// Where the ball crosses the plate.
@@ -130,9 +146,20 @@ impl Pitch {
         self.plan.location.target()
     }
 
+    /// Seconds from the release until the ball reaches the catcher's glove. No pitch bends toward or
+    /// away from the plate.
+    fn seconds_to_glove(&self) -> f32 {
+        (CATCHER_GLOVE_DEPTH - PITCH_RELEASE_POSITION.z) / self.velocity.z
+    }
+
+    /// The last whole step before the ball reaches the catcher's glove.
+    pub fn glove_step(&self) -> u64 {
+        (self.seconds_to_glove() * STEPS_PER_SECOND) as u64
+    }
+
     /// Where the ball reaches the catcher's glove.
     pub fn glove_point(&self) -> Vec3 {
-        self.position_after((CATCHER_GLOVE_DEPTH - PITCH_RELEASE_POSITION.z) / self.velocity.z)
+        self.position_after(self.seconds_to_glove())
     }
 
     pub fn advance(&mut self) {
@@ -279,6 +306,118 @@ mod tests {
             assert!(pitch.let_go_step() > *window.end(), "{context}");
         }
         assert_eq!(starter(0.0, 0.0).valid_window(), 57..=87);
+    }
+
+    // --- Spec 008 T033: every pitch type's path (FR-011, FR-018a) ---
+
+    fn medium(kind: PitchType, u: f32, v: f32) -> Pitch {
+        let plan = PitchPlan {
+            kind,
+            location: Location::new(u, v).expect("finite"),
+        };
+        Pitch::new(1, Difficulty::Medium, plan)
+    }
+
+    /// Degrees between the directions two pitches leave the hand in.
+    fn angle_between_releases(a: &Pitch, b: &Pitch) -> f32 {
+        let leaving = |pitch: &Pitch| pitch.position_at(1) - PITCH_RELEASE_POSITION;
+        leaving(a).angle_between(leaving(b)).to_degrees()
+    }
+
+    #[test]
+    fn every_type_takes_its_own_time_and_shows_its_own_speed() {
+        // (type, Medium's steps to the plate, the mph shown)
+        for (kind, steps, mph) in [
+            (PitchType::FourSeam, 60, 91),
+            (PitchType::TwoSeam, 62, 88),
+            (PitchType::Slider, 68, 80),
+            (PitchType::Changeup, 71, 76),
+            (PitchType::Curveball, 77, 71),
+        ] {
+            let pitch = medium(kind, 0.0, 0.0);
+            assert_eq!(pitch.plate_step(), steps, "{kind:?}");
+            assert_eq!(pitch.mph(), mph, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_type_arrives_at_its_target_and_stays_above_the_ground() {
+        for kind in PitchType::ALL {
+            for (u, v) in zone_grid() {
+                let pitch = medium(kind, u, v);
+                let context = format!("{kind:?} ({u}, {v})");
+                assert_eq!(pitch.position_at(0), PITCH_RELEASE_POSITION, "{context}");
+                let at_plate = pitch.position_at(pitch.plate_step());
+                assert!(at_plate.distance(pitch.crossing()) < 1e-5, "{context}");
+                for step in 0..=pitch.let_go_step() {
+                    let ball = pitch.position_at(step);
+                    assert!(ball.y >= 0.12, "{context}, step {step}: {ball}");
+                    assert!(ball.is_finite(), "{context}, step {step}");
+                }
+                let glove = pitch.glove_point();
+                assert!((glove.z - CATCHER_GLOVE_DEPTH).abs() < 1e-5, "{context}");
+                assert!(glove.y >= 0.12, "{context}: {glove}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_type_bends_its_own_way_off_a_straight_line() {
+        for (kind, across, down) in [
+            (PitchType::FourSeam, 0.0, 0.0),
+            (PitchType::TwoSeam, 0.35, 0.15),
+            (PitchType::Slider, -0.60, 0.30),
+            (PitchType::Changeup, 0.15, 0.60),
+            (PitchType::Curveball, 0.0, 2.00),
+        ] {
+            let pitch = medium(kind, 0.0, 0.0);
+            let plate = pitch.plate_step() as f32;
+            // The release direction carried on: the break is what is left at the plate.
+            let carried = pitch.position_at(0).lerp(pitch.position_at(1), plate);
+            let broke = pitch.crossing() - carried;
+            // One step in has already bent by 1 / plate of it.
+            let share = 1.0 - 1.0 / plate;
+            assert!((broke.x - across * share).abs() < 0.01, "{kind:?}: {broke}");
+            assert!((broke.y + down * share).abs() < 0.01, "{kind:?}: {broke}");
+        }
+    }
+
+    #[test]
+    fn the_curveball_rises_first_and_the_changeup_leaves_like_a_fastball() {
+        for (u, v) in zone_grid() {
+            let fastball = medium(PitchType::FourSeam, u, v);
+            let changeup = medium(PitchType::Changeup, u, v);
+            let angle = angle_between_releases(&fastball, &changeup);
+            assert!(angle < 3.5, "({u}, {v}): {angle}");
+        }
+        let curveball = medium(PitchType::Curveball, 0.0, 0.0);
+        let top = (0..=curveball.plate_step())
+            .map(|step| curveball.position_at(step).y)
+            .fold(f32::MIN, f32::max);
+        let rise = top - PITCH_RELEASE_POSITION.y;
+        assert!((0.1..0.3).contains(&rise), "rises {rise} first");
+        let angle = angle_between_releases(&curveball, &medium(PitchType::FourSeam, 0.0, 0.0));
+        assert!((8.0..12.0).contains(&angle), "a loopy {angle} degrees");
+    }
+
+    #[test]
+    fn every_medium_window_closes_before_the_glove_and_keeps_the_good_contact_band() {
+        for kind in PitchType::ALL {
+            for (u, v) in zone_grid() {
+                let pitch = medium(kind, u, v);
+                let (window, ideal) = (pitch.valid_window(), pitch.ideal_contact_step());
+                let context = format!("{kind:?} ({u}, {v}): {window:?}");
+                let shift = ideal as i64 - pitch.plate_step() as i64;
+                assert!(shift.abs() <= 4, "{context}");
+                assert_eq!(*window.start(), ideal - 15, "{context}");
+                assert!(*window.end() >= ideal + 6, "{context}");
+                assert!(*window.end() <= ideal + 15, "{context}");
+                assert!(
+                    pitch.position_at(*window.end()).z > CATCHER_GLOVE_DEPTH,
+                    "{context}"
+                );
+            }
+        }
     }
 
     /// Spec 008 T003: the one pitch of specs 001 to 007, recorded before any spec 008 rule

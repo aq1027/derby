@@ -571,7 +571,7 @@ pub fn drawn_ball_position(
 ) -> Option<Vec3> {
     match (ball, held) {
         (BallPresentation::Waiting, Some((pitcher_ball, _))) => Some(pitcher_ball),
-        (BallPresentation::Pitch { position }, held) if is_caught(position) => match view {
+        (BallPresentation::Pitch { position, .. }, held) if is_caught(position) => match view {
             CameraView::Side => Some(held.map_or(position, |(_, catcher_ball)| catcher_ball)),
             CameraView::Plate => {
                 passed.and_then(|(pitch, since)| plate_view_unhit_ball(&pitch, since))
@@ -605,7 +605,7 @@ pub fn is_caught(position: Vec3) -> bool {
 pub fn ball_scene_position(ball: BallPresentation) -> Vec3 {
     match ball {
         BallPresentation::Waiting => PITCH_RELEASE_POSITION,
-        BallPresentation::Pitch { position } => position,
+        BallPresentation::Pitch { position, .. } => position,
         BallPresentation::Flight { offset_feet } => flight_scene_position(offset_feet),
     }
 }
@@ -986,7 +986,10 @@ mod tests {
         );
         let pitched = Vec3::new(0.0, 1.5, 9.0);
         assert_eq!(
-            ball_scene_position(BallPresentation::Pitch { position: pitched }),
+            ball_scene_position(BallPresentation::Pitch {
+                position: pitched,
+                spin: Quat::IDENTITY
+            }),
             pitched
         );
         assert_eq!(flight_scene_position(Vec3::ZERO), PITCH_CONTACT_POSITION);
@@ -1225,7 +1228,7 @@ mod tests {
         }
         let mut caught_frames = 0;
         while state(&app) == RoundState::Result {
-            if let BallPresentation::Pitch { position } =
+            if let BallPresentation::Pitch { position, .. } =
                 *app.world().resource::<BallPresentation>()
                 && is_caught(position)
             {
@@ -1320,6 +1323,7 @@ mod tests {
         assert!(held_position.x < -0.1);
         let caught = BallPresentation::Pitch {
             position: held_position,
+            spin: Quat::IDENTITY,
         };
         let pitcher_ball = Vec3::new(0.0, 1.5, 11.0);
         let catcher_ball = Vec3::new(0.05, 0.85, -2.8);
@@ -1362,6 +1366,7 @@ mod tests {
             );
             let coming = BallPresentation::Pitch {
                 position: PITCH_RELEASE_POSITION,
+                spin: Quat::IDENTITY,
             };
             assert_eq!(
                 drawn_ball_position(coming, view, held, None),

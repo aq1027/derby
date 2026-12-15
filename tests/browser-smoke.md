@@ -704,3 +704,21 @@ Findings on the phone layout, both cosmetic:
 - **Left for a later spec**, with spec 006's accepted exception (the interface is too big for a phone):
   during the first pitch the controls reminder covers the left border of the load meter in Ballpark,
   Broadcast, and Minimal. The meter's segments stay clear.
+
+## Spec 008 Starter and Medium (T032, T054) - accepted by the owner
+
+Recorded 2026-12-15, for User Story 1 (commit `dcf3a00`) and User Story 2 (not yet committed when played). Quickstart
+steps 1 to 10 in `specs/008-pitch-variety/quickstart.md`.
+
+The project owner played both modes and reported that it is "looking great", with no complaints or critique. The result
+was given as a whole, not step by step, and no tuning was asked for.
+
+Not given, so not claimed here:
+
+- Browser, device, viewport and input, and whether a real phone was used.
+- How many of 10 Medium pitches could be named before the name showed (SC-010).
+- Whether the review was read on a phone-sized screen without the wait feeling slow (SC-010a).
+
+**Phone-sized screens**: checked by Claude only, on an emulated Pixel 7 on its side (863x360) in Chromium: the title
+picker, the zone box and the review of a pitch let go showed with no overlap and no console errors. One flaw is left
+alone: at the Large interface size in Broadcast, a hit's result banner covers the edge of the home run count.

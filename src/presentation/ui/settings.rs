@@ -37,9 +37,13 @@ pub enum SettingRow {
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
     TouchZones,
+    /// The next round's mode. Picked on the title, so it is not a row of the Settings panel
+    /// (spec 008 contracts/round-and-modes.md `Title picker`).
+    Difficulty,
 }
 
 impl SettingRow {
+    /// The panel's rows, in focus order.
     pub const ALL: [SettingRow; 8] = [
         SettingRow::Theme,
         SettingRow::Volume,
@@ -95,6 +99,7 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         // Two values, so either direction flips it.
         SettingRow::Camera => settings.camera_view = settings.camera_view.next(),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
+        SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
     }
 }
@@ -109,7 +114,8 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::InterfaceSize
         | SettingRow::ReducedMotion
         | SettingRow::Camera
-        | SettingRow::TouchZones => {}
+        | SettingRow::TouchZones
+        | SettingRow::Difficulty => {}
     }
 }
 
@@ -124,6 +130,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
+        SettingRow::Difficulty => "Difficulty",
     }
 }
 
@@ -161,6 +168,7 @@ pub fn row_value(
         }
         SettingRow::TimingMeter => on_off(settings.timing_meter).to_owned(),
         SettingRow::TouchZones => settings.touch_zones.display_name().to_owned(),
+        SettingRow::Difficulty => settings.difficulty.name().to_owned(),
     }
 }
 
@@ -283,7 +291,7 @@ fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
     }
     cell.with_children(|control| {
         if row.is_stepper() {
-            widgets::stepper(control, row, "");
+            widgets::stepper(control, row, "", zones::SETTING_VALUE_MIN_WIDTH_PX);
         } else {
             widgets::toggle(control, row, "");
         }
@@ -609,6 +617,10 @@ pub fn apply_compact_settings(
         LineBreak::NoWrap
     };
     for (value, mut node, mut layout) in &mut values {
+        // The title's mode picker keeps its own width.
+        if !SettingRow::ALL.contains(&value.0) {
+            continue;
+        }
         if layout.linebreak != linebreak {
             layout.linebreak = linebreak;
         }
@@ -1336,12 +1348,13 @@ mod tests {
         grids[0].grid_template_columns.len()
     }
 
-    /// Each row value's line break and, for steppers, minimum width.
+    /// Each Settings row value's line break and, for steppers, minimum width.
     fn value_layouts(app: &mut App) -> Vec<(SettingRow, LineBreak, Val)> {
         let world = app.world_mut();
         world
             .query::<(&SettingValue, &TextLayout, &Node)>()
             .iter(world)
+            .filter(|(value, ..)| SettingRow::ALL.contains(&value.0))
             .map(|(value, layout, node)| (value.0, layout.linebreak, node.min_width))
             .collect()
     }

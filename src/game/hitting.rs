@@ -29,6 +29,13 @@ pub const FORCED_FOUL_SPRAY_MAX_DEG: f32 = 75.0;
 /// Degrees a pitch at the strike zone's inner edge turns the hit toward left field, and one at the
 /// outer edge toward right field (spec 008 research R4).
 pub const LOCATION_SPRAY_DEG: f32 = 16.0;
+/// Least and most share of its exit speed a ball loses off a pitch in a corner of the strike zone
+/// (spec 008 research R5).
+pub const CORNER_LOSS_MIN: f32 = 0.06;
+pub const CORNER_LOSS_MAX: f32 = 0.42;
+/// Degrees a pitch at the top of the strike zone raises the launch angle, and one at the bottom
+/// lowers it (spec 008 research R5).
+pub const HEIGHT_TILT_DEG: f32 = 3.0;
 
 // --- Exit speed (research R3, R6) ---
 
@@ -94,10 +101,35 @@ pub const PERFECT_SPEED_MAX_FRACTION: f32 = 1.0;
 
 // --- Load parts, in fixed rule steps at 120 Hz (spec 007 research R1, R2) ---
 
-/// Steps of holding the load before it is perfect (0.35 s); shorter holds are taps.
-pub const LOAD_PERFECT_FROM_STEPS: u64 = 42;
-/// Steps of holding the load before it is an overswing (0.70 s).
-pub const LOAD_OVER_FROM_STEPS: u64 = 84;
+/// When a held load changes part, in rule steps. Each mode has its own (spec 008 research R7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LoadParts {
+    perfect_from: u64,
+    over_from: u64,
+}
+
+impl LoadParts {
+    /// # Panics
+    /// Unless `0 < perfect_from < over_from`.
+    pub const fn new(perfect_from: u64, over_from: u64) -> Self {
+        assert!(0 < perfect_from && perfect_from < over_from);
+        Self {
+            perfect_from,
+            over_from,
+        }
+    }
+
+    /// Steps of holding the load before it is perfect; shorter holds are taps.
+    pub const fn perfect_from(self) -> u64 {
+        self.perfect_from
+    }
+
+    /// Steps of holding the load before it is an overswing.
+    pub const fn over_from(self) -> u64 {
+        self.over_from
+    }
+}
+
 /// Share of the full load's power gain a tap adds (exit speed x1.045 instead of x1.18).
 pub const TAP_POWER: f32 = 0.25;
 /// Steps a tap widens the ideal band by on each side (±8 instead of ±6).
@@ -343,34 +375,36 @@ pub enum LoadState {
     /// No load held, or the load went down on the swing's own step.
     #[default]
     None,
-    /// Held under `LOAD_PERFECT_FROM_STEPS`: `fraction` of the way to perfect, above 0 and
+    /// Held under `LoadParts::perfect_from`: `fraction` of the way to perfect, above 0 and
     /// below 1. Only the pose and the meter use the fraction.
     Tap {
         fraction: f32,
     },
     Perfect,
-    /// Held `LOAD_OVER_FROM_STEPS` or longer. Never fades.
+    /// Held `LoadParts::over_from` or longer. Never fades.
     Over,
 }
 
 impl LoadState {
     /// The load state for a swing at rule step `swing_step` with the load control down since
     /// `load_started_step`. A load started after the swing counts as no load.
-    pub fn at(swing_step: u64, load_started_step: Option<u64>) -> Self {
+    pub fn at(swing_step: u64, load_started_step: Option<u64>, parts: LoadParts) -> Self {
         load_started_step
             .filter(|&started| started <= swing_step)
-            .map_or(Self::None, |started| Self::from_held(swing_step - started))
+            .map_or(Self::None, |started| {
+                Self::from_held(swing_step - started, parts)
+            })
     }
 
     /// The load state after holding the control for `held` rule steps.
-    pub fn from_held(held: u64) -> Self {
+    pub fn from_held(held: u64, parts: LoadParts) -> Self {
         if held < 1 {
             Self::None
-        } else if held < LOAD_PERFECT_FROM_STEPS {
+        } else if held < parts.perfect_from {
             Self::Tap {
-                fraction: held as f32 / LOAD_PERFECT_FROM_STEPS as f32,
+                fraction: held as f32 / parts.perfect_from as f32,
             }
-        } else if held < LOAD_OVER_FROM_STEPS {
+        } else if held < parts.over_from {
             Self::Perfect
         } else {
             Self::Over
@@ -552,6 +586,18 @@ pub fn location_spray_deg(contact: &Contact, location: Location) -> f32 {
     }
 }
 
+/// Share of its exit speed a ball keeps off a pitch at `location`: all of it over the middle and at
+/// Starter's spots, and less toward a corner, by `draw` (uniform), so corners are not all or nothing.
+pub fn corner_speed(location: Location, draw: f32) -> f32 {
+    let loss = CORNER_LOSS_MIN + (CORNER_LOSS_MAX - CORNER_LOSS_MIN) * draw;
+    1.0 - location.corner() * loss
+}
+
+/// Degrees the pitch's height adds to the launch angle: up off a high pitch and down off a low one.
+pub fn height_tilt_deg(location: Location) -> f32 {
+    HEIGHT_TILT_DEG * location.v().clamp(-1.0, 1.0)
+}
+
 // --- Exit speed, launch angle, and spin (research R3, R5) ---
 
 /// Exit speed in feet per second for a contact: from `V_FLOOR` at power 0 to `V_TOP` at power 1
@@ -655,8 +701,15 @@ pub fn crush_launch_deg(rng: &mut HitRng) -> f32 {
 /// spec 008 contracts/pitch-model.md `Flow`). Draws in a fixed order so
 /// a pitch's stream always gives the same launch: spray, speed, angle, spin. An overswing first
 /// rolls for a crush, at any timing, so the other kinds keep today's draws (research R5). A
-/// crush keeps the ordinary spray, so it can still go foul or be caught.
-pub fn launch(contact: &Contact, load: LoadState, location: Location, rng: &mut HitRng) -> Launch {
+/// crush keeps the ordinary spray, so it can still go foul or be caught. What the location changes
+/// takes one draw from its own stream, `spot_rng`.
+pub fn launch(
+    contact: &Contact,
+    load: LoadState,
+    location: Location,
+    rng: &mut HitRng,
+    spot_rng: &mut HitRng,
+) -> Launch {
     let crush = load == LoadState::Over && is_crush(contact, rng.uniform());
     let spray = spray_deg(contact, rng) + location_spray_deg(contact, location);
     let (speed, angle) = if crush {
@@ -666,7 +719,8 @@ pub fn launch(contact: &Contact, load: LoadState, location: Location, rng: &mut 
         let speed = exit_speed(contact, load, rng);
         (speed, launch_deg(contact, load, rng))
     };
-    let angle = angle.clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
+    let speed = speed * corner_speed(location, spot_rng.uniform());
+    let angle = (angle + height_tilt_deg(location)).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
     let (backspin, sidespin) = spin_rpm(angle, spray, rng);
     let sweet_spot = is_sweet_spot(contact, load);
     Launch::new(spray, angle, speed, backspin, sidespin, sweet_spot, crush)
@@ -970,8 +1024,11 @@ mod tests {
 
     // --- Spec 008 T016: the location turns the hit (FR-008, FR-009) ---
 
+    use crate::game::hitting::LoadParts;
     use crate::game::pitch::Pitch;
-    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, spot_rng};
+
+    const STARTER: LoadParts = Difficulty::Starter.load_parts();
 
     /// A Starter fastball at middle height, `u` across the zone.
     fn fastball(u: f32) -> Pitch {
@@ -988,13 +1045,21 @@ mod tests {
         load: LoadState,
         offsets: std::ops::RangeInclusive<i64>,
     ) -> Vec<SwingResult> {
-        let pitch = fastball(u);
+        swings_at_pitch(&fastball(u), load, offsets)
+    }
+
+    /// 10,000 swings at `pitch`, at offsets from its ideal step spread evenly over `offsets`.
+    fn swings_at_pitch(
+        pitch: &Pitch,
+        load: LoadState,
+        offsets: std::ops::RangeInclusive<i64>,
+    ) -> Vec<SwingResult> {
         let offsets: Vec<i64> = offsets.collect();
         (0..10_000_u64)
             .map(|seed| {
                 let offset = offsets[seed as usize % offsets.len()];
                 let step = pitch.ideal_contact_step().saturating_add_signed(offset);
-                SwingResult::resolve_pitch(seed % 10 + 1, step, load, &pitch, 700_000 + seed)
+                SwingResult::resolve_pitch(seed % 10 + 1, step, load, pitch, 700_000 + seed)
             })
             .collect()
     }
@@ -1028,7 +1093,7 @@ mod tests {
     fn on_time_hits_go_left_off_inner_pitches_and_right_off_outer_ones() {
         for load in [
             LoadState::None,
-            LoadState::from_held(20),
+            LoadState::from_held(20, STARTER),
             LoadState::Perfect,
         ] {
             for u in [0.5, 1.0] {
@@ -1092,7 +1157,14 @@ mod tests {
             for seed in 0..200 {
                 let result = SwingResult::resolve_pitch(1, start, LoadState::None, &pitch, seed);
                 let middle = swing(1, *WINDOW.start(), seed);
-                assert_eq!(result, middle, "u {u}, seed {seed}");
+                assert_eq!(
+                    result.launch().spray_deg(),
+                    middle.launch().spray_deg(),
+                    "u {u}, seed {seed}"
+                );
+                if u.abs() <= 0.5 {
+                    assert_eq!(result, middle, "u {u}, seed {seed}: nothing else either");
+                }
             }
         }
     }
@@ -1103,13 +1175,131 @@ mod tests {
         for seed in 0..50 {
             for step in 50..=95 {
                 for held in [0, 20, 60, 100] {
-                    let load = LoadState::from_held(held);
+                    let load = LoadState::from_held(held, STARTER);
                     assert_eq!(
                         SwingResult::resolve_pitch(3, step, load, &pitch, seed),
                         loaded_swing(3, step, load, seed),
                         "seed {seed}, step {step}, held {held}"
                     );
                 }
+            }
+        }
+    }
+
+    // --- Spec 008 T035: corners, height and the load in Medium ---
+
+    /// 10,000 swings at a Medium fastball crossing at (`u`, `v`), at offsets from its ideal step
+    /// spread evenly over `offsets`.
+    fn swings_at_spot(
+        (u, v): (f32, f32),
+        load: LoadState,
+        offsets: std::ops::RangeInclusive<i64>,
+    ) -> Vec<SwingResult> {
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(u, v).expect("finite"),
+        };
+        swings_at_pitch(&Pitch::new(1, Difficulty::Medium, plan), load, offsets)
+    }
+
+    fn homer_share(results: &[SwingResult]) -> f32 {
+        share(results, SwingResult::is_home_run)
+    }
+
+    #[test]
+    fn corners_cost_home_runs_and_the_inner_and_outer_middle_do_not() {
+        let homers = |spot| homer_share(&swings_at_spot(spot, LoadState::Perfect, 0..=0));
+        let middle = homers((0.0, 0.0));
+        assert!(middle > 0.9, "{middle}");
+        for spot in [(0.5, 0.0), (-0.5, 0.0)] {
+            let rate = homers(spot);
+            assert!(rate >= 0.8 * middle, "{spot:?}: {rate} of {middle}");
+        }
+        for spot in [(0.9, 0.9), (-0.9, 0.9), (0.9, -0.9), (-0.9, -0.9)] {
+            let rate = homers(spot);
+            assert!(rate > 0.0 && rate <= 0.5 * middle, "{spot:?}: {rate}");
+        }
+    }
+
+    #[test]
+    fn low_pitches_are_hit_lower_and_high_ones_higher() {
+        for load in [LoadState::None, tap(), LoadState::Perfect] {
+            let low = swings_at_spot((0.0, -0.9), load, -6..=6);
+            let high = swings_at_spot((0.0, 0.9), load, -6..=6);
+            let on_the_ground = |results: &[SwingResult]| {
+                share(results, |result| {
+                    matches!(
+                        result.hit_type(),
+                        Some(HitType::Grounder | HitType::LineDrive)
+                    )
+                })
+            };
+            let (low_down, high_down) = (on_the_ground(&low), on_the_ground(&high));
+            assert!(
+                low_down >= 1.2 * high_down,
+                "{load:?}: {low_down} low, {high_down} high"
+            );
+            let (low_up, high_up) = (1.0 - low_down, 1.0 - high_down);
+            assert!(
+                high_up >= 1.2 * low_up,
+                "{load:?}: {high_up} high, {low_up} low"
+            );
+            assert!(homer_share(&low) > 0.0, "{load:?}: no homer off a low one");
+            assert!(homer_share(&high) > 0.0, "{load:?}: none off a high one");
+        }
+    }
+
+    /// Every Medium pitch on a grid of the strike zone.
+    fn medium_pitches() -> impl Iterator<Item = Pitch> {
+        PitchType::ALL.into_iter().flat_map(|kind| {
+            (-4..=4).flat_map(move |u| {
+                (-4..=4).map(move |v| {
+                    let location = Location::new(u as f32 / 4.0, v as f32 / 4.0).expect("finite");
+                    Pitch::new(1, Difficulty::Medium, PitchPlan { kind, location })
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn a_load_started_near_the_release_is_perfect_for_every_medium_pitch() {
+        let parts = Difficulty::Medium.load_parts();
+        let release = 1_000;
+        for pitch in medium_pitches() {
+            let swing = release + pitch.ideal_contact_step();
+            for start in release - 12..=release + 12 {
+                assert_eq!(
+                    LoadState::at(swing, Some(start), parts),
+                    LoadState::Perfect,
+                    "{:?}, started at {}",
+                    pitch.plan(),
+                    start as i64 - release as i64
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_overswing_can_still_crush_the_fastball_in_every_mode() {
+        use crate::presentation::figures::{RELEASE_STEP, WINDUP_START_STEP};
+        let windup = RELEASE_STEP - WINDUP_START_STEP;
+        for difficulty in Difficulty::ALL {
+            for u in [-1.0, 0.0, 1.0] {
+                let location = Location::new(u, 0.0).expect("finite");
+                let plan = PitchPlan {
+                    kind: PitchType::FourSeam,
+                    location,
+                };
+                let pitch = Pitch::new(1, difficulty, plan);
+                // Started partway into the windup, not at its very first step.
+                let held = pitch.ideal_contact_step() + windup / 2;
+                let load = LoadState::from_held(held, difficulty.load_parts());
+                assert_eq!(load, LoadState::Over, "{difficulty:?}, u {u}");
+                let crushes = swings_at_pitch(&pitch, load, 0..=0)
+                    .iter()
+                    .filter(|result| result.launch().crush())
+                    .count();
+                assert!(crushes > 500, "{difficulty:?}, u {u}: {crushes}");
             }
         }
     }
@@ -1337,43 +1527,43 @@ mod tests {
 
     #[test]
     fn load_state_follows_the_held_time_at_every_boundary() {
-        assert_eq!(LoadState::from_held(0), LoadState::None);
+        assert_eq!(LoadState::from_held(0, STARTER), LoadState::None);
         assert_eq!(
-            LoadState::from_held(1),
+            LoadState::from_held(1, STARTER),
             LoadState::Tap {
                 fraction: 1.0 / 42.0
             }
         );
         assert_eq!(
-            LoadState::from_held(41),
+            LoadState::from_held(41, STARTER),
             LoadState::Tap {
                 fraction: 41.0 / 42.0
             }
         );
-        assert_eq!(LoadState::from_held(42), LoadState::Perfect);
-        assert_eq!(LoadState::from_held(83), LoadState::Perfect);
-        assert_eq!(LoadState::from_held(84), LoadState::Over);
-        assert_eq!(LoadState::from_held(10_000), LoadState::Over);
+        assert_eq!(LoadState::from_held(42, STARTER), LoadState::Perfect);
+        assert_eq!(LoadState::from_held(83, STARTER), LoadState::Perfect);
+        assert_eq!(LoadState::from_held(84, STARTER), LoadState::Over);
+        assert_eq!(LoadState::from_held(10_000, STARTER), LoadState::Over);
     }
 
     #[test]
     fn load_state_at_a_swing_uses_rule_steps_and_ignores_a_later_load() {
-        assert_eq!(LoadState::at(500, None), LoadState::None);
-        assert_eq!(LoadState::at(500, Some(500)), LoadState::None);
-        assert_eq!(LoadState::at(500, Some(501)), LoadState::None);
-        assert_eq!(LoadState::at(500, Some(450)), LoadState::Perfect);
+        assert_eq!(LoadState::at(500, None, STARTER), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(500), STARTER), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(501), STARTER), LoadState::None);
+        assert_eq!(LoadState::at(500, Some(450), STARTER), LoadState::Perfect);
         assert!(matches!(
-            LoadState::at(500, Some(480)),
+            LoadState::at(500, Some(480), STARTER),
             LoadState::Tap { .. }
         ));
-        assert_eq!(LoadState::at(500, Some(400)), LoadState::Over);
+        assert_eq!(LoadState::at(500, Some(400), STARTER), LoadState::Over);
     }
 
     #[test]
     fn load_power_band_and_timing_follow_the_state() {
-        let tap = LoadState::from_held(21);
+        let tap = LoadState::from_held(21, STARTER);
         assert_eq!(tap.power(), super::TAP_POWER);
-        assert_eq!(LoadState::from_held(1).power(), super::TAP_POWER);
+        assert_eq!(LoadState::from_held(1, STARTER).power(), super::TAP_POWER);
         assert_eq!(LoadState::Perfect.power(), 1.0);
         assert_eq!(LoadState::Over.power(), 1.0, "over never fades");
         assert_eq!(LoadState::None.power(), 0.0);
@@ -1395,17 +1585,17 @@ mod tests {
 
     /// A held time that gives a tap: 1 to 41 steps.
     fn tap_load(rng: &mut HitRng) -> LoadState {
-        LoadState::from_held(1 + (rng.uniform() * 41.0) as u64)
+        LoadState::from_held(1 + (rng.uniform() * 41.0) as u64, STARTER)
     }
 
     /// A held time that gives a perfect load: 42 to 83 steps.
     fn perfect_load(rng: &mut HitRng) -> LoadState {
-        LoadState::from_held(42 + (rng.uniform() * 42.0) as u64)
+        LoadState::from_held(42 + (rng.uniform() * 42.0) as u64, STARTER)
     }
 
     /// A held time that gives an overswing: 84 to 125 steps.
     fn over_load(rng: &mut HitRng) -> LoadState {
-        LoadState::from_held(84 + (rng.uniform() * 42.0) as u64)
+        LoadState::from_held(84 + (rng.uniform() * 42.0) as u64, STARTER)
     }
 
     /// A contact step spread evenly across the ideal band (offsets -6 to +6).
@@ -1419,10 +1609,10 @@ mod tests {
         assert!(sweet.sweet_spot());
         assert_eq!(sweet.load_timing(), LoadTiming::Perfect);
         assert!(!loaded_swing(1, 80, LoadState::Perfect, 7).sweet_spot());
-        let tap = loaded_swing(1, 75, LoadState::from_held(10), 7);
+        let tap = loaded_swing(1, 75, LoadState::from_held(10, STARTER), 7);
         assert!(!tap.sweet_spot());
         assert_eq!(tap.load_timing(), LoadTiming::Tap);
-        let over = loaded_swing(1, 75, LoadState::from_held(100), 7);
+        let over = loaded_swing(1, 75, LoadState::from_held(100, STARTER), 7);
         assert!(!over.sweet_spot());
         assert_eq!(over.load_timing(), LoadTiming::Over);
         let miss = loaded_swing(1, 99, LoadState::Perfect, 7);
@@ -1598,18 +1788,18 @@ mod tests {
             "unloaded results changed"
         );
         assert_eq!(
-            pinned_results_hash(LoadState::from_held(60)),
+            pinned_results_hash(LoadState::from_held(60, STARTER)),
             0x3ead_9f9d_bd55_1dcb,
             "full-load results changed"
         );
         // Spec 008 T001: recorded before any spec 008 rule change (FR-010).
         assert_eq!(
-            pinned_results_hash(LoadState::from_held(20)),
+            pinned_results_hash(LoadState::from_held(20, STARTER)),
             0xac7b_9c1e_01f9_ed3b,
             "tap results changed"
         );
         assert_eq!(
-            pinned_results_hash(LoadState::from_held(100)),
+            pinned_results_hash(LoadState::from_held(100, STARTER)),
             0x7c4e_3dc1_5c20_ae83,
             "overswing results changed"
         );
@@ -1627,7 +1817,7 @@ mod tests {
     const SAMPLE: u64 = 10_000;
 
     fn tap() -> LoadState {
-        LoadState::from_held(21)
+        LoadState::from_held(21, STARTER)
     }
 
     /// The four load kinds, in the order None, Tap, Perfect, Over.
@@ -1690,14 +1880,17 @@ mod tests {
         use crate::app::PITCH_IDEAL_CONTACT_STEP;
         let release = 1_000;
         let on_time = release + PITCH_IDEAL_CONTACT_STEP;
-        assert_eq!(LoadState::at(on_time, Some(release)), LoadState::Perfect);
         assert_eq!(
-            LoadState::at(on_time, Some(release + 30)),
+            LoadState::at(on_time, Some(release), STARTER),
+            LoadState::Perfect
+        );
+        assert_eq!(
+            LoadState::at(on_time, Some(release + 30), STARTER),
             LoadState::Perfect,
             "the load can wait a quarter second"
         );
         assert_eq!(
-            LoadState::at(on_time, Some(release - 13)),
+            LoadState::at(on_time, Some(release - 13), STARTER),
             LoadState::Over,
             "loading in the windup overswings"
         );
@@ -1757,7 +1950,13 @@ mod tests {
                 let mut rng = HitRng::for_pitch(seed, 4);
                 let mut after_roll = rng.clone();
                 after_roll.uniform();
-                let launched = launch(&contact, LoadState::Over, Location::MIDDLE, &mut rng);
+                let launched = launch(
+                    &contact,
+                    LoadState::Over,
+                    Location::MIDDLE,
+                    &mut rng,
+                    &mut spot_rng(seed, 1),
+                );
                 if !launched.crush() {
                     assert_eq!(
                         launched.spray_deg(),
@@ -1969,7 +2168,7 @@ mod tests {
         println!("ideal band by load: home runs, grounders+pop-ups, mean distance");
         for held in [0u64, 10, 21, 32, 41, 42, 60, 83, 84, 100, 126] {
             let n = 1_300u64;
-            let load = LoadState::from_held(held);
+            let load = LoadState::from_held(held, STARTER);
             let (mut hr, mut low_high, mut distance) = (0, 0, 0.0);
             for seed in 0..n {
                 let result = loaded_swing(seed % 10 + 1, ideal_step(seed), load, 960_000 + seed);

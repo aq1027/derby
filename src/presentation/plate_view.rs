@@ -560,10 +560,12 @@ pub(crate) mod test_view {
 mod tests {
     use bevy::prelude::*;
 
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+
     use super::test_view::{BALL_RADIUS, PITCH_SHOT_VIEWPORTS, ScreenView};
     use super::{PITCH_EYE, PITCH_FOV_DEG, PITCH_LOOK_AT, PlateViewPose, REFERENCE_ASPECT};
     use crate::app::{PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch};
-    use crate::game::hitting::LOAD_OVER_FROM_STEPS;
     use crate::presentation::figures::{
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
@@ -585,8 +587,8 @@ mod tests {
     fn batter_poses_through_the_swing() -> Vec<Pose> {
         let pitch = new_pitch(0);
         let mut poses = vec![batter_stance()];
-        for held in 0..=LOAD_OVER_FROM_STEPS + 12 {
-            poses.push(batter_load_pose(held));
+        for held in 0..=Difficulty::Starter.load_parts().over_from() + 12 {
+            poses.push(batter_load_pose(held, Difficulty::Starter.load_parts()));
         }
         for step in PITCH_WINDOW_START..=PITCH_WINDOW_END {
             let contact = batter_contact_pose(pitch.position_at(meet_contact_step(&pitch, step)));
@@ -599,17 +601,25 @@ mod tests {
 
     /// Rough solid parts of a posed batter, as capsules (start, end, radius), bat included.
     fn batter_capsules(pose: &Pose) -> Vec<(Vec3, Vec3, f32)> {
-        let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
+        let anchor = FigureKind::Batter.anchor();
+        let joints = forward_kinematics(anchor, pose);
+        let mut capsules = body_capsules(anchor, pose);
+        capsules.push((
+            bat_point(&joints, 0.0),
+            bat_point(&joints, BAT_LENGTH),
+            0.08,
+        ));
+        capsules
+    }
+
+    /// The same for any figure's body.
+    fn body_capsules(anchor: Transform, pose: &Pose) -> Vec<(Vec3, Vec3, f32)> {
+        let joints = forward_kinematics(anchor, pose);
         let at = |joint: Joint| joints[joint.index()].translation;
         let head = joints[Joint::Neck.index()].transform_point(HEAD_CENTER);
         let mut capsules = vec![
             (at(Joint::Pelvis), at(Joint::Neck), 0.25),
             (head, head, 0.2),
-            (
-                bat_point(&joints, 0.0),
-                bat_point(&joints, BAT_LENGTH),
-                0.08,
-            ),
         ];
         for side in Side::BOTH {
             capsules.push((at(side.shoulder()), at(side.elbow()), 0.11));
@@ -691,8 +701,8 @@ mod tests {
         let pitch = new_pitch(0);
         let deepest = pitch.position_at(PITCH_WINDOW_END);
         let mut blockers = vec![batter_stance()];
-        for held in 0..=LOAD_OVER_FROM_STEPS + 12 {
-            blockers.push(batter_load_pose(held));
+        for held in 0..=Difficulty::Starter.load_parts().over_from() + 12 {
+            blockers.push(batter_load_pose(held, Difficulty::Starter.load_parts()));
         }
         let blockers: Vec<_> = blockers.iter().map(batter_capsules).collect();
 
@@ -721,6 +731,74 @@ mod tests {
             let release = view.drawn_height(pitch.position_at(0), BALL_RADIUS);
             let late = view.drawn_height(deepest, BALL_RADIUS);
             assert!(late >= release * 1.5, "{viewport}: {release} to {late}");
+        }
+    }
+
+    /// Spec 008 T037 (contracts/pitch-view.md `Checks`): every type over the zone, from the release
+    /// until it crosses the plate, at 16:9, 4:3 and a phone's shape.
+    #[test]
+    fn every_pitch_is_seen_the_whole_way_to_the_plate() {
+        let phone = [Vec2::new(844.0, 390.0), Vec2::new(740.0, 360.0)];
+        // Off the hand, which holds the ball at the release itself.
+        let off_the_hand = 4;
+        let pitcher: Vec<_> = (0..=PITCHER_FOLLOW_THROUGH_STEPS)
+            .map(|since| {
+                let pose = pitcher_pose((RELEASE_STEP + since) as f32);
+                body_capsules(pitcher_anchor(), &pose)
+            })
+            .collect();
+        let spots = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            let batter: Vec<_> = (0..=parts.over_from() + 12)
+                .step_by(6)
+                .map(|held| batter_capsules(&batter_load_pose(held, parts)))
+                .collect();
+            let kinds: &[PitchType] = match difficulty {
+                Difficulty::Starter => &[PitchType::FourSeam],
+                Difficulty::Medium => &PitchType::ALL,
+            };
+            for &kind in kinds {
+                for (across, up) in spots.iter().flat_map(|u| spots.map(|v| (*u, v))) {
+                    let location = Location::new(across, up).expect("finite");
+                    let pitch = Pitch::new(0, difficulty, PitchPlan { kind, location });
+                    for step in 0..=pitch.plate_step() {
+                        let ball = pitch.position_at(step);
+                        let context = format!("{difficulty:?} {kind:?} {across},{up} step {step}");
+                        for viewport in PITCH_SHOT_VIEWPORTS.into_iter().chain(phone) {
+                            let view = pitch_shot_view(viewport);
+                            let at = view.screen(ball).expect("in front of the eye");
+                            assert!(view.in_view(ball), "{viewport} {context}: {at}");
+                            let radius = view.drawn_height(ball, BALL_RADIUS) * 0.5;
+                            // The top edge of a high curveball's hump is 1.1% of the screen into
+                            // the callout zone, which is empty until the swing.
+                            assert!(
+                                at.y - radius > zones::CALLOUT_BOTTOM / 100.0 - 0.015
+                                    && at.y + radius < zones::METER_TOP / 100.0,
+                                "{viewport} {context}: in the callout or meter zone, {at}"
+                            );
+                        }
+                        // What hides the ball depends only on where the eye is.
+                        for capsules in &batter {
+                            for &(start, end, radius) in capsules {
+                                assert!(
+                                    segment_distance(PITCH_EYE, ball, start, end) > radius,
+                                    "{context}: behind the batter"
+                                );
+                            }
+                        }
+                        if step >= off_the_hand {
+                            let pose = (step as usize).min(pitcher.len() - 1);
+                            for &(start, end, radius) in &pitcher[pose] {
+                                assert!(
+                                    segment_distance(PITCH_EYE, ball, start, end) > radius,
+                                    "{context}: behind the pitcher"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

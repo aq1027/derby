@@ -337,9 +337,6 @@ pub mod zones {
     /// Segments in the load gauge's track: four each for the tap, perfect and over parts
     /// (spec 007 contracts/load-feedback.md `Load meter`).
     pub const LOAD_GAUGE_SEGMENTS: usize = 12;
-    /// Rule steps of hold the gauge's track covers, one segment per 10.5 steps, so each part
-    /// starts on its first segment (data-model.md `Load meter reading`).
-    pub const LOAD_METER_SPAN_STEPS: u64 = 126;
     /// How far past a track edge an outside-window marker is pinned, as a share of the track.
     pub const METER_OUTSIDE_OFFSET: f32 = 6.0;
     /// Half the track, where a marker centers itself and the midline of the track.
@@ -355,6 +352,8 @@ pub mod zones {
     pub const RESULTS_COLUMNS: [f32; 7] = [6.0, 14.0, 16.0, 18.0, 12.0, 18.0, 16.0];
     /// Room for the longest stepper value ("Ballpark Scoreboard") so arrows never jump.
     pub const SETTING_VALUE_MIN_WIDTH_PX: f32 = 210.0;
+    /// Width held for the mode's name in the title's picker.
+    pub const MODE_VALUE_MIN_WIDTH_PX: f32 = 110.0;
 }
 
 /// `UiScale` reference height and limits (research R7).

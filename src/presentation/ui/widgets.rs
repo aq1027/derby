@@ -362,11 +362,13 @@ const STEP_PREVIOUS_GLYPH: &str = "<";
 const STEP_NEXT_GLYPH: &str = ">";
 
 /// `< value >`: two control buttons around a value label. The whole stepper is one focus stop:
-/// Left/Right step it, and Enter or Space step it forward.
+/// Left/Right step it, and Enter or Space step it forward. `min_width_px` holds the longest value,
+/// so the arrows stay put as it changes.
 pub fn stepper<'a>(
     parent: &'a mut ChildSpawnerCommands,
     row: SettingRow,
     value: impl Into<String>,
+    min_width_px: f32,
 ) -> EntityCommands<'a> {
     let value = value.into();
     let mut container = panel(
@@ -395,9 +397,10 @@ pub fn stepper<'a>(
         );
         controls.spawn((
             Text::new(value),
-            TextLayout::new(Justify::Center, LineBreak::NoWrap),
+            // Text that may not wrap is laid out at its own width, so it would not be centered.
+            TextLayout::new(Justify::Center, LineBreak::WordBoundary),
             Node {
-                min_width: Val::Px(zones::SETTING_VALUE_MIN_WIDTH_PX),
+                min_width: Val::Px(min_width_px),
                 // Fills a stretched stepper so the arrows sit at its edges.
                 flex_grow: 1.0,
                 ..default()
@@ -539,7 +542,7 @@ mod tests {
             .with_children(|parent| {
                 primary_button(parent, "Start", UiAction::Start);
                 secondary_button(parent, "Title", UiAction::Title);
-                stepper(parent, SettingRow::Theme, "Ballpark Scoreboard");
+                stepper(parent, SettingRow::Theme, "Ballpark Scoreboard", 210.0);
                 toggle(parent, SettingRow::CameraShake, "On");
             });
         world.flush();
@@ -581,7 +584,7 @@ mod tests {
             .spawn(Node::default())
             .with_children(|parent| {
                 stops.push(primary_button(parent, "Start", UiAction::Start).id());
-                stops.push(stepper(parent, SettingRow::Volume, "50%").id());
+                stops.push(stepper(parent, SettingRow::Volume, "50%", 210.0).id());
                 stops.push(toggle(parent, SettingRow::TimingMeter, "On").id());
             });
         world.flush();

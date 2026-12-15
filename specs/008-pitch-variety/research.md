@@ -143,6 +143,8 @@ a crush.
 The meter keeps its 12 segments, four for each part, and fills each part evenly over that part's time. Starter's
 meter is exactly today's.
 
+**Built in T050**: The over part has no end of its own, so it fills at the perfect part's rate.
+
 **Rationale**: FR-015 wants a load started within 12 steps of the release to be perfect on every pitch. The
 shortest hold is Hard's inner fastball (54 − 4 − 12 = 38) and the longest is Medium's outer curveball
 (77 + 4 + 12 = 93). Today's 42 to 84 fails both. An overswing on Hard's fastball now means starting at least 42
@@ -260,6 +262,10 @@ A mesh needs no image asset and stays sharp at any size.
 
 **Alternatives considered**: A texture on the ball. It adds an asset and needs image support the build leaves out.
 
+**Built in T047**: The laces are a ribbon along a tennis-ball curve, 0.24 of the ball's radius wide and 2% off its
+middle. Turned as a four-seam, the seam passes four times a turn. Every other pitch turns the same ball about its
+own axis. A hit ball keeps the turn it was met with.
+
 ## R13. The strike zone box and the pitch review (FR-012a, FR-014, FR-014a)
 
 **Decision**: Scene shapes at the plate, not interface panels, so they line up with the ball from any window size:
@@ -278,6 +284,14 @@ follow it.
 
 **Built in T030**: The strips are 0.02 wide, white, at 85% opacity while fully shown. The box's outside edges are the
 zone's.
+
+**Built in T048 and T050**: The ring and the path line are yellow, so they stand apart from the white box by color as
+well as shape. The side view has no perspective, so its path line has one width (0.06). On short screens the pitch line
+sits beside the swing's detail, not under it: stacked, the Large callout reached the ring at the top of the zone on a
+phone 360 px high.
+
+**Found in T037**: The top edge of a high curveball's hump is 1.1% of the screen's height into the callout zone. The zone
+is empty until the swing, so only an early swing can draw a callout near it. No tuning was done.
 
 ## R14. Picking a mode, and best scores (FR-023 to FR-026)
 
@@ -300,4 +314,5 @@ focus stops. One record holding all three scores needs a migration.
 The release `.wasm` is 9,389,909 bytes. The budget is 2% growth (187,798 bytes). New work each frame is a few
 transforms. One small mesh is rebuilt per pitch. No crates, features, images or sounds are added.
 
-After User Story 1 it is 9,399,917 bytes, 10,008 more than the baseline.
+After User Story 1 it is 9,399,917 bytes, 10,008 more than the baseline. After User Story 2 it is 9,415,169 bytes,
+25,260 more. User Story 2 needed no change to the data model's tuning constants.

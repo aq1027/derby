@@ -6,7 +6,7 @@ use super::Feet;
 use super::ball_flight::{Flight, simulate_flight};
 use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadState, LoadTiming};
 use super::pitch::Pitch;
-use super::pitching::Location;
+use super::pitching::{Location, spot_rng};
 use super::scoring::calculate_points;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +193,11 @@ impl SwingResult {
         };
 
         let mut rng = HitRng::for_pitch(seed, swing_number);
-        let launch = hitting::launch(&contact, load, location, &mut rng);
+        let mut spot_rng = spot_rng(seed, swing_number);
+        // The chase roll comes first on every swing, so a location never moves a later draw. Only a
+        // pitch outside the zone uses it, and no mode throws one yet.
+        spot_rng.uniform();
+        let launch = hitting::launch(&contact, load, location, &mut rng, &mut spot_rng);
         let Some(flight) = simulate_flight(&launch) else {
             return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0)
                 .with_load_timing(load.timing());
@@ -410,7 +414,7 @@ mod tests {
     #[test]
     fn a_tap_keeps_the_real_timing_label() {
         use crate::game::hitting::LoadState;
-        let tap = LoadState::from_held(20);
+        let tap = LoadState::from_held(20, crate::game::pitching::Difficulty::Starter.load_parts());
         for (step, class) in [
             (66, TimingClass::Ideal),
             (67, TimingClass::Late),

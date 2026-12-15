@@ -433,7 +433,12 @@ fn a_round_without_swings_never_ends_and_saves_no_best() {
 #[test]
 fn local_best_is_judged_once_per_completed_round() {
     let (mut app, _) = app_with_pitch_in_flight();
-    assert_eq!(app.world().resource::<LocalBest>().record(), None);
+    assert_eq!(
+        app.world()
+            .resource::<LocalBest>()
+            .record(Difficulty::Starter),
+        None
+    );
 
     let first = miss_until_complete(&mut app);
     assert!(first.is_new_local_record);
@@ -897,7 +902,9 @@ fn loaded_flight_checksum() -> (u64, usize) {
         let result = SwingResult::resolve_loaded(
             index as u64 + 1,
             (PITCH_IDEAL_CONTACT_STEP as i64 + offset) as u64,
-            held.map_or(LoadState::None, LoadState::from_held),
+            held.map_or(LoadState::None, |held| {
+                LoadState::from_held(held, Difficulty::Starter.load_parts())
+            }),
             PITCH_IDEAL_CONTACT_STEP,
             57..=87,
             LOADED_SEED,
