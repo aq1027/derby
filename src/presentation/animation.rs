@@ -4,10 +4,11 @@ use bevy::prelude::*;
 use crate::app::{
     BallPresentation, CATCHER_GLOVE_DEPTH, FigureCues, FlightReplay, GameAssets, GameRulesSet,
     Initialization, Outcome, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot,
-    RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry, new_pitch,
+    RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
+use crate::game::pitch::Pitch;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
@@ -527,11 +528,13 @@ fn animate_ball_visual(
     let view = settings.map_or(CameraView::default(), |settings| settings.camera_view);
     let scale = Vec3::splat(ball_scale(view));
     ball_transform.scale = scale;
+    let cues = cues.map_or(FigureCues::default(), |cues| *cues);
     let since_release = clock
-        .zip(cues.and_then(|cues| cues.release_step))
+        .zip(cues.release_step)
         .and_then(|(clock, release)| clock.step().checked_sub(release));
+    let passed = cues.passed.zip(since_release);
     let held = figures.map(|figures| (figures.pitcher_ball, figures.catcher_ball));
-    let drawn = drawn_ball_position(*ball, view, held, since_release);
+    let drawn = drawn_ball_position(*ball, view, held, passed);
     let visibility = if drawn.is_some() {
         Visibility::Inherited
     } else {
@@ -562,18 +565,21 @@ fn animate_ball_visual(
 /// pitch held at the glove depth is drawn in the catcher's glove in the side view, which it moves
 /// with (contracts/contact-display.md `Unhit pitches`); in the plate view, where the catcher is
 /// not drawn, it carries on along its line out of the bottom of the screen and is then hidden
-/// until the next pre-pitch pause (spec 005 research R4).
+/// until the next pre-pitch pause (spec 005 research R4). `passed` is the pitch past the plate and
+/// the rule steps since its release.
 pub fn drawn_ball_position(
     ball: BallPresentation,
     view: CameraView,
     held: Option<(Vec3, Vec3)>,
-    since_release: Option<u64>,
+    passed: Option<(Pitch, u64)>,
 ) -> Option<Vec3> {
     match (ball, held) {
         (BallPresentation::Waiting, Some((pitcher_ball, _))) => Some(pitcher_ball),
         (BallPresentation::Pitch { position }, held) if is_caught(position) => match view {
             CameraView::Side => Some(held.map_or(position, |(_, catcher_ball)| catcher_ball)),
-            CameraView::Plate => since_release.and_then(plate_view_unhit_ball),
+            CameraView::Plate => {
+                passed.and_then(|(pitch, since)| plate_view_unhit_ball(&pitch, since))
+            }
         },
         (ball, _) => Some(ball_scene_position(ball)),
     }
@@ -587,11 +593,11 @@ pub fn ball_scale(view: CameraView) -> f32 {
     }
 }
 
-/// Where an unhit pitch is drawn in the plate view `since_release` rule steps after its release:
-/// on along the pitch's line, or `None` once it reaches `PLATE_VIEW_BALL_EXIT_DEPTH`, below the
-/// screen (spec 005 research R4). Every pitch follows the same line, so this needs no rule state.
-pub fn plate_view_unhit_ball(since_release: u64) -> Option<Vec3> {
-    let position = new_pitch(0).position_at(since_release);
+/// Where an unhit `pitch` is drawn in the plate view `since_release` rule steps after its release:
+/// on along its path, or `None` once it reaches `PLATE_VIEW_BALL_EXIT_DEPTH`, below the screen
+/// (spec 005 research R4).
+pub fn plate_view_unhit_ball(pitch: &Pitch, since_release: u64) -> Option<Vec3> {
+    let position = pitch.position_at(since_release);
     (position.z > PLATE_VIEW_BALL_EXIT_DEPTH).then_some(position)
 }
 
@@ -1232,7 +1238,7 @@ mod tests {
             {
                 let pocket = app.world().resource::<FigurePoses>().catcher_ball;
                 assert_eq!(drawn(&mut app), pocket, "drawn in the glove");
-                assert!((pocket - catch_point()).length() < 0.02, "{pocket}");
+                assert!((pocket - catch_point(None)).length() < 0.02, "{pocket}");
                 caught_frames += 1;
             }
             app.world_mut().run_schedule(FixedUpdate);
@@ -1256,7 +1262,7 @@ mod tests {
 
         let pitch = crate::app::new_pitch(0);
         let exit_step = (0..400)
-            .find(|&step| plate_view_unhit_ball(step).is_none())
+            .find(|&step| plate_view_unhit_ball(&pitch, step).is_none())
             .expect("the ball reaches the exit depth");
         assert!(
             pitch.position_at(exit_step).z <= PLATE_VIEW_BALL_EXIT_DEPTH
@@ -1269,7 +1275,7 @@ mod tests {
             );
             let mut on_screen_steps = 0;
             for step in 0..exit_step {
-                let ball = plate_view_unhit_ball(step).unwrap();
+                let ball = plate_view_unhit_ball(&pitch, step).unwrap();
                 assert_eq!(ball, pitch.position_at(step), "on along the pitch's line");
                 assert!(
                     ball.distance(PITCH_EYE) > BALL_RADIUS * 4.0,
@@ -1308,9 +1314,17 @@ mod tests {
     #[test]
     fn a_caught_pitch_is_hidden_in_the_plate_view_and_held_in_the_side_view() {
         use super::{drawn_ball_position, plate_view_unhit_ball};
-        use crate::app::CATCHER_GLOVE_DEPTH;
+        use crate::game::pitch::Pitch;
+        use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
 
-        let held_position = Vec3::new(0.0, 0.9, CATCHER_GLOVE_DEPTH);
+        // An outer pitch: the ball carries on along the pitch thrown, not the middle one.
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(-0.5, 0.0).unwrap(),
+        };
+        let pitch = Pitch::new(1, Difficulty::Starter, plan);
+        let held_position = pitch.glove_point();
+        assert!(held_position.x < -0.1);
         let caught = BallPresentation::Pitch {
             position: held_position,
         };
@@ -1318,21 +1332,31 @@ mod tests {
         let catcher_ball = Vec3::new(0.05, 0.85, -2.8);
         let held = Some((pitcher_ball, catcher_ball));
         let past_exit = (0..400)
-            .find(|&s| plate_view_unhit_ball(s).is_none())
+            .find(|&s| plate_view_unhit_ball(&pitch, s).is_none())
             .unwrap();
 
         assert_eq!(
-            drawn_ball_position(caught, CameraView::Side, held, Some(past_exit + 50)),
+            drawn_ball_position(
+                caught,
+                CameraView::Side,
+                held,
+                Some((pitch, past_exit + 50))
+            ),
             Some(catcher_ball),
             "spec 004's hold in the mitt"
         );
         assert_eq!(
-            drawn_ball_position(caught, CameraView::Plate, held, Some(past_exit - 2)),
-            plate_view_unhit_ball(past_exit - 2),
+            drawn_ball_position(
+                caught,
+                CameraView::Plate,
+                held,
+                Some((pitch, past_exit - 2))
+            ),
+            Some(pitch.position_at(past_exit - 2)),
         );
         for since in [past_exit, past_exit + 1, past_exit + 200] {
             assert_eq!(
-                drawn_ball_position(caught, CameraView::Plate, held, Some(since)),
+                drawn_ball_position(caught, CameraView::Plate, held, Some((pitch, since))),
                 None,
                 "hidden until the next pause"
             );
@@ -1347,7 +1371,7 @@ mod tests {
                 position: PITCH_RELEASE_POSITION,
             };
             assert_eq!(
-                drawn_ball_position(coming, view, held, Some(0)),
+                drawn_ball_position(coming, view, held, None),
                 Some(PITCH_RELEASE_POSITION)
             );
         }

@@ -1441,6 +1441,17 @@ mod tests {
             0x3ead_9f9d_bd55_1dcb,
             "full-load results changed"
         );
+        // Spec 008 T001: recorded before any spec 008 rule change (FR-010).
+        assert_eq!(
+            pinned_results_hash(LoadState::from_held(20)),
+            0xac7b_9c1e_01f9_ed3b,
+            "tap results changed"
+        );
+        assert_eq!(
+            pinned_results_hash(LoadState::from_held(100)),
+            0x7c4e_3dc1_5c20_ae83,
+            "overswing results changed"
+        );
     }
 
     // --- Spec 007 US1: the load kinds (contracts/load-model.md `Rules the tests enforce`) ---

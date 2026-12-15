@@ -2,67 +2,115 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
-#[derive(Debug, Clone, PartialEq)]
+use super::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
+use super::pitching::{Difficulty, PitchPlan};
+
+/// One scale for regulation field dimensions and rule-owned flight distances.
+pub const SCENE_UNITS_PER_FOOT: f32 = 50.0 / DEFAULT_FENCE_DISTANCE_FEET;
+/// Lengthened from the regulation 60.5 feet so the pitch stays readable in the wider camera view.
+pub const PITCHING_DISTANCE_FEET: f32 = 75.0;
+pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
+    0.0,
+    2.0,
+    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * SCENE_UNITS_PER_FOOT,
+);
+/// The middle of the strike zone, at the plate.
+pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
+
+/// Depth (scene Z) of the catcher's glove (spec 004 research R8): behind the deepest in-window
+/// contact point, so unhit pitches carry on to it and are held there, never hit after the catch.
+pub const CATCHER_GLOVE_DEPTH: f32 = -2.75;
+const _: () = assert!(
+    CATCHER_GLOVE_DEPTH < -2.60,
+    "the glove is behind the deepest contact point (FR-017)"
+);
+
+/// Rule steps a swing may be from the ideal step and still meet the ball.
+pub const CONTACT_WINDOW_STEPS: u64 = 15;
+/// Rule steps after the ideal step until a pitch is let go (spec 008 research R8).
+pub const LET_GO_STEPS: u64 = 30;
+
+const STEPS_PER_SECOND: f32 = 120.0;
+
+/// One thrown pitch: the path, speed and timing its plan gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pitch {
     id: u64,
-    release_position: Vec3,
+    plan: PitchPlan,
+    mph: u32,
     velocity: Vec3,
     elapsed_steps: u64,
+    plate_step: u64,
     ideal_contact_step: u64,
-    valid_window: RangeInclusive<u64>,
+    window_start: u64,
+    window_end: u64,
+    let_go_step: u64,
     has_been_swung: bool,
 }
 
 impl Pitch {
-    pub fn new(
-        id: u64,
-        release_position: Vec3,
-        velocity: Vec3,
-        ideal_contact_step: u64,
-        valid_window: RangeInclusive<u64>,
-    ) -> Option<Self> {
-        if !release_position.is_finite()
-            || !velocity.is_finite()
-            || velocity.length_squared() <= f32::EPSILON
-            || valid_window.is_empty()
-            || !valid_window.contains(&ideal_contact_step)
-        {
-            return None;
-        }
-
-        Some(Self {
+    pub fn new(id: u64, difficulty: Difficulty, plan: PitchPlan) -> Self {
+        let ratio = plan.kind.speed_ratio();
+        let plate_step = (difficulty.fastball_steps() as f32 / ratio).round() as u64;
+        let seconds_to_plate = plate_step as f32 / STEPS_PER_SECOND;
+        let ideal_contact_step = plate_step.saturating_add_signed(plan.location.ideal_shift());
+        let mut pitch = Self {
             id,
-            release_position,
-            velocity,
+            plan,
+            mph: (difficulty.fastball_mph() as f32 * ratio).round() as u32,
+            velocity: (plan.location.target() - PITCH_RELEASE_POSITION) / seconds_to_plate,
             elapsed_steps: 0,
+            plate_step,
             ideal_contact_step,
-            valid_window,
+            window_start: ideal_contact_step - CONTACT_WINDOW_STEPS,
+            window_end: ideal_contact_step,
+            let_go_step: ideal_contact_step + LET_GO_STEPS,
             has_been_swung: false,
-        })
+        };
+        // The bat never meets a ball that is already in the glove.
+        while pitch.window_end < ideal_contact_step + CONTACT_WINDOW_STEPS
+            && pitch.position_at(pitch.window_end + 1).z > CATCHER_GLOVE_DEPTH
+        {
+            pitch.window_end += 1;
+        }
+        pitch
     }
 
     pub fn id(&self) -> u64 {
         self.id
     }
 
+    pub fn plan(&self) -> PitchPlan {
+        self.plan
+    }
+
+    /// The speed shown once the pitch is over.
+    pub fn mph(&self) -> u32 {
+        self.mph
+    }
+
     pub fn elapsed_steps(&self) -> u64 {
         self.elapsed_steps
     }
 
-    pub fn release_position(&self) -> Vec3 {
-        self.release_position
+    /// The step the ball crosses the plate.
+    pub fn plate_step(&self) -> u64 {
+        self.plate_step
     }
 
-    pub fn velocity(&self) -> Vec3 {
-        self.velocity
-    }
-
+    /// The step of a perfectly timed swing: sooner inside, later outside.
     pub fn ideal_contact_step(&self) -> u64 {
         self.ideal_contact_step
     }
 
-    pub fn valid_window(&self) -> &RangeInclusive<u64> {
-        &self.valid_window
+    /// The steps a swing can meet the ball at; it closes before the ball reaches the glove.
+    pub fn valid_window(&self) -> RangeInclusive<u64> {
+        self.window_start..=self.window_end
+    }
+
+    /// The last step a swing at this pitch still counts.
+    pub fn let_go_step(&self) -> u64 {
+        self.let_go_step
     }
 
     pub fn has_been_swung(&self) -> bool {
@@ -70,8 +118,21 @@ impl Pitch {
     }
 
     pub fn position_at(&self, fixed_step: u64) -> Vec3 {
-        let seconds = fixed_step as f32 / 120.0;
-        self.release_position + self.velocity * seconds
+        self.position_after(fixed_step as f32 / STEPS_PER_SECOND)
+    }
+
+    fn position_after(&self, seconds: f32) -> Vec3 {
+        PITCH_RELEASE_POSITION + self.velocity * seconds
+    }
+
+    /// Where the ball crosses the plate.
+    pub fn crossing(&self) -> Vec3 {
+        self.plan.location.target()
+    }
+
+    /// Where the ball reaches the catcher's glove.
+    pub fn glove_point(&self) -> Vec3 {
+        self.position_after((CATCHER_GLOVE_DEPTH - PITCH_RELEASE_POSITION.z) / self.velocity.z)
     }
 
     pub fn advance(&mut self) {
@@ -79,11 +140,11 @@ impl Pitch {
     }
 
     pub fn is_expired(&self) -> bool {
-        self.elapsed_steps > *self.valid_window.end() && !self.has_been_swung
+        self.elapsed_steps > self.window_end && !self.has_been_swung
     }
 
     pub fn try_swing(&mut self, fixed_step: u64) -> bool {
-        if self.has_been_swung || !self.valid_window.contains(&fixed_step) {
+        if self.has_been_swung || !self.valid_window().contains(&fixed_step) {
             return false;
         }
 
@@ -94,29 +155,87 @@ impl Pitch {
 
 #[cfg(test)]
 mod tests {
-    use super::Pitch;
-    use bevy::math::Vec3;
+    use super::{
+        CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, Pitch, PitchPlan,
+    };
+    use crate::game::pitching::{Difficulty, Location, PitchType};
+
+    fn starter(u: f32, v: f32) -> Pitch {
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(u, v).expect("finite"),
+        };
+        Pitch::new(1, Difficulty::Starter, plan)
+    }
 
     #[test]
-    fn rejects_invalid_windows_and_vectors() {
-        assert!(Pitch::new(1, Vec3::ZERO, Vec3::ZERO, 10, 5..=15).is_none());
-        assert!(Pitch::new(2, Vec3::ZERO, Vec3::X, 20, 5..=15).is_none());
+    fn the_middle_starter_fastball_keeps_todays_timing() {
+        let pitch = Pitch::new(7, Difficulty::Starter, PitchPlan::MIDDLE_FASTBALL);
+        assert_eq!(pitch.id(), 7);
+        assert_eq!(pitch.plan(), PitchPlan::MIDDLE_FASTBALL);
+        assert_eq!(pitch.mph(), 85);
+        assert_eq!(pitch.plate_step(), 72);
+        assert_eq!(pitch.ideal_contact_step(), 72);
+        assert_eq!(pitch.valid_window(), 57..=87);
+        assert_eq!(pitch.let_go_step(), 102);
+        assert_eq!(pitch.crossing(), PITCH_CONTACT_POSITION);
+    }
+
+    #[test]
+    fn a_pitch_flies_from_the_release_through_its_target_to_the_glove() {
+        for (u, v) in [(0.0, 0.0), (1.0, 1.0), (-1.0, -1.0), (0.5, 0.0)] {
+            let pitch = starter(u, v);
+            let context = format!("({u}, {v})");
+            assert_eq!(pitch.position_at(0), PITCH_RELEASE_POSITION, "{context}");
+            let at_plate = pitch.position_at(pitch.plate_step());
+            assert!(at_plate.distance(pitch.crossing()) < 1e-5, "{context}");
+            let glove = pitch.glove_point();
+            assert!((glove.z - CATCHER_GLOVE_DEPTH).abs() < 1e-5, "{context}");
+            assert!(
+                pitch.position_at(*pitch.valid_window().end()).z > glove.z,
+                "{context}: the window closes before the catch"
+            );
+        }
+    }
+
+    #[test]
+    fn the_timing_follows_the_location() {
+        // Inner pitches are hit sooner; an outer one's window is cut short by the glove.
+        let inner = starter(1.0, 0.0);
+        assert_eq!(inner.ideal_contact_step(), 68);
+        assert_eq!(inner.valid_window(), 53..=83);
+        assert_eq!(inner.let_go_step(), 98);
+        let outer = starter(-1.0, 0.0);
+        assert_eq!(outer.ideal_contact_step(), 76);
+        assert_eq!(outer.valid_window(), 61..=87);
+        assert_eq!(outer.let_go_step(), 106);
     }
 
     #[test]
     fn advances_to_expiration_at_fixed_steps() {
-        let mut pitch = Pitch::new(3, Vec3::ZERO, Vec3::NEG_Z, 10, 5..=15).unwrap();
-        assert!(!pitch.is_expired());
-        for _ in 0..16 {
+        let mut pitch = starter(0.0, 0.0);
+        for _ in 0..87 {
             pitch.advance();
         }
+        assert!(!pitch.is_expired());
+        pitch.advance();
         assert!(pitch.is_expired());
     }
 
+    /// Spec 008 T003: the one pitch of specs 001 to 007, recorded before any spec 008 rule
+    /// change. The middle Starter fastball must keep this path bit for bit (FR-010).
     #[test]
-    fn approaches_deterministically_from_fixed_time() {
-        let pitch = Pitch::new(4, Vec3::Z * 20.0, Vec3::NEG_Z * 24.0, 60, 45..=75).unwrap();
-        assert_eq!(pitch.position_at(0), Vec3::Z * 20.0);
-        assert_eq!(pitch.position_at(60), Vec3::Z * 8.0);
+    fn todays_pitch_path_is_pinned() {
+        let pitch = crate::app::new_pitch(0);
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        for step in 0..=120 {
+            for value in pitch.position_at(step).to_array() {
+                for byte in value.to_bits().to_le_bytes() {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0100_0000_01B3);
+                }
+            }
+        }
+        assert_eq!(hash, 0x3803_f8e8_f12d_aad5, "today's pitch path changed");
     }
 }

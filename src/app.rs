@@ -4,12 +4,18 @@ use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::time::{Fixed, TimeUpdateStrategy};
 
+/// The pitch's geometry belongs to the rules; the presentation reads it from here.
+pub use crate::game::pitch::{
+    CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PITCHING_DISTANCE_FEET,
+    SCENE_UNITS_PER_FOOT,
+};
 use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
     SuspendRequested, SwingRequested,
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
     hitting::{FieldZone, HitType, LoadState, LoadTiming, mix64},
-    pitch::Pitch,
+    pitch::{CONTACT_WINDOW_STEPS, Pitch},
+    pitching::{Difficulty, PitchPlan},
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
@@ -222,7 +228,7 @@ pub fn meet_contact_step(pitch: &Pitch, contact_step: u64) -> u64 {
     use crate::presentation::figures::{BATTER_ANCHOR, batter_reach_ahead};
     let reach = BATTER_ANCHOR.z + batter_reach_ahead();
     let mut step = contact_step;
-    while pitch.position_at(step).z > reach && step < contact_step + PITCH_WINDOW_END {
+    while pitch.position_at(step).z > reach && step < contact_step + pitch.valid_window().end() {
         step += 1;
     }
     step
@@ -238,15 +244,10 @@ pub struct FigureCues {
     pub release_step: Option<u64>,
     /// The current pitch's resolved swing; cleared at each new pre-pitch pause.
     pub contact: Option<ContactCue>,
+    /// The current pitch, once its ball has crossed the plate unhit and until the next pre-pitch
+    /// pause. `None` before that, so nothing can point at its target early (spec 008 FR-013).
+    pub passed: Option<Pitch>,
 }
-
-/// Depth (scene Z) of the catcher's glove (research R8): behind the deepest in-window contact
-/// point, so unhit pitches carry on to it and are held there, never hit after the catch.
-pub const CATCHER_GLOVE_DEPTH: f32 = -2.75;
-const _: () = assert!(
-    CATCHER_GLOVE_DEPTH < -2.60,
-    "the glove is behind the deepest contact point (FR-017)"
-);
 
 /// Fewest path points a hit's start blends over: enough that the blend adds at most 0.5 scene
 /// units per rule step for the largest contact offset (contracts/contact-display.md).
@@ -371,11 +372,11 @@ impl HitFlightCue {
 /// reaches the catcher's glove, then held there (data-model.md `Unhit pitch carry-on`).
 pub fn carried_pitch_position(pitch: &Pitch, elapsed: u64) -> Vec3 {
     let position = pitch.position_at(elapsed);
-    if position.z > CATCHER_GLOVE_DEPTH || pitch.velocity().z >= 0.0 {
-        return position;
+    if position.z > CATCHER_GLOVE_DEPTH {
+        position
+    } else {
+        pitch.glove_point()
     }
-    let seconds = (CATCHER_GLOVE_DEPTH - pitch.release_position().z) / pitch.velocity().z;
-    pitch.release_position() + pitch.velocity() * seconds
 }
 
 /// Seed of the current round's hitting randomness; the rules derive each pitch's stream from it.
@@ -386,6 +387,18 @@ pub struct RoundSeed(pub u64);
 /// Test hook: when present, every round uses this seed instead of a time-mixed one.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRoundSeed(pub u64);
+
+/// Test hook: when present, a round throws these pitches in order, repeating, instead of the
+/// pitcher's choice. `build_app` scripts one middle fastball; the real game never has a script.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct PitchScript(pub Vec<PitchPlan>);
+
+impl PitchScript {
+    /// The plan for the round's pitch number `index`, from 0; `None` from an empty script.
+    fn plan(&self, index: usize) -> Option<PitchPlan> {
+        self.0.get(index.checked_rem(self.0.len())?).copied()
+    }
+}
 
 #[derive(Resource, Debug)]
 struct GameplaySession {
@@ -465,6 +478,15 @@ impl GameplaySession {
         };
     }
 
+    /// The current pitch once its ball is past the plate, unless it was hit (`FigureCues.passed`).
+    fn passed_pitch(&self) -> Option<Pitch> {
+        // With a flight path the carried pitch is an early hit's, on its way to the bat.
+        let unhit = self.carry.filter(|_| self.flight_path.is_empty());
+        self.pitch
+            .or(unhit)
+            .filter(|pitch| pitch.elapsed_steps() > pitch.plate_step())
+    }
+
     /// Clears the ball after a round starts, restarts, ends, or a result's dwell ends. Called after
     /// the round's state has changed, so a new pre-pitch pause starts here when it is `Ready`.
     fn clear_ball(&mut self, step: u64, ball: &mut BallPresentation) {
@@ -504,6 +526,7 @@ pub fn build_app() -> App {
     app.insert_resource(TimeUpdateStrategy::ManualDuration(
         std::time::Duration::ZERO,
     ));
+    app.insert_resource(PitchScript(vec![PitchPlan::MIDDLE_FASTBALL]));
     configure_shared_app(&mut app);
     app
 }
@@ -694,42 +717,25 @@ fn configure_fixed_step(mut fixed_time: ResMut<Time<Fixed>>) {
     fixed_time.set_timestep_hz(FIXED_UPDATE_HZ);
 }
 
-/// Pitch timing in fixed steps after launch; the pitch visual reaches the plate at the ideal step.
-pub const PITCH_IDEAL_CONTACT_STEP: u64 = 72;
-pub const PITCH_WINDOW_START: u64 = 57;
-pub const PITCH_WINDOW_END: u64 = 87;
+/// The middle Starter fastball's timing, in fixed steps after launch. The rules read every pitch's
+/// own timing from the pitch; these are for code that shows or tests that one.
+pub const PITCH_IDEAL_CONTACT_STEP: u64 = Difficulty::Starter.fastball_steps();
+pub const PITCH_WINDOW_START: u64 = PITCH_IDEAL_CONTACT_STEP - CONTACT_WINDOW_STEPS;
+pub const PITCH_WINDOW_END: u64 = PITCH_IDEAL_CONTACT_STEP + CONTACT_WINDOW_STEPS;
 /// The pre-pitch pause: a 0.25 s set and the pitcher's fixed 1.0 s windup, released at the launch
 /// (spec 004 research R3; was 90).
 pub const READY_DWELL_STEPS: u64 = 150;
 pub const RESULT_LINGER_STEPS: u64 = 90;
 /// Simulated flight steps shown per rule step so long flights resolve within a short dwell.
 pub const FLIGHT_PLAYBACK_RATE: u64 = 3;
-/// One scale for regulation field dimensions and rule-owned flight distances.
-pub const SCENE_UNITS_PER_FOOT: f32 = 50.0 / crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
-/// Lengthened from the regulation 60.5 feet so the pitch stays readable in the wider camera view.
-pub const PITCHING_DISTANCE_FEET: f32 = 75.0;
-pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
-    0.0,
-    2.0,
-    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * SCENE_UNITS_PER_FOOT,
-);
-pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
 
-/// The round's pitch: the same constant path every time, released at `PITCH_RELEASE_POSITION`.
+/// A middle fastball in Starter: the one pitch thrown before spec 008.
 pub fn new_pitch(id: u64) -> Pitch {
-    let seconds_to_plate = PITCH_IDEAL_CONTACT_STEP as f32 / FIXED_UPDATE_HZ as f32;
-    let velocity = (PITCH_CONTACT_POSITION - PITCH_RELEASE_POSITION) / seconds_to_plate;
-    Pitch::new(
-        id,
-        PITCH_RELEASE_POSITION,
-        velocity,
-        PITCH_IDEAL_CONTACT_STEP,
-        PITCH_WINDOW_START..=PITCH_WINDOW_END,
-    )
-    .expect("constant pitch parameters are valid")
+    Pitch::new(id, Difficulty::Starter, PitchPlan::MIDDLE_FASTBALL)
 }
 
 fn advance_rules(
+    script: Option<Res<PitchScript>>,
     mut clock: ResMut<RuleClock>,
     mut initialization: ResMut<Initialization>,
     mut session: ResMut<GameplaySession>,
@@ -753,7 +759,13 @@ fn advance_rules(
             let pitch_id = session.next_pitch_id;
             if session.round.set_active_pitch(pitch_id) {
                 session.next_pitch_id += 1;
-                session.pitch = Some(new_pitch(pitch_id));
+                // Every pitch still adds a swing, so the swings count the pitches thrown until
+                // pitches can be let go (spec 008 T021, T024).
+                let thrown = session.round.swings_taken() as usize;
+                session.pitch = Some(script.and_then(|script| script.plan(thrown)).map_or_else(
+                    || new_pitch(pitch_id),
+                    |plan| Pitch::new(pitch_id, Difficulty::Starter, plan),
+                ));
                 session.launch_step = step;
                 session.begin_phase(step);
                 *ball = BallPresentation::Pitch {
@@ -771,12 +783,12 @@ fn advance_rules(
                 position: pitch.position_at(pitch.elapsed_steps()),
             };
             if pitch.is_expired() {
-                let elapsed = pitch.elapsed_steps();
+                let pitch = *pitch;
                 let miss = SwingResult::resolve(
                     u64::from(session.round.swings_taken()) + 1,
-                    elapsed,
-                    PITCH_IDEAL_CONTACT_STEP,
-                    PITCH_WINDOW_START..=PITCH_WINDOW_END,
+                    pitch.elapsed_steps(),
+                    pitch.ideal_contact_step(),
+                    pitch.valid_window(),
                     session.round_seed.0,
                 );
                 record_result(
@@ -1038,7 +1050,7 @@ fn resolve_swing_requests(
             contact_step,
             load,
             pitch.ideal_contact_step(),
-            pitch.valid_window().clone(),
+            pitch.valid_window(),
             seed,
         );
         // Where the bat meets the ball (contracts/contact-display.md): where it is at the
@@ -1109,6 +1121,7 @@ fn publish_figure_cues(
             .pause_started_step
             .map(|started| started + READY_DWELL_STEPS),
         contact: session.contact,
+        passed: session.passed_pitch(),
     };
     cues.set_if_neq(published);
 }
@@ -1571,6 +1584,7 @@ mod tests {
                 pause_started_step: Some(now),
                 release_step: Some(now + READY_DWELL_STEPS),
                 contact: None,
+                passed: None,
             },
             "{context}"
         );
@@ -2044,6 +2058,94 @@ mod tests {
                 "{context}: released on the step the next pause begins"
             );
             assert_fresh_pause(&app, context);
+        }
+    }
+
+    // --- Spec 008 T009, T010: scripted pitches and the pitch past the plate ---
+
+    use super::PitchScript;
+    use crate::game::pitching::{Location, PitchPlan, PitchType};
+
+    fn fastball_at(u: f32, v: f32) -> PitchPlan {
+        PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(u, v).expect("finite"),
+        }
+    }
+
+    #[test]
+    fn a_script_throws_its_pitches_in_order_and_repeats_from_each_round_start() {
+        let script = [fastball_at(0.5, 0.0), fastball_at(-0.5, 0.0)];
+        let mut app = started_app();
+        assert_eq!(
+            *app.world().resource::<PitchScript>(),
+            PitchScript(vec![PitchPlan::MIDDLE_FASTBALL]),
+            "the tests' app throws the middle fastball unless told otherwise"
+        );
+        app.insert_resource(PitchScript(script.to_vec()));
+        let thrown = |app: &App| {
+            let session = app.world().resource::<GameplaySession>();
+            session.pitch.expect("a pitch is in flight").plan()
+        };
+        for pitch in 0..5 {
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            assert_eq!(thrown(&app), script[pitch % 2], "pitch {pitch}");
+            play_pitch(&mut app, false);
+        }
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        assert_eq!(thrown(&app), script[0], "a restart starts the script again");
+    }
+
+    #[test]
+    fn an_empty_script_throws_the_unscripted_pitch() {
+        assert_eq!(PitchScript(Vec::new()).plan(0), None);
+        let mut app = started_app();
+        app.insert_resource(PitchScript(Vec::new()));
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+    }
+
+    #[test]
+    fn the_passed_pitch_is_published_only_once_it_crosses_the_plate_unhit() {
+        let plan = fastball_at(-0.5, 0.0);
+        let passed_plan = |app: &App| cues(app).passed.map(|pitch| pitch.plan());
+        // (swing step, whether the swing meets the ball)
+        for (swing, hit) in [
+            (None, false),
+            (Some(20), false),
+            (Some(PITCH_WINDOW_START + 5), true),
+            (Some(PITCH_IDEAL_CONTACT_STEP), true),
+            (Some(PITCH_IDEAL_CONTACT_STEP + 6), true),
+        ] {
+            let context = format!("swing {swing:?}");
+            let mut app = started_app();
+            app.insert_resource(PitchScript(vec![plan]));
+            while state(&app) == RoundState::Ready {
+                assert_eq!(passed_plan(&app), None, "{context}: the windup");
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            let release = step(&app);
+            let mut published = 0;
+            while state(&app) != RoundState::Ready {
+                let since = step(&app) - release;
+                if swing == Some(since) && state(&app) == RoundState::PitchInFlight {
+                    app.world_mut().write_message(SwingRequested {
+                        fixed_step: release + since,
+                        load_started_step: None,
+                    });
+                    app.update();
+                }
+                let is_hit = hit && swing.is_some_and(|swing| since >= swing);
+                let expected = (since > PITCH_IDEAL_CONTACT_STEP && !is_hit).then_some(plan);
+                assert_eq!(passed_plan(&app), expected, "{context}: step {since}");
+                published += u32::from(expected.is_some());
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert_eq!(passed_plan(&app), None, "{context}: the next pause");
+            assert!(hit || published > 30, "{context}: shown until the pause");
         }
     }
 
