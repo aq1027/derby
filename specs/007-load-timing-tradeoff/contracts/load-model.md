@@ -10,6 +10,9 @@ letting go as the swing goes down keeps the load (`src/presentation/input.rs`). 
 
 ## Flow
 
+> **Partly superseded by spec 008**: a swing is resolved against its own pitch, with its location, and the seed goes with
+> the swing's number. See `Flow` and `Draw order` in [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md).
+
 ```text
 resolve(pitch_number, contact_step, load_started_step?, seed) -> SwingResult
   load    = LoadState::at(contact_step, load_started_step)         # None | Tap | Perfect | Over
@@ -22,6 +25,11 @@ resolve(pitch_number, contact_step, load_started_step?, seed) -> SwingResult
 ```
 
 ## Load kinds
+
+> **Load times superseded by spec 008**: the held steps below are Starter's. In Medium and Hard a tap is 1–35 steps,
+> perfect is 36–95 and over is 96 or more. A swing at a pitch outside the zone is never a sweet spot or a crush. See
+> `Difficulty` in [data-model.md](../../008-pitch-variety/data-model.md) and
+> [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md).
 
 | Kind | Held (steps) | Contact | Exit speed | Launch angle | Can be |
 |------|--------------|---------|------------|--------------|--------|
@@ -41,6 +49,9 @@ ordinary spray. Values in [data-model.md](../data-model.md) `Tuning constants`.
 | Over | crush roll, spray, speed, angle, spin, spin |
 
 ## Rules the tests enforce
+
+> **Samples narrowed by spec 008**: these checks are for a fastball down the middle in Starter. `Load leeway`, `Over stays
+> possible` and `Chases` in [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md) cover the other pitches and modes.
 
 | Test | Criterion | Sample |
 |------|-----------|--------|

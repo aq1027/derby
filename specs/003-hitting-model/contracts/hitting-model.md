@@ -6,6 +6,12 @@ of their inputs; no Bevy systems, no rendering, no wall-clock time.
 
 ## Inputs and outputs
 
+> **Partly superseded by spec 008**: there is no longer one pitch. A swing is resolved against its own pitch, which
+> gives the ideal moment, the window and the location, and the location changes the direction, power and launch angle.
+> The seed goes with the swing's number, not the pitch's. A pitch let go is not a miss and does not use a swing: a round
+> is 10 swings, not 10 pitches. The formulas below still hold for a fastball down the middle in Starter. See
+> [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md) and [round-and-modes.md](../../008-pitch-variety/contracts/round-and-modes.md).
+
 ```text
 resolve(pitch_number, contact_step, load_started_step?, seed) -> SwingResult
   contact = Contact::from(contact_step)                     # offset, quality, ideal band, forced foul
@@ -62,6 +68,9 @@ validated by the seeded tests below.
 
 > **Mistimed-load checks superseded by spec 007** (in `Load pays` and `Home-run balance`): see the
 > tests in [load-model.md](../../007-load-timing-tradeoff/contracts/load-model.md).
+
+> **Samples narrowed by spec 008**: these checks are for a fastball down the middle. The checks for other locations,
+> pitches and modes are in [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md).
 
 | Test | Criterion | Sample |
 |------|-----------|--------|

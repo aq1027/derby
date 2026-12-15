@@ -42,6 +42,10 @@ check, provided every check below still passes.
 
 ## Pitch shot (FR-002 to FR-005, SC-001)
 
+> **Extended by spec 008**: "the pitch" below was the game's one pitch. The ball must now stay on screen and clear of the
+> batter from the release to the plate for every pitch type and location, Hard's pitches outside the zone included, at
+> 16:9, 4:3 and a phone's shape. See `Checks` in [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md).
+
 Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
 
 - The plate's four corners and both batter's boxes' corners project inside the screen, with the plate's
@@ -57,6 +61,9 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
   FR-003).
 
 ## Unhit pitch (FR-002a)
+
+> **Extended by spec 008**: after a miss or a pitch let go, this view also shows the strike zone box, a ring where the
+> ball crossed and its path line until the next pause. See `Timeline` in [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md).
 
 - From the release to `PLATE_VIEW_BALL_EXIT_DEPTH`, while any of the ball is on screen, its drawn
   height (its diameter projected at its depth) is at most `MAX_BALL_SCREEN_FRACTION` of the screen
@@ -97,6 +104,9 @@ the screen, so the window's shape matters; FR-014's resize case):
   next windup's start: the next pre-pitch pause's start plus `WINDUP_START_STEP` (30).
 - No rule timing constant changes: `READY_DWELL_STEPS`, `RESULT_LINGER_STEPS`, and
   `FLIGHT_PLAYBACK_RATE` keep spec 004's values.
+
+> **Added by spec 008**: the pause after an unhit pitch is now `REVIEW_LINGER_STEPS` (144), not `RESULT_LINGER_STEPS`
+> (90), to leave time for the review. The pause after a hit is unchanged.
 
 ## Reduced motion (FR-010)
 

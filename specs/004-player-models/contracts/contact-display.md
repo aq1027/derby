@@ -6,6 +6,11 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
 
 ## Contact point (FR-010, clarification)
 
+> **Distances superseded by spec 008**: the depths and reach below are for today's one pitch, now Starter's fastball down
+> the middle. Other pitches differ in speed, path and location, so each has its own window and contact points. The batter
+> leans and crouches to reach them, and a hit is met no lower than 0.45. See
+> [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md) and [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md).
+
 - For an accepted swing that makes contact at `contact_step`, the contact point is
   `Pitch::position_at(meet_step)`: where the bat meets the ball. `meet_step` is `contact_step`
   unless the ball is further out front than the bat reaches from the box
@@ -42,6 +47,11 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
 - The rules' `SwingResult`, flight path, distance, zone, and points are unchanged (FR-015).
 
 ## Unhit pitches (FR-011, FR-017)
+
+> **No-swing rule superseded by spec 008**: a pitch no longer expires at the window's end. It can be swung at until 30
+> steps after its ideal step, waiting in the glove if it gets there first, and then counts as let go, which uses no
+> swing. The glove moves to where the pitch went. See [pitch-model.md](../../008-pitch-variety/contracts/pitch-model.md) and
+> [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md).
 
 - A swung miss resolves at the press (spec 003). From then on, the displayed ball keeps moving along the
   pitch at the pitch's speed instead of disappearing, until it reaches the catcher's glove depth

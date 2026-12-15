@@ -747,3 +747,32 @@ saved under Hard only and no page or console errors. Also seen in captured frame
 - A scripted player who swung early saw mostly curveballs and changeups after the first few pitches.
 
 **Fixed**: on the phone the callout's parts ran together (`94 mph Outside the zone`, and `+0 Slider` since User Story 2).
+
+## Spec 008 every mode (T069) - accepted by the owner
+
+Recorded 2026-12-15. Quickstart step 15 in `specs/008-pitch-variety/quickstart.md`: every theme, reduced motion, the side
+view, and pausing in the middle of a pitch, on desktop and a phone.
+
+The project owner's verdict was "looks good", given as a whole, not step by step. Device, browser and input were not given,
+nor whether a real phone was used, so none of that is claimed here.
+
+Two suggestions, for after spec 008:
+
+- A hit ball does not turn in the air, so it looks like a knuckleball. Its laces keep the turn they had at contact.
+- The plate view's camera is a bit high, which makes it hard to tell whether a knee-high fastball is in the zone. The owner
+  suggests a height setting: today's height as the highest, and two lower ones, with the middle one the default.
+
+**Checked by Claude only**, 2026-12-15, at commit `a0813bc`, in headless Chromium on the release build, in Hard, at
+1280x720 with a keyboard and on an emulated Pixel 7 on its side (863x360). No real phone was used. No page or console
+errors.
+
+- [x] Themes: in all four, the box shows and fades before the throw, and the review of a pitch let go shows the box, the
+      ring, the path line, the name, the speed and the zone line, clear of the box and the meter.
+- [x] Reduced motion (Ballpark): the box goes at once with no faded frame seen, and the review still shows.
+- [x] Side view (Ballpark): the review shows the path line only, with no box or ring.
+- [x] Pausing: at four moments in each of the 12 runs, two captures 1.2 seconds apart while paused were identical, and
+      play carried on after. The moments were not matched to the pitch, so none is known to be in mid-flight.
+
+Finding, cosmetic and left alone: in Arcade on the phone, the callout for `Two-seam fastball`, `Outside the zone` comes
+within a few pixels of the scoreboard. `Four-seam fastball`, one letter longer, would slightly overlap its edge. It belongs
+with spec 006's accepted exception (the interface is too big for a phone).

@@ -4,7 +4,11 @@
 
 **Created**: 2026-12-14
 
-**Status**: Draft
+**Status**: Complete (2026-12-15; all tasks done, release gates pass (wasm +31,460 bytes, within budget), and the owner
+played and accepted all three modes, recorded in `tests/browser-smoke.md`. Exceptions: the frame rate was not measured on a
+real phone, accepted by the owner; the playtest verdicts were given as a whole, so SC-010, SC-010a and SC-011 have no
+separate answers; on a phone in Arcade the longest pitch callout crowds the scoreboard, left for the phone interface spec
+with spec 006's exception)
 
 **Input**: User description: "Pitch variety with difficulty modes. Starter: straight, slower fastballs, like
 the game today. Medium: slightly faster fastballs, mixed with a random off-speed pitch (changeup, slider,
@@ -45,6 +49,11 @@ to strike you out, mixing pitches to keep you off balance." (owner, 2026-12-13)
   toward grounders and line drives, high ones toward fly balls and pop-ups. Timing and load still matter most.
 - Q: How fast should the Hard fastball feel? → A: Fast but readable: about 0.45 seconds to the plate in Hard
   and 0.5 in Medium, against today's 0.6 in Starter, shown as roughly 97 and 91 mph.
+
+### Session 2026-12-15
+
+- Q: Now that all three modes are built, are hints in Starter and Medium worth a later spec? → A: No, skip them.
+  Pitch recognition stays the only way to tell a pitch, in every mode.
 
 ## Background: the pitch today
 
@@ -384,7 +393,7 @@ Measured over at least 10,000 simulated pitches for each mode or case, unless st
 ## Out of Scope
 
 - A count, strikeouts, walks and outs. They stay a possible later step for Hard.
-- Hints for Starter and Medium. The owner may revisit this near the end of this feature.
+- Hints for Starter and Medium. The owner decided against them (2026-12-15), so no later spec is planned.
 - Moving the bat to aim: the player still chooses only when to swing and how long to load.
 - More pitches (cutter, splitter, knuckleball), named pitchers, and left-handed pitchers or batters.
 - Changes to the ball's flight after contact, the fence, the replay speed or the four kinds of load.
