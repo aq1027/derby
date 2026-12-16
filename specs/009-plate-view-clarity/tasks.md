@@ -124,7 +124,7 @@ ball is there for the bat to meet.
 
 - [X] T024 [US3] In `src/presentation/plate_view.rs`, end the unhit ball at the glove by changing `PLATE_VIEW_BALL_EXIT_DEPTH`, and update the comments there and on `plate_view_unhit_ball` in `src/presentation/animation.rs` (data-model.md `Unhit ball`, research R8). The laces go with the ball; the review's box, ring and line still show
 - [X] T025 [US3] Run the gates as in T007, with T002's value in `src/presentation/plate_view.rs` unedited
-- [ ] T026 [US3] Owner playtest, steps 11–15 of `specs/009-plate-view-clarity/quickstart.md`, with everything so far in place, recorded in `tests/browser-smoke.md` (SC-008, SC-009). Show the owner the drift numbers in research R9 and ask whether a closer camera is still wanted. Record the answer there too (FR-016, FR-020, SC-010)
+- [X] T026 [US3] Owner playtest, steps 11–15 of `specs/009-plate-view-clarity/quickstart.md`, with everything so far in place, recorded in `tests/browser-smoke.md` (SC-008, SC-009). Show the owner the drift numbers in research R9 and ask whether a closer camera is still wanted. Record the answer there too (FR-016, FR-020, SC-010)
 
 **Checkpoint**: the pitch ends at the catcher, and the closer camera is decided. Releasable.
 
