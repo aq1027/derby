@@ -15,7 +15,7 @@ use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus, stop_displayed}
 use super::{SettingsOverlay, UiScreen, ui_screen};
 use crate::app::{Initialization, RetryLoading};
 use crate::game::{PauseRequested, RestartRound, ReturnToTitle, StartRound};
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::touch::InputMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +29,9 @@ pub enum UiAction {
     ToggleReducedMotion,
     /// Flips the plate and side views and saves the choice (spec 005). Never a swing or a load.
     ToggleCamera,
+    /// Steps the plate view's height and saves the choice (spec 009); nothing in the side view.
+    /// Never a swing or a load.
+    NextCameraHeight,
     Retry,
     OpenSettings,
     CloseSettings,
@@ -41,7 +44,7 @@ pub enum UiAction {
 pub struct UiActionRequested(pub UiAction);
 
 /// Keys this map reads each frame.
-pub const MAPPED_KEYS: [KeyCode; 10] = [
+pub const MAPPED_KEYS: [KeyCode; 11] = [
     KeyCode::Enter,
     KeyCode::NumpadEnter,
     KeyCode::Space,
@@ -50,6 +53,7 @@ pub const MAPPED_KEYS: [KeyCode; 10] = [
     KeyCode::KeyM,
     KeyCode::KeyV,
     KeyCode::KeyC,
+    KeyCode::KeyH,
     KeyCode::ArrowLeft,
     KeyCode::ArrowRight,
 ];
@@ -99,6 +103,7 @@ pub fn action_for_key(
         KeyCode::KeyM => shortcut_screen(screen).then_some(UiAction::Mute),
         KeyCode::KeyV => shortcut_screen(screen).then_some(UiAction::ToggleReducedMotion),
         KeyCode::KeyC => shortcut_screen(screen).then_some(UiAction::ToggleCamera),
+        KeyCode::KeyH => shortcut_screen(screen).then_some(UiAction::NextCameraHeight),
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
             let row = focused?.setting.filter(|row| row.is_stepper())?;
             let step = if key == KeyCode::ArrowLeft {
@@ -238,7 +243,7 @@ pub fn navigate_focus(
     }
 }
 
-/// Screens where M, V, and C work.
+/// Screens where M, V, C, and H work.
 fn shortcut_screen(screen: UiScreen) -> bool {
     matches!(
         screen,
@@ -259,9 +264,10 @@ pub fn action_allowed(screen: UiScreen, action: UiAction) -> bool {
         UiAction::Pause => screen == S::InRound,
         UiAction::Restart | UiAction::Title => matches!(screen, S::Paused | S::Results),
         UiAction::Retry => screen == S::LoadFailure,
-        UiAction::Mute | UiAction::ToggleReducedMotion | UiAction::ToggleCamera => {
-            shortcut_screen(screen)
-        }
+        UiAction::Mute
+        | UiAction::ToggleReducedMotion
+        | UiAction::ToggleCamera
+        | UiAction::NextCameraHeight => shortcut_screen(screen),
         UiAction::OpenSettings => matches!(screen, S::Title | S::Paused),
         // The mode is picked on the title only, so it cannot change during a round.
         UiAction::StepSetting(SettingRow::Difficulty, _) => screen == S::Title,
@@ -355,6 +361,12 @@ pub fn dispatch_ui_actions(
             UiAction::Mute => settings.toggle_mute(),
             UiAction::ToggleReducedMotion => settings.toggle_reduced_motion(prefers_reduced_motion),
             UiAction::ToggleCamera => settings.camera_view = settings.camera_view.next(),
+            UiAction::NextCameraHeight => {
+                // Read first, so that a press in the side view does not count as a change to save.
+                if settings.camera_view == CameraView::Plate {
+                    settings.camera_height = settings.camera_height.next();
+                }
+            }
             UiAction::OpenSettings => {
                 overlay.open_from(screen);
             }
@@ -593,6 +605,205 @@ mod tests {
             );
             assert_eq!(state(&app), RoundState::PitchInFlight);
         }
+    }
+
+    // --- Spec 009 T018: H steps the camera height (contracts/camera-height.md `The H key`) ---
+
+    use crate::platform::persistence::{CameraHeight, CameraView};
+
+    #[test]
+    fn h_steps_the_camera_height_everywhere_but_loading_and_failure() {
+        assert!(super::MAPPED_KEYS.contains(&KeyCode::KeyH));
+        for screen in ALL_SCREENS {
+            let works = !matches!(screen, UiScreen::Loading | UiScreen::LoadFailure);
+            assert_eq!(
+                key(screen, KeyCode::KeyH),
+                works.then_some(UiAction::NextCameraHeight),
+                "{screen:?}"
+            );
+            assert_eq!(
+                action_allowed(screen, UiAction::NextCameraHeight),
+                works,
+                "{screen:?}"
+            );
+        }
+    }
+
+    /// On every screen where C works: H steps and saves in the plate view, and does nothing, not
+    /// even a save, in the side view. C, V, M and the height leave each other alone.
+    #[test]
+    fn h_steps_and_saves_in_the_plate_view_on_every_screen_and_does_nothing_in_the_side_view() {
+        #[derive(Resource, Default)]
+        struct Saves(usize);
+        // The persistence plugin's own save condition.
+        fn count_saves(settings: Res<PlayerSettings>, mut saves: ResMut<Saves>) {
+            if settings.is_changed() && !settings.is_added() {
+                saves.0 += 1;
+            }
+        }
+
+        let mut app = focus_app();
+        app.init_resource::<Saves>()
+            .add_systems(Update, count_saves.after(dispatch_ui_actions));
+        let screen = |app: &App| {
+            crate::presentation::ui::ui_screen(
+                state(app),
+                app.world().resource::<SettingsOverlay>(),
+            )
+        };
+        let settings = |app: &App| *app.world().resource::<PlayerSettings>();
+        let saves = |app: &App| app.world().resource::<Saves>().0;
+        let check = |app: &mut App, expected: UiScreen| {
+            assert_eq!(screen(app), expected);
+            app.update();
+            let before = settings(app);
+            assert_eq!(before.camera_view, CameraView::Plate);
+            for presses in 1..=3 {
+                let (height, saved) = (settings(app).camera_height, saves(app));
+                tap(app, &[KeyCode::KeyH]);
+                let after = settings(app);
+                assert_eq!(after.camera_height, height.next(), "{expected:?} {presses}");
+                assert_eq!(saves(app), saved + 1, "{expected:?}: saved");
+            }
+            assert_eq!(
+                settings(app),
+                before,
+                "{expected:?}: round to where it began"
+            );
+
+            tap(app, &[KeyCode::KeyC]);
+            let side = settings(app);
+            assert_eq!(side.camera_view, CameraView::Side);
+            assert_eq!(side.camera_height, before.camera_height, "C keeps it");
+            let saved = saves(app);
+            tap(app, &[KeyCode::KeyH]);
+            assert_eq!(
+                settings(app),
+                side,
+                "{expected:?}: nothing in the side view"
+            );
+            assert_eq!(saves(app), saved, "{expected:?}: and nothing to save");
+            tap(app, &[KeyCode::KeyC]);
+            for other in [KeyCode::KeyV, KeyCode::KeyM] {
+                tap(app, &[other]);
+                assert_eq!(settings(app).camera_height, before.camera_height);
+                tap(app, &[other]);
+            }
+            assert_eq!(settings(app).camera_view, CameraView::Plate);
+            assert_eq!(screen(app), expected, "no key here leaves the screen");
+            assert_eq!(swings(app), 0);
+        };
+
+        check(&mut app, UiScreen::Title);
+        click(&mut app, UiAction::OpenSettings);
+        check(&mut app, UiScreen::Settings);
+        click(&mut app, UiAction::CloseSettings);
+        tap(&mut app, &[KeyCode::Enter]);
+        check(&mut app, UiScreen::InRound);
+        tap(&mut app, &[KeyCode::Escape]);
+        check(&mut app, UiScreen::Paused);
+        tap(&mut app, &[KeyCode::Escape]);
+        for _ in 0..10 {
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            let fixed_step = app.world().resource::<crate::app::RuleClock>().step();
+            app.world_mut().write_message(SwingRequested {
+                fixed_step,
+                load_started_step: None,
+            });
+            app.update();
+            while matches!(state(&app), RoundState::PitchInFlight | RoundState::Result) {
+                app.world_mut().run_schedule(FixedUpdate);
+                app.update();
+            }
+        }
+        app.world_mut().resource_mut::<SwingCount>().0 = 0;
+        check(&mut app, UiScreen::Results);
+    }
+
+    /// H in the windup, on the pitch, with the load held and during a hit changes the picture only.
+    #[test]
+    fn h_during_a_round_is_never_a_swing_or_a_load() {
+        use crate::app::{PresentationSnapshot, RuleClock};
+        use crate::presentation::input::LoadControl;
+
+        let mut app = focus_app();
+        tap(&mut app, &[KeyCode::Enter]);
+        assert_eq!(state(&app), RoundState::Ready);
+        let press_h = |app: &mut App, moment: &str| {
+            let facts = |app: &App| {
+                let snapshot = app.world().resource::<PresentationSnapshot>();
+                (
+                    state(app),
+                    snapshot.swing_number,
+                    snapshot.score,
+                    app.world().resource::<RuleClock>().step(),
+                    *app.world().resource::<LoadControl>(),
+                    swings(app),
+                )
+            };
+            let before = facts(app);
+            let height = app.world().resource::<PlayerSettings>().camera_height;
+            // Not `tap`, which would let go of a held load.
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.press(KeyCode::KeyH);
+            app.update();
+            let mut input = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            input.release(KeyCode::KeyH);
+            input.clear();
+            app.update();
+            assert_eq!(facts(app), before, "{moment}");
+            let now = app.world().resource::<PlayerSettings>().camera_height;
+            assert_eq!(now, height.next(), "{moment}");
+        };
+        for _ in 0..40 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.update();
+        press_h(&mut app, "the windup");
+        run_fixed_until(&mut app, RoundState::PitchInFlight);
+        press_h(&mut app, "a pitch");
+        assert!(
+            app.world()
+                .resource::<LoadControl>()
+                .started_step()
+                .is_none()
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let load = *app.world().resource::<LoadControl>();
+        assert!(load.started_step().is_some(), "the load is held");
+        press_h(&mut app, "a held load");
+
+        for _ in 0..crate::app::PITCH_IDEAL_CONTACT_STEP {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
+        app.update();
+        run_fixed_until(&mut app, RoundState::Result);
+        // The load is done with on the frame after the hit, H or not.
+        app.update();
+        assert!(
+            app.world()
+                .get_resource::<crate::app::HitFlightCue>()
+                .is_some(),
+            "a hit"
+        );
+        press_h(&mut app, "a hit");
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().camera_height,
+            CameraHeight::Middle.next(),
+            "four steps on"
+        );
     }
 
     #[test]

@@ -99,6 +99,32 @@ with no interface change. The framing, blocking, callout, follow and return chec
 above the bottom of a 960x540 window, inside the test's safety margin but still on the screen. High must stay exactly
 today's camera, so the check for late swings uses the screen's edge instead of that margin.
 
+**Found while building (T011)**: not every pitch is in view to its deepest contact, as FR-011 asks. On the latest swings, the
+lowest pitches of Medium and Hard are already below the bottom of a 16:9 window. High has always done this, and spec 008's
+check stops at the plate. The lower cameras are better, not worse. Pitches wholly below the screen at the last step a swing
+can meet them, at 1280x720:
+
+| Height | Strikes, of 275 | Hard's balls off the zone, of 85 |
+|--------|-----------------|----------------------------------|
+| High | 24 | 24 |
+| Middle | 11 | 21 |
+| Low | 0 | 0 |
+
+The tests now hold every pitch in view to the plate, and past it hold Middle and Low to showing no less than High. A lower
+aim would bring more of them into view, but Middle's 0.90 is already the lowest that passes the other checks.
+
+**Found while building (T013)**: the scoreboard also touches the batter in Arcade at Large on the last swing of a round, when
+`Swing 10 of 10` is at its widest: up to 1% of the batter at High, 0.6% at Middle and 0.4% at Low, in 16:9 windows. Planning
+measured `Swing 1 of 10` only.
+
+**Checked while building (T020)**: the ball against the pitcher, in frames of a high and a low Medium fastball at 1280x720. The
+ball is drawn in front throughout. At Middle and Low a high strike stays beside or above the pitcher's head and is easy to
+see. A low strike drops past the pitcher's arm and then the edge of the white trousers, where it is harder to pick out. High
+has the same overlap, but it comes later in the pitch the lower the camera: trousers around step 34 at High, 40 at Middle
+and 46 at Low. No color was changed; the owner judges it in the playtest (quickstart step 9).
+
+**Tuning (T021)**: none. The heights and aims are as planned in the table above.
+
 ## R5. Low strikes (SC-004)
 
 How far below the zone a strike at its bottom edge ends at the catcher's depth, over all pitch types, speeds and columns:
@@ -148,6 +174,17 @@ after, until the next pre-pitch pause.
 **Rationale**: The deepest contact is at about z = −2.6, so a late swing always has a ball to meet. The rules already hold
 the ball at the glove, so nothing but the picture changes. Spec 005 carried the ball on to −5.0 only to get it off the
 screen. The ball also stays smaller: its largest size came after the glove.
+
+**Found while building (T016)**: until this is done, the lower cameras make the fly-by bigger, because they sit nearer the
+ball's path. Past the glove, an unhit ball goes over spec 005's limit of a quarter of the screen for 1 to 3 steps (up to 25 ms):
+
+| Height | Tallest | Pitches over the limit: Starter, Medium, Hard |
+|--------|---------|-----------------------------------------------|
+| High | 38% | 0 of 25, 0 of 125, 15 of 210 |
+| Middle | 41% | 5 of 25, 18 of 125, 30 of 210 |
+| Low | 43% | 15 of 25, 41 of 125, 42 of 210 |
+
+Ending the ball at the glove removes it, so User Story 2 should not be released without T024.
 
 ## R9. The closer camera (FR-016, FR-017, FR-020)
 

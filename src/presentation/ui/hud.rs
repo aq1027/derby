@@ -4005,9 +4005,11 @@ mod callout_zone_tests {
     use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, ZONE_HALF_HEIGHT};
     use crate::game::state::RoundState;
     use crate::game::swing::TimingClass;
-    use crate::platform::persistence::{PlayerSettings, ThemeId, UiSize};
+    use crate::platform::persistence::{CameraHeight, PlayerSettings, ThemeId, UiSize};
+    use crate::presentation::figures::batter_part_corners;
     use crate::presentation::plate_view::{
-        PLATE_VIEW_BALL_RADIUS, PlateViewPose, test_view::ScreenView,
+        PLATE_VIEW_BALL_RADIUS, PlateViewPose,
+        test_view::{ScreenView, distance_to_outline, outline, waiting_poses},
     };
     use crate::presentation::ui::layout_support::{
         SCREENS, drawn_rect, laid_out_app, settle, shown_descendants,
@@ -4087,13 +4089,15 @@ mod callout_zone_tests {
         };
         for (width, height, touch) in SCREENS {
             let viewport = Vec2::new(width as f32, height as f32);
-            let view = ScreenView::new(
-                &PlateViewPose::pitch_shot(viewport.x / viewport.y),
-                viewport,
-            );
+            // The callout is the same at every camera height, so it must clear the highest ring
+            // and box of the three (spec 009 T013).
             let ring_top =
                 PITCH_CONTACT_POSITION + Vec3::Y * (ZONE_HALF_HEIGHT + PLATE_VIEW_BALL_RADIUS);
-            let ring_top = view.screen(ring_top).expect("in view").y * viewport.y;
+            let ring_top = CameraHeight::ALL
+                .map(|height| plate_view(height, viewport).screen(ring_top))
+                .map(|at| at.expect("in view").y * viewport.y)
+                .into_iter()
+                .fold(f32::INFINITY, f32::min);
             for theme in ThemeId::ALL {
                 for ui_size in UiSize::ALL {
                     let settings = PlayerSettings {
@@ -4157,5 +4161,149 @@ mod callout_zone_tests {
                 }
             }
         }
+    }
+
+    fn plate_view(height: CameraHeight, viewport: Vec2) -> ScreenView {
+        ScreenView::new(
+            &PlateViewPose::pitch_shot(height, viewport.x / viewport.y),
+            viewport,
+        )
+    }
+
+    // --- Spec 009 T013: the scoreboard and the pause button leave the batter in view ---
+
+    /// The swing, score and home runs the scoreboard shows.
+    #[derive(Resource)]
+    struct ShownRound(u32, u32, u32);
+
+    fn fill_the_scoreboard(shown: Res<ShownRound>, mut snapshot: ResMut<PresentationSnapshot>) {
+        snapshot.swing_number = shown.0;
+        snapshot.score = shown.1;
+        snapshot.home_runs = shown.2;
+    }
+
+    /// The share of a drawn batter, its parts given as outlines in pixels, that is under `panel`,
+    /// sampled every `spacing` pixels.
+    fn share_covered(batter: &[Vec<Vec2>], panel: Rect, spacing: f32) -> f32 {
+        let bounds = |part: &Vec<Vec2>| {
+            part.iter()
+                .fold(Rect::EMPTY, |all, at| all.union_point(*at))
+        };
+        let under = |area: Rect| {
+            let parts: Vec<_> = batter
+                .iter()
+                .filter(|part| !bounds(part).intersect(area).is_empty())
+                .collect();
+            if parts.is_empty() {
+                return 0;
+            }
+            let count = (area.size() / spacing).ceil().as_uvec2();
+            (0..count.x)
+                .flat_map(|x| (0..count.y).map(move |y| Vec2::new(x as f32, y as f32)))
+                .map(|step| area.min + step * spacing)
+                .filter(|at| {
+                    parts
+                        .iter()
+                        .any(|part| distance_to_outline(*at, part) == 0.0)
+                })
+                .count()
+        };
+        let all = batter
+            .iter()
+            .map(bounds)
+            .fold(Rect::EMPTY, |all, part| all.union(part));
+        match under(all.intersect(panel)) {
+            0 => 0.0,
+            covered => covered as f32 / under(all) as f32,
+        }
+    }
+
+    #[test]
+    fn the_scoreboard_and_the_pause_button_leave_the_waiting_batter_in_view() {
+        let larger = [(1280, 720, false), (1920, 1080, false), (2560, 1440, false)];
+        for (width, height, touch) in SCREENS.into_iter().chain(larger) {
+            let viewport = Vec2::new(width as f32, height as f32);
+            let batters: Vec<(CameraHeight, Vec<Vec<Vec2>>)> = CameraHeight::ALL
+                .into_iter()
+                .flat_map(|camera| {
+                    let view = plate_view(camera, viewport);
+                    let at = move |corner: Vec3| view.screen(corner).expect("in view") * viewport;
+                    Difficulty::ALL
+                        .into_iter()
+                        .flat_map(|difficulty| waiting_poses(difficulty).into_iter().step_by(6))
+                        .map(move |pose| {
+                            let parts = batter_part_corners(&pose);
+                            (
+                                camera,
+                                parts.iter().map(|part| outline(&part.map(&at))).collect(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    // Accepted: in Arcade at Large the batter is partly under the scoreboard, by 1% at
+                    // most (contracts/camera-height.md `Rules the tests enforce`).
+                    let allowed: f32 = match (theme, ui_size) {
+                        (ThemeId::Arcade, UiSize::Large) => 0.02,
+                        _ => 0.0,
+                    };
+                    let mut app = laid_out_app(width, height, touch, settings);
+                    app.insert_resource(ShownRound(1, 0, 0)).add_systems(
+                        Update,
+                        fill_the_scoreboard
+                            .after(GameRulesSet)
+                            .before(super::update_hud),
+                    );
+                    app.world_mut().write_message(StartRound);
+                    // "Swing 10 of 10" is the widest the scoreboard gets.
+                    for (swing, score, home_runs) in [(1, 0, 0), (10, 8_888, 9)] {
+                        app.insert_resource(ShownRound(swing, score, home_runs));
+                        settle(&mut app);
+                        let panels = shown_panels(&mut app);
+                        assert_eq!(panels.len(), 1 + usize::from(touch), "{panels:?}");
+                        for (camera, batter) in &batters {
+                            for panel in &panels {
+                                let share = share_covered(batter, *panel, viewport.y / 360.0);
+                                assert!(
+                                    share <= allowed,
+                                    "{width}x{height} {theme:?} {ui_size:?} {camera:?} swing \
+                                     {swing}: {panel:?} covers {share} of the batter"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the shown scoreboard, and the pause button with touch, are drawn.
+    fn shown_panels(app: &mut App) -> Vec<Rect> {
+        let world = app.world_mut();
+        let panels: Vec<Entity> = world
+            .query_filtered::<Entity, Or<(With<super::ScoreboardRoot>, With<super::PauseControl>)>>(
+            )
+            .iter(world)
+            .collect();
+        let world = app.world();
+        let shown = |entity: Entity| {
+            world.get::<Visibility>(entity) != Some(&Visibility::Hidden)
+                && world.get::<Node>(entity).expect("a node").display != Display::None
+        };
+        panels
+            .into_iter()
+            .filter(|panel| {
+                let parent = world.get::<ChildOf>(*panel).expect("in the HUD").parent();
+                shown(*panel) && shown(parent)
+            })
+            .map(|panel| drawn_rect(world, panel))
+            .collect()
     }
 }

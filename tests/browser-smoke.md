@@ -813,3 +813,23 @@ input were not given, nor a separate answer on the late lean below, so none of t
 Pointed out to the owner before the verdict: late swings lean back further than in v0.2.0 (numbers in
 `specs/009-plate-view-clarity/research.md` R2). The clearest case is a far outside pitch chased in Hard and hit a few steps
 late, still called `Ideal`: the batter slides well back and the front leg runs off the bottom of the screen.
+
+## Spec 009 User Story 2: camera heights (T020, T021) - awaiting the owner's playtest (T022)
+
+Recorded 2026-12-15 on `009-plate-view-clarity`, before the commit of T009-T021.
+
+**Checked by Claude only.** Headless Chromium on desktop and emulated Android phone and tablet. No real phone and no WebKit.
+
+- [x] `cargo test` (555 and 25 passed, 1 ignored), format, lints and the wasm check. High's pinned camera, and every
+      recorded value in `src/game/` and `tests/round_flow.rs`, pass unedited.
+- [x] Release `.wasm` 9,423,114 bytes: 723 more than v0.2.0.
+- [x] Playwright on the release build: 23 passed, 1 skipped (the touch round on desktop, as expected), no console errors.
+      Settings saved by v0.2.0 keep every choice and gain the height at Middle.
+- [x] Screenshots at each height on desktop, phone and tablet: no overlap that High does not also have. On the phone the
+      callout covers the bat and the top of the batter's head in the review at all three heights, which belongs with spec
+      006's accepted exception (the interface is too big for a phone).
+- [x] Frames of the ball from the release to the plate, at each height: always drawn in front of the pitcher. A low strike
+      crosses the edge of the white trousers and is harder to pick out there (research R4).
+
+Not to be released before User Story 3's T024: an unhit ball flies past the camera larger than spec 005 allows, and the
+lower cameras make it more frequent (research R8).

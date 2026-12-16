@@ -15,11 +15,13 @@ use crate::app::{
 use crate::game::pitch::Pitch;
 use crate::game::pitching::{ZONE_HALF_HEIGHT, ZONE_HALF_WIDTH};
 use crate::game::state::RoundState;
-use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{
+    CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
+};
 use crate::presentation::animation::{BALL_RADIUS, BallVisual};
 use crate::presentation::camera::gameplay_camera_transform;
 use crate::presentation::figures::{WINDUP_START_STEP, strip_mesh};
-use crate::presentation::plate_view::{PITCH_EYE, PLATE_VIEW_BALL_RADIUS};
+use crate::presentation::plate_view::{PLATE_VIEW_BALL_RADIUS, pitch_eye};
 
 /// Rule steps the box takes to fade once the windup starts (research R13).
 pub const ZONE_BOX_FADE_STEPS: u64 = 60;
@@ -65,10 +67,10 @@ pub struct BallLaces;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct ReviewRing;
 
-/// The line of the reviewed pitch's path, and the pitch and view it was built for.
+/// The line of the reviewed pitch's path, and the pitch, view and camera height it was built for.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 pub struct ReviewPath {
-    built_for: Option<(u64, CameraView)>,
+    built_for: Option<(u64, CameraView, CameraHeight)>,
 }
 
 pub struct PitchViewPlugin;
@@ -161,11 +163,12 @@ fn turn_laces(ball: Res<BallPresentation>, mut laces: Query<&mut Transform, With
     }
 }
 
-/// The direction from `point` to the eye in `view`, and how wide the path line is there.
-fn line_of_sight(view: CameraView, point: Vec3) -> (Vec3, f32) {
+/// The direction from `point` to the eye in `view`, the plate view's at `height`, and how wide the
+/// path line is there.
+fn line_of_sight(view: CameraView, height: CameraHeight, point: Vec3) -> (Vec3, f32) {
     match view {
         CameraView::Plate => {
-            let to_eye = PITCH_EYE - point;
+            let to_eye = pitch_eye(height) - point;
             (to_eye.normalize(), to_eye.length() * PATH_LINE_WIDTH)
         }
         // The side view has no perspective.
@@ -173,9 +176,9 @@ fn line_of_sight(view: CameraView, point: Vec3) -> (Vec3, f32) {
     }
 }
 
-/// The line of `pitch` from its release to the plate, facing the eye in `view`: pairs of points on
-/// its two edges.
-fn path_edges(pitch: &Pitch, view: CameraView) -> Vec<[Vec3; 2]> {
+/// The line of `pitch` from its release to the plate, facing the eye in `view` (the plate view's at
+/// `height`): pairs of points on its two edges.
+fn path_edges(pitch: &Pitch, view: CameraView, height: CameraHeight) -> Vec<[Vec3; 2]> {
     let last = pitch.plate_step();
     let mut points: Vec<Vec3> = (0..PATH_LINE_POINTS)
         .map(|index| pitch.position_at(index * last / PATH_LINE_POINTS))
@@ -185,7 +188,7 @@ fn path_edges(pitch: &Pitch, view: CameraView) -> Vec<[Vec3; 2]> {
     (0..points.len())
         .map(|index| {
             let along = points[(index + 1).min(points.len() - 1)] - points[index.saturating_sub(1)];
-            let (to_eye, width) = line_of_sight(view, points[index]);
+            let (to_eye, width) = line_of_sight(view, height, points[index]);
             // Square to both the path and the line of sight, and kept from flipping over where the
             // ball comes nearly straight at the eye.
             let across = along.cross(to_eye).normalize_or(side);
@@ -238,8 +241,8 @@ type RingQuery<'w, 's> = Query<
     (With<ReviewRing>, Without<ReviewPath>),
 >;
 
-/// Shows the ring and the path line for the reviewed pitch. The line is built once for each pitch
-/// and view; the side view shows the line only.
+/// Shows the ring and the path line for the reviewed pitch. The line is built once for each pitch,
+/// view and camera height; the side view shows the line only.
 #[allow(clippy::too_many_arguments)]
 fn update_review(
     mut commands: Commands,
@@ -271,13 +274,17 @@ fn update_review(
         let Some(review) = review else {
             continue;
         };
-        let wanted = Some((review.path.id(), view));
+        let wanted = Some((review.path.id(), view, settings.camera_height));
         if path.built_for != wanted {
             path.built_for = wanted;
             // The old mesh goes with its last handle.
-            commands.entity(entity).insert(Mesh3d(
-                meshes.add(strip_mesh(&path_edges(&review.path, view))),
-            ));
+            commands
+                .entity(entity)
+                .insert(Mesh3d(meshes.add(strip_mesh(&path_edges(
+                    &review.path,
+                    view,
+                    settings.camera_height,
+                )))));
         }
     }
 }
@@ -799,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn the_path_line_is_built_once_for_each_pitch_and_view() {
+    fn the_path_line_is_built_once_for_each_pitch_view_and_height() {
         let mut app = app_with_box(PlayerSettings::default());
         let line = |app: &mut App| {
             let world = app.world_mut();
@@ -811,9 +818,21 @@ mod tests {
                 .id()
         };
         run_to(&mut app, RoundState::Result);
-        let first = line(&mut app);
+        let mut first = line(&mut app);
         run_steps(&mut app, 20);
         assert_eq!(line(&mut app), first, "kept for the whole review");
+        // Spec 009 T016: a new height shows on the next frame, and goes on showing.
+        for height in [CameraHeight::Low, CameraHeight::High] {
+            app.world_mut()
+                .resource_mut::<PlayerSettings>()
+                .camera_height = height;
+            app.update();
+            assert_ne!(line(&mut app), first, "built again to face {height:?}");
+            first = line(&mut app);
+            app.update();
+            assert_eq!(line(&mut app), first, "and kept");
+            assert_eq!(review_shown(&mut app), ALL, "{height:?}");
+        }
         app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
         app.update();
         assert_ne!(line(&mut app), first, "built again to face the side view");
@@ -829,16 +848,22 @@ mod tests {
             for (across, up) in [(-1.0, 1.0), (0.0, 0.0), (1.0, -1.0)] {
                 let location = Location::new(across, up).expect("finite");
                 let pitch = Pitch::new(1, Difficulty::Medium, PitchPlan { kind, location });
-                for view in [CameraView::Plate, CameraView::Side] {
-                    let context = format!("{kind:?} {across},{up} {view:?}");
-                    let edges = path_edges(&pitch, view);
+                let plate = CameraHeight::ALL.map(|height| (CameraView::Plate, height));
+                let side = CameraHeight::ALL.map(|height| (CameraView::Side, height));
+                for (view, height) in plate.into_iter().chain(side) {
+                    let context = format!("{kind:?} {across},{up} {view:?} {height:?}");
+                    let edges = path_edges(&pitch, view, height);
+                    if view == CameraView::Side {
+                        let high = path_edges(&pitch, view, CameraHeight::High);
+                        assert_eq!(edges, high, "{context}: the height changes nothing here");
+                    }
                     let middle = |pair: &[Vec3; 2]| (pair[0] + pair[1]) * 0.5;
                     let (first, last) = (middle(&edges[0]), middle(&edges[edges.len() - 1]));
                     assert!(first.distance(pitch.position_at(0)) < 1e-4, "{context}");
                     assert!(last.distance(pitch.crossing()) < 1e-4, "{context}");
                     let mut previous = edges[0][1] - edges[0][0];
                     for pair in &edges {
-                        let (to_eye, wanted) = line_of_sight(view, middle(pair));
+                        let (to_eye, wanted) = line_of_sight(view, height, middle(pair));
                         let width = pair[1] - pair[0];
                         let seen = width.reject_from(to_eye).length();
                         assert!((seen / wanted - 1.0).abs() < 0.02, "{context}: {seen}");

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::pitching::Difficulty;
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 5;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -114,7 +114,7 @@ pub enum CameraView {
 }
 
 impl CameraView {
-    /// The other view: the Settings stepper (either direction) and the C key both flip it.
+    /// The other view, for the C key. The Camera row steps through the plate view's heights too.
     pub fn next(self) -> Self {
         match self {
             CameraView::Plate => CameraView::Side,
@@ -135,6 +135,53 @@ impl CameraView {
             "side" => Some(CameraView::Side),
             _ => None,
         }
+    }
+}
+
+/// How high the plate view's camera sits (spec 009); serialized as lowercase strings. Its eye and aim
+/// for each height are in `plate_view.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraHeight {
+    /// The view of v0.2.0, from about the batter's eye height.
+    High,
+    #[default]
+    Middle,
+    /// Level with the middle of the strike zone.
+    Low,
+}
+
+impl CameraHeight {
+    /// Stepper order; the H key wraps around.
+    pub const ALL: [CameraHeight; 3] =
+        [CameraHeight::High, CameraHeight::Middle, CameraHeight::Low];
+
+    /// The height the H key steps to.
+    pub fn next(self) -> Self {
+        step_wrapping(&Self::ALL, self, 1)
+    }
+
+    /// The plate view at this height, as the Camera row names it.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            CameraHeight::High => "Plate, high",
+            CameraHeight::Middle => "Plate, middle",
+            CameraHeight::Low => "Plate, low",
+        }
+    }
+
+    pub fn storage_name(self) -> &'static str {
+        match self {
+            CameraHeight::High => "high",
+            CameraHeight::Middle => "middle",
+            CameraHeight::Low => "low",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|height| height.storage_name() == name)
     }
 }
 
@@ -184,9 +231,9 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 5 (spec 002's `contracts/settings-storage.md`, extended by
-/// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md` and spec 008's
-/// `contracts/round-and-modes.md`).
+/// Player settings, schema version 6 (spec 002's `contracts/settings-storage.md`, extended by
+/// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md`, spec 008's
+/// `contracts/round-and-modes.md` and spec 009's `contracts/camera-height.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -204,6 +251,8 @@ pub struct PlayerSettings {
     pub timing_meter: bool,
     /// The gameplay camera; versions 1 and 2 load as the plate view.
     pub camera_view: CameraView,
+    /// How high the plate view sits, kept while the side view is on; versions 1 to 5 load as Middle.
+    pub camera_height: CameraHeight,
     /// Which half loads on a touch screen; versions 1 to 3 load as left loads.
     pub touch_zones: TouchZones,
     /// The mode the next round is played in, picked on the title; versions 1 to 4 load as Starter.
@@ -223,6 +272,7 @@ impl Default for PlayerSettings {
             camera_shake: true,
             timing_meter: true,
             camera_view: CameraView::Plate,
+            camera_height: CameraHeight::Middle,
             touch_zones: TouchZones::LeftLoads,
             difficulty: Difficulty::Starter,
         }
@@ -230,7 +280,7 @@ impl Default for PlayerSettings {
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 5; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 6; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -244,7 +294,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=5)) {
+        if !matches!(version, Some(1..=6)) {
             return defaults;
         }
 
@@ -262,7 +312,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=5)) {
+        if matches!(version, Some(2..=6)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -276,20 +326,25 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3..=5)) {
+        if matches!(version, Some(3..=6)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if matches!(version, Some(4 | 5)) {
+        if matches!(version, Some(4..=6)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
         }
-        if version == Some(5) {
+        if matches!(version, Some(5 | 6)) {
             settings.difficulty = text_field("difficulty")
                 .and_then(difficulty_from_storage_name)
                 .unwrap_or(defaults.difficulty);
+        }
+        if version == Some(6) {
+            settings.camera_height = text_field("camera_height")
+                .and_then(CameraHeight::from_storage_name)
+                .unwrap_or(defaults.camera_height);
         }
         settings
     }
@@ -353,6 +408,33 @@ impl PlayerSettings {
             self.reduced_motion,
             direction,
         );
+    }
+
+    /// Steps the Camera row: the plate view at each height, then the side view, wrapping. The side
+    /// view leaves the height as it was, for C to go back to.
+    pub fn step_camera(&mut self, direction: i32) {
+        const CHOICES: [Option<CameraHeight>; 4] = [
+            Some(CameraHeight::High),
+            Some(CameraHeight::Middle),
+            Some(CameraHeight::Low),
+            None,
+        ];
+        let current = (self.camera_view == CameraView::Plate).then_some(self.camera_height);
+        match step_wrapping(&CHOICES, current, direction) {
+            Some(height) => {
+                self.camera_view = CameraView::Plate;
+                self.camera_height = height;
+            }
+            None => self.camera_view = CameraView::Side,
+        }
+    }
+
+    /// The Camera row's choice in words.
+    pub fn camera_name(&self) -> &'static str {
+        match self.camera_view {
+            CameraView::Plate => self.camera_height.display_name(),
+            CameraView::Side => self.camera_view.display_name(),
+        }
     }
 
     /// Resets every row of the Settings screen. The difficulty is picked on the title, so it stays.
@@ -605,7 +687,7 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::{
-        CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
+        CameraHeight, CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
         SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key, records_to_save,
     };
     use crate::game::pitching::Difficulty;
@@ -698,6 +780,7 @@ mod tests {
             camera_shake: false,
             timing_meter: false,
             camera_view: CameraView::Side,
+            camera_height: CameraHeight::Low,
             touch_zones: TouchZones::RightLoads,
             difficulty: Difficulty::Medium,
         };
@@ -705,15 +788,18 @@ mod tests {
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
 
         assert_eq!(restored, settings);
-        let plate = PlayerSettings {
-            camera_view: CameraView::Plate,
-            touch_zones: TouchZones::LeftLoads,
-            ..settings
-        };
-        assert_eq!(
-            PlayerSettings::from_storage_value(Some(&plate.to_storage_value())),
-            plate
-        );
+        for camera_height in CameraHeight::ALL {
+            let plate = PlayerSettings {
+                camera_view: CameraView::Plate,
+                camera_height,
+                touch_zones: TouchZones::LeftLoads,
+                ..settings
+            };
+            assert_eq!(
+                PlayerSettings::from_storage_value(Some(&plate.to_storage_value())),
+                plate
+            );
+        }
     }
 
     #[test]
@@ -737,13 +823,13 @@ mod tests {
     }
 
     #[test]
-    fn version_five_is_written_with_every_field() {
+    fn version_six_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 5,
+                "schema_version": 6,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -752,6 +838,7 @@ mod tests {
                 "camera_shake": true,
                 "timing_meter": true,
                 "camera_view": "plate",
+                "camera_height": "middle",
                 "touch_zones": "left_loads",
                 "difficulty": "starter"
             })
@@ -780,7 +867,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 5, "always held and written as 5");
+        assert_eq!(migrated.schema_version, 6, "always held and written as 6");
     }
 
     #[test]
@@ -895,7 +982,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 5, "always held and written as 5");
+            assert_eq!(migrated.schema_version, 6, "always held and written as 6");
         }
     }
 
@@ -932,6 +1019,113 @@ mod tests {
         assert_eq!(CameraView::Side.display_name(), "Side view");
     }
 
+    // --- Spec 009: the camera height ---
+
+    #[test]
+    fn camera_height_steps_down_round_to_high_and_names_itself() {
+        assert_eq!(CameraHeight::default(), CameraHeight::Middle);
+        for (height, next, stored, shown) in [
+            (
+                CameraHeight::High,
+                CameraHeight::Middle,
+                "high",
+                "Plate, high",
+            ),
+            (
+                CameraHeight::Middle,
+                CameraHeight::Low,
+                "middle",
+                "Plate, middle",
+            ),
+            (CameraHeight::Low, CameraHeight::High, "low", "Plate, low"),
+        ] {
+            assert_eq!(height.next(), next);
+            assert_eq!(height.display_name(), shown);
+            assert_eq!(height.storage_name(), stored);
+            assert_eq!(CameraHeight::from_storage_name(stored), Some(height));
+            assert_eq!(serde_json::to_value(height).unwrap(), stored, "as written");
+        }
+        for unknown in ["", "HIGH", "lowest", "Plate, high"] {
+            assert_eq!(CameraHeight::from_storage_name(unknown), None, "{unknown}");
+        }
+    }
+
+    fn stored_v6(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":6,{fields}}}"#)))
+    }
+
+    #[test]
+    fn version_six_reads_the_camera_height_and_falls_back_on_its_own() {
+        for height in CameraHeight::ALL {
+            let name = height.storage_name();
+            let settings = stored_v6(&format!(r#""camera_height":"{name}""#));
+            assert_eq!(settings.camera_height, height);
+        }
+        let others = r#""theme":"minimal","camera_view":"side","touch_zones":"right_loads","difficulty":"hard""#;
+        let kept = PlayerSettings {
+            theme: ThemeId::Minimal,
+            camera_view: CameraView::Side,
+            touch_zones: TouchZones::RightLoads,
+            difficulty: Difficulty::Hard,
+            ..PlayerSettings::default()
+        };
+        assert_eq!(kept.camera_height, CameraHeight::Middle);
+        for invalid in [r#""lowest""#, r#""LOW""#, "1", "null", "{}"] {
+            let settings = stored_v6(&format!(r#"{others},"camera_height":{invalid}"#));
+            assert_eq!(settings, kept, "{invalid}");
+        }
+        assert_eq!(stored_v6(others), kept, "missing");
+        assert_eq!(
+            stored_v6(r#""theme":"neon","camera_height":"low""#),
+            PlayerSettings {
+                camera_height: CameraHeight::Low,
+                ..PlayerSettings::default()
+            },
+            "another field's fallback leaves the height alone"
+        );
+    }
+
+    /// What v0.2.0 saved, field for field: everything is kept, and the camera starts at Middle.
+    #[test]
+    fn settings_saved_by_v0_2_0_keep_every_field_and_start_at_the_middle_height() {
+        let saved = r#"{"schema_version":5,"sound_enabled":false,"reduced_motion":true,"theme":"arcade","volume_percent":70,"ui_size":"large","camera_shake":false,"timing_meter":false,"camera_view":"side","touch_zones":"right_loads","difficulty":"hard"}"#;
+        assert_eq!(
+            PlayerSettings::from_storage_value(Some(saved)),
+            PlayerSettings {
+                schema_version: 6,
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                theme: ThemeId::Arcade,
+                volume_percent: 70,
+                ui_size: UiSize::Large,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Side,
+                camera_height: CameraHeight::Middle,
+                touch_zones: TouchZones::RightLoads,
+                difficulty: Difficulty::Hard,
+            }
+        );
+    }
+
+    #[test]
+    fn versions_one_to_five_ignore_a_stray_camera_height() {
+        for version in 1..=5 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"camera_height":"low"}}"#
+            )));
+            assert_eq!(
+                settings,
+                PlayerSettings {
+                    sound_enabled: false,
+                    ..PlayerSettings::default()
+                },
+                "{version}"
+            );
+            assert_eq!(settings.camera_height, CameraHeight::Middle, "{version}");
+        }
+    }
+
     #[test]
     fn spec_001_settings_migrate_and_keep_mute_and_reduced_motion() {
         let migrated = PlayerSettings::from_storage_value(Some(
@@ -945,7 +1139,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 5, "always held and written as 5");
+        assert_eq!(migrated.schema_version, 6, "always held and written as 6");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -1008,7 +1202,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":6,"sound_enabled":false,"camera_view":"side"}"#),
+            Some(r#"{"schema_version":7,"sound_enabled":false,"camera_height":"low"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -1054,7 +1248,7 @@ mod tests {
             )));
             assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
             assert!(!settings.sound_enabled, "{version}");
-            assert_eq!(settings.schema_version, 5, "{version}");
+            assert_eq!(settings.schema_version, 6, "{version}");
         }
         let v4 = stored_v4(
             r#""theme":"arcade","volume_percent":20,"camera_view":"side",
@@ -1224,6 +1418,7 @@ mod tests {
             camera_shake: false,
             timing_meter: false,
             camera_view: CameraView::Side,
+            camera_height: CameraHeight::High,
             touch_zones: TouchZones::RightLoads,
             ..PlayerSettings::default()
         };
