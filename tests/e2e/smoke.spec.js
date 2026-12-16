@@ -203,53 +203,69 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
   expect(problems).toEqual([]);
 });
 
-/** Opens the game with `difficulty` picked before, and lets a few pitches go. */
-async function letPitchesGo(page, testInfo, difficulty) {
-  const settings = {
-    schema_version: 5,
-    sound_enabled: true,
-    reduced_motion: null,
-    theme: "ballpark",
-    volume_percent: 50,
-    ui_size: "medium",
-    camera_shake: true,
-    timing_meter: true,
-    camera_view: "plate",
-    touch_zones: "left_loads",
-    difficulty,
-  };
+/** The settings v0.2.0 saved (version 5), less the difficulty; two are not at their defaults. */
+const SAVED_BY_V0_2_0 = {
+  schema_version: 5,
+  sound_enabled: true,
+  reduced_motion: null,
+  theme: "ballpark",
+  volume_percent: 40,
+  ui_size: "medium",
+  camera_shake: false,
+  timing_meter: true,
+  camera_view: "plate",
+  touch_zones: "left_loads",
+};
+
+/** Opens the game with `settings` saved before, and lets a few pitches go; `name` starts each shot's. */
+async function letPitchesGo(page, testInfo, settings, name) {
   await page.addInitScript((saved) => {
     if (!localStorage.getItem("derby.settings")) localStorage.setItem("derby.settings", saved);
   }, JSON.stringify(settings));
   const problems = await openGame(page);
-  await shot(page, testInfo, `${difficulty}-title`);
+  await shot(page, testInfo, `${name}-title`);
 
   if (testInfo.project.metadata.touch) await tapPrimaryButton(page);
   else await page.keyboard.press("Enter");
   // The box shows in full for a quarter of a second, then fades over half a second.
-  await shot(page, testInfo, `${difficulty}-zone-box`);
+  await shot(page, testInfo, `${name}-zone-box`);
   // No swing: pitch after pitch is let go. Each one's review stays up for 1.2 of about 3.2 seconds,
   // so shots a little apart catch it whatever the screenshots cost.
   for (let index = 1; index <= 6; index++) {
     await page.waitForTimeout(600);
-    await shot(page, testInfo, `${difficulty}-let-go-${index}`);
+    await shot(page, testInfo, `${name}-let-go-${index}`);
   }
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("derby.settings")));
-  expect(saved.difficulty).toBe(difficulty);
   return problems;
+}
+
+/**
+ * The game saves only when a setting changes, so mute and unmute to see what it holds. Every
+ * choice must be as it was saved before, with `expected` on top.
+ */
+async function expectSettingsKept(page, before, expected) {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("derby.settings")));
+  for (const sound of [false, true]) {
+    await page.keyboard.press("m");
+    await expect.poll(async () => (await saved()).sound_enabled).toBe(sound);
+  }
+  expect(await saved()).toEqual({ ...before, ...expected });
 }
 
 test("Medium, picked before: the title's picker, the strike zone box, and the review of a pitch let go", async ({
   page,
 }, testInfo) => {
-  const problems = await letPitchesGo(page, testInfo, "medium");
+  const before = { ...SAVED_BY_V0_2_0, difficulty: "medium" };
+  const problems = await letPitchesGo(page, testInfo, before, "medium");
+  await expectSettingsKept(page, before, { schema_version: 6, camera_height: "middle" });
   expect(problems).toEqual([]);
 });
 
 test("Hard, picked before: pitches let go, then ten swings to the results and Hard's own best", async ({
   page,
 }, testInfo) => {
-  const problems = await letPitchesGo(page, testInfo, "hard");
+  const before = { ...SAVED_BY_V0_2_0, difficulty: "hard" };
+  const problems = await letPitchesGo(page, testInfo, before, "hard");
+  await expectSettingsKept(page, before, { schema_version: 6, camera_height: "middle" });
   const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   const deadline = Date.now() + 150_000;
   let swings = 0;
@@ -269,3 +285,12 @@ test("Hard, picked before: pitches let go, then ten swings to the results and Ha
   await shot(page, testInfo, "hard-results");
   expect(problems).toEqual([]);
 });
+
+for (const height of ["high", "middle", "low"]) {
+  test(`the camera height ${height}, saved before: pitches let go`, async ({ page }, testInfo) => {
+    const before = { ...SAVED_BY_V0_2_0, schema_version: 6, difficulty: "medium", camera_height: height };
+    const problems = await letPitchesGo(page, testInfo, before, `height-${height}`);
+    await expectSettingsKept(page, before, {});
+    expect(problems).toEqual([]);
+  });
+}

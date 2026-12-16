@@ -272,6 +272,7 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
             ("M", "Mute"),
             ("V", "Reduced motion"),
             ("C", "Camera view"),
+            ("H", "Camera height"),
         ],
         UiScreen::Paused => &[
             ("Space / Click", "Swing"),
@@ -280,12 +281,13 @@ pub fn controls_for(screen: UiScreen) -> &'static [(&'static str, &'static str)]
             ("M", "Mute"),
             ("V", "Reduced motion"),
             ("C", "Camera view"),
+            ("H", "Camera height"),
         ],
         _ => &[],
     }
 }
 
-/// What the Settings rows replace (M, V and C) in the touch lists.
+/// What the Settings rows replace (M, V, C and H) in the touch lists.
 const TOUCH_SETTINGS_LINE: &str = "Sound, motion, camera, zones";
 
 /// The title and paused lists while touch UI shows: the zones, the menu buttons, and Settings
@@ -1242,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn the_title_and_pause_controls_list_c_for_the_camera_after_v() {
+    fn the_title_and_pause_controls_list_c_and_h_for_the_camera_after_v() {
         for screen in [UiScreen::Title, UiScreen::Paused] {
             let controls = controls_for(screen);
             let v = controls
@@ -1254,6 +1256,12 @@ mod tests {
                 Some(&("C", "Camera view")),
                 "{screen:?}"
             );
+            assert_eq!(
+                controls.get(v + 2),
+                Some(&("H", "Camera height")),
+                "{screen:?}"
+            );
+            assert_eq!(controls.len(), v + 3, "{screen:?}: nothing after it");
         }
     }
 
@@ -2013,9 +2021,10 @@ mod tests {
 
     use crate::presentation::ui::test_support::{desktop_ui_app, shown};
 
-    /// Spec 005's title and pause controls lists, byte for byte. Written out here, not taken from
+    /// The title and pause controls lists for a keyboard, byte for byte. Written out here, not taken from
     /// `controls_for`, so a change to the keyboard wording fails this guard.
-    const SPEC_005_TITLE_CONTROLS: [(&str, &str); 7] = [
+    /// Spec 009 adds H at the end.
+    const KEY_TITLE_CONTROLS: [(&str, &str); 8] = [
         ("Space / Click", "Swing"),
         ("Esc", "Pause"),
         ("Enter", "Start"),
@@ -2023,14 +2032,16 @@ mod tests {
         ("M", "Mute"),
         ("V", "Reduced motion"),
         ("C", "Camera view"),
+        ("H", "Camera height"),
     ];
-    const SPEC_005_PAUSE_CONTROLS: [(&str, &str); 6] = [
+    const KEY_PAUSE_CONTROLS: [(&str, &str); 7] = [
         ("Space / Click", "Swing"),
         ("Esc / Enter", "Resume"),
         ("R", "Restart"),
         ("M", "Mute"),
         ("V", "Reduced motion"),
         ("C", "Camera view"),
+        ("H", "Camera height"),
     ];
 
     /// The shown texts on `screen`'s panel, in reading order.
@@ -2075,11 +2086,11 @@ mod tests {
     }
 
     #[test]
-    fn without_touch_ui_the_title_and_pause_lists_read_exactly_as_spec_005() {
+    fn without_touch_ui_the_title_and_pause_lists_read_exactly_as_the_contracts() {
         let mut app = desktop_ui_app(1280, 720);
         assert_eq!(round_state(&app), RoundState::Title);
         let title = panel_texts(&mut app, UiScreen::Title);
-        assert_lists(&title, &SPEC_005_TITLE_CONTROLS, UiScreen::Title);
+        assert_lists(&title, &KEY_TITLE_CONTROLS, UiScreen::Title);
 
         app.world_mut().write_message(StartRound);
         app.update();
@@ -2088,7 +2099,7 @@ mod tests {
         app.update();
         assert_eq!(round_state(&app), RoundState::Paused);
         let paused = panel_texts(&mut app, UiScreen::Paused);
-        assert_lists(&paused, &SPEC_005_PAUSE_CONTROLS, UiScreen::Paused);
+        assert_lists(&paused, &KEY_PAUSE_CONTROLS, UiScreen::Paused);
     }
 
     #[test]
@@ -2174,7 +2185,7 @@ mod tests {
             .windows(flat.len())
             .any(|window| window.iter().map(String::as_str).eq(flat.iter().copied()));
         assert!(found, "{screen:?} lists {flat:?}; shown: {texts:?}");
-        for keys in ["Space / Click", "Esc", "Esc / Enter", "M", "V", "C"] {
+        for keys in ["Space / Click", "Esc", "Esc / Enter", "M", "V", "C", "H"] {
             assert!(
                 !texts.iter().any(|text| text == keys),
                 "{screen:?} still shows key {keys:?}"
@@ -2229,7 +2240,7 @@ mod tests {
     fn a_touchscreen_laptop_lists_touch_wording_after_its_first_touch() {
         let mut app = desktop_ui_app(1280, 720);
         let title = panel_texts(&mut app, UiScreen::Title);
-        assert_lists(&title, &SPEC_005_TITLE_CONTROLS, UiScreen::Title);
+        assert_lists(&title, &KEY_TITLE_CONTROLS, UiScreen::Title);
         app.world_mut()
             .resource_mut::<crate::presentation::touch::InputMode>()
             .touch_seen = true;
@@ -2550,5 +2561,22 @@ mod tests {
                 assert_eq!(arrows[0], *places, "{width}x{height}");
             }
         }
+    }
+
+    /// Spec 009 T019: the title is checked with its picker and best above, the same way.
+    #[test]
+    fn the_pause_menu_fits_with_every_key_listed_in_every_theme_and_size() {
+        every_look(|width, height, touch, settings, context| {
+            let mut app = laid_out_app(width, height, touch, settings);
+            app.world_mut().write_message(StartRound);
+            app.update();
+            app.world_mut().write_message(crate::game::PauseRequested);
+            settle(&mut app);
+            assert_eq!(round_state(&app), RoundState::Paused, "{context}");
+            let texts = panel_texts(&mut app, UiScreen::Paused);
+            let listed = texts.iter().any(|text| text == "Camera height");
+            assert_eq!(listed, !touch, "{context}: {texts:?}");
+            assert_menu_fits(&mut app, UiScreen::Paused, context);
+        });
     }
 }

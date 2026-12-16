@@ -101,6 +101,7 @@ fn update_gameplay_camera(
             .map(|contact| contact.meet_step),
         hit: hit.as_deref(),
         reduced_motion: settings.effective_reduced_motion(system_preference.prefers_reduced_motion),
+        height: settings.camera_height,
     };
     let view = gameplay_view(settings.camera_view, *ball, plate, aspect, shake_offset);
     if *transform != view.transform {
@@ -257,11 +258,13 @@ mod tests {
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::swing::SwingResult;
-    use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
+    use crate::platform::persistence::{
+        CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
+    };
     use crate::presentation::animation::{flight_scene_position, landing_marker_position};
     use crate::presentation::figures::{FigureKind, figure_points};
     use crate::presentation::plate_view::{
-        PITCH_EYE, PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
+        PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT, pitch_eye,
     };
     use crate::presentation::stadium::{StadiumPart, spawn_stadium};
 
@@ -545,15 +548,20 @@ mod tests {
 
     #[test]
     fn the_plate_view_starts_from_the_still_pitch_shot_with_scaled_shake() {
-        for aspect in [REFERENCE_ASPECT, 4.0 / 3.0] {
-            let pose = PlateViewPose::pitch_shot(aspect);
+        let heights = CameraHeight::ALL.into_iter();
+        for (height, aspect) in heights.flat_map(|at| [(at, REFERENCE_ASPECT), (at, 4.0 / 3.0)]) {
+            let inputs = PlateViewInputs {
+                height,
+                ..PlateViewInputs::default()
+            };
+            let pose = PlateViewPose::pitch_shot(height, aspect);
             let still = gameplay_view(
                 CameraView::Plate,
                 BallPresentation::Pitch {
                     position: PITCH_CONTACT_POSITION,
                     spin: Quat::IDENTITY,
                 },
-                PlateViewInputs::default(),
+                inputs,
                 aspect,
                 Vec3::ZERO,
             );
@@ -564,11 +572,11 @@ mod tests {
             let shaken = gameplay_view(
                 CameraView::Plate,
                 BallPresentation::Waiting,
-                PlateViewInputs::default(),
+                inputs,
                 aspect,
                 shake,
             );
-            let offset = shaken.transform.translation - PITCH_EYE;
+            let offset = shaken.transform.translation - pitch_eye(height);
             let base = pose.transform();
             assert!((offset.dot(*base.right()) - shake.x * PLATE_VIEW_SHAKE_SCALE).abs() < 1e-5);
             assert!((offset.dot(*base.up()) - shake.y * PLATE_VIEW_SHAKE_SCALE).abs() < 1e-5);
@@ -605,7 +613,7 @@ mod tests {
         let (transform, projection) = camera(&mut app);
         assert_eq!(
             transform,
-            PlateViewPose::pitch_shot(REFERENCE_ASPECT).transform()
+            PlateViewPose::pitch_shot(CameraHeight::default(), REFERENCE_ASPECT).transform()
         );
         assert!(
             matches!(projection, Projection::Perspective(_)),
@@ -624,7 +632,7 @@ mod tests {
         };
         assert!(
             (perspective.fov
-                - PlateViewPose::pitch_shot(REFERENCE_ASPECT)
+                - PlateViewPose::pitch_shot(CameraHeight::default(), REFERENCE_ASPECT)
                     .vertical_fov_deg
                     .to_radians())
             .abs()
@@ -656,11 +664,12 @@ mod tests {
             meet_step: Some(500),
             hit: Some(&cue),
             reduced_motion: false,
+            height: CameraHeight::default(),
         };
         let expected = inputs.pose(REFERENCE_ASPECT);
         assert_ne!(
             expected,
-            PlateViewPose::pitch_shot(REFERENCE_ASPECT),
+            PlateViewPose::pitch_shot(CameraHeight::default(), REFERENCE_ASPECT),
             "moved"
         );
         let view = gameplay_view(
@@ -726,6 +735,7 @@ mod tests {
                 meet_step: world.resource::<FigureCues>().contact.map(|c| c.meet_step),
                 hit: Some(&cue),
                 reduced_motion: false,
+                height: CameraHeight::default(),
             };
             let expected = inputs.pose(REFERENCE_ASPECT).transform();
             let mut query = world.query_filtered::<&Transform, With<GameplayCamera>>();
@@ -733,7 +743,8 @@ mod tests {
             assert!(transform.translation.distance(expected.translation) < 1e-5);
             let turned = transform.forward().angle_between(*expected.forward());
             assert!(turned < 1e-3, "{turned}");
-            moved |= transform != PlateViewPose::pitch_shot(REFERENCE_ASPECT).transform();
+            moved |= transform
+                != PlateViewPose::pitch_shot(CameraHeight::default(), REFERENCE_ASPECT).transform();
         }
         assert!(moved, "the camera follows the hit");
     }
@@ -770,6 +781,7 @@ mod tests {
                     meet_step: Some(meet),
                     hit: Some(&cue),
                     reduced_motion: false,
+                    height: CameraHeight::default(),
                 };
                 for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(1024.0, 768.0)] {
                     let aspect = viewport.x / viewport.y;
@@ -874,6 +886,7 @@ mod tests {
                         meet_step: world.resource::<FigureCues>().contact.map(|c| c.meet_step),
                         hit: Some(&cue),
                         reduced_motion: false,
+                        height: CameraHeight::default(),
                     };
                     let expected = inputs.pose(REFERENCE_ASPECT).transform();
                     assert!(
@@ -886,6 +899,160 @@ mod tests {
             }
         }
         assert_eq!(views_seen, [true, true]);
+    }
+
+    // --- Spec 009 T016: the saved height, live ---
+
+    /// What a change of height must leave alone (FR-009).
+    fn round_facts(app: &App) -> (crate::game::state::RoundState, u32, u32, u32, u64) {
+        use crate::app::{Initialization, PresentationSnapshot, RuleClock};
+        let world = app.world();
+        let snapshot = world.resource::<PresentationSnapshot>();
+        (
+            world.resource::<Initialization>().state(),
+            snapshot.swing_number,
+            snapshot.score,
+            snapshot.home_runs,
+            world.resource::<RuleClock>().step(),
+        )
+    }
+
+    fn drawn_camera(app: &mut App) -> (Transform, Projection) {
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<(&Transform, &Projection), With<GameplayCamera>>();
+        let (transform, projection) = query.single(world).unwrap();
+        (*transform, projection.clone())
+    }
+
+    /// Steps through the heights on the frame now, leaving the one it started with: each shows on
+    /// the next frame, as the pose that height gives for this step, with the ball in view.
+    fn check_every_height_now(app: &mut App, moment: &str) {
+        use crate::app::{ContactKind, FigureCues, HitFlightCue};
+        use crate::presentation::animation::ball_scene_position;
+        use crate::presentation::plate_view::test_view::ScreenView;
+
+        let before = round_facts(app);
+        let first = app.world().resource::<PlayerSettings>().camera_height;
+        let mut height = first;
+        loop {
+            height = height.next();
+            app.world_mut()
+                .resource_mut::<PlayerSettings>()
+                .camera_height = height;
+            app.update();
+            assert_eq!(round_facts(app), before, "{moment}: {height:?}");
+            let (transform, projection) = drawn_camera(app);
+            let world = app.world();
+            let inputs = PlateViewInputs {
+                step: before.4,
+                meet_step: world
+                    .resource::<FigureCues>()
+                    .contact
+                    .filter(|contact| contact.kind == ContactKind::Contact)
+                    .map(|contact| contact.meet_step),
+                hit: world.get_resource::<HitFlightCue>(),
+                reduced_motion: false,
+                height,
+            };
+            let pose = inputs.pose(REFERENCE_ASPECT);
+            assert_eq!(transform, pose.transform(), "{moment}: {height:?}");
+            let Projection::Perspective(perspective) = projection else {
+                panic!("{moment}: the plate view's projection");
+            };
+            assert_eq!(perspective.fov, pose.vertical_fov_deg.to_radians());
+            let ball = *world.resource::<BallPresentation>();
+            if ball != BallPresentation::Waiting {
+                let view = ScreenView::new(&pose, Vec2::new(1280.0, 720.0));
+                let ball = ball_scene_position(ball);
+                assert!(view.in_view(ball), "{moment}: {height:?} loses the ball");
+            }
+            if height == first {
+                break;
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_of_height_shows_at_once_and_leaves_the_round_alone() {
+        use crate::app::{
+            AssetsReady, HitFlightCue, Initialization, PITCH_IDEAL_CONTACT_STEP, RuleClock,
+            build_app,
+        };
+        use crate::game::{PauseRequested, StartRound, SwingRequested, state::RoundState};
+
+        let mut app = build_app();
+        app.add_plugins(super::GameplayCameraPlugin);
+        // Shake off, so the camera's transform is exactly the pose.
+        app.insert_resource(PlayerSettings {
+            camera_shake: false,
+            ..PlayerSettings::default()
+        });
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        check_every_height_now(&mut app, "the title");
+        app.world_mut().write_message(StartRound);
+        app.update();
+        let state = |app: &App| app.world().resource::<Initialization>().state();
+        let pause = |app: &mut App| {
+            app.world_mut().write_message(PauseRequested);
+            app.update();
+        };
+        while state(&app) != RoundState::PitchInFlight {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            check_every_height_now(&mut app, "the windup");
+        }
+        for step in 0..PITCH_IDEAL_CONTACT_STEP {
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            check_every_height_now(&mut app, &format!("pitch step {step}"));
+        }
+        pause(&mut app);
+        assert_eq!(state(&app), RoundState::Paused);
+        check_every_height_now(&mut app, "paused in a pitch");
+        pause(&mut app);
+        assert_eq!(state(&app), RoundState::PitchInFlight);
+
+        let fixed_step = app.world().resource::<RuleClock>().step();
+        app.world_mut().write_message(SwingRequested {
+            fixed_step,
+            load_started_step: None,
+        });
+        app.update();
+        let mut steps = 0;
+        while state(&app) == RoundState::Result {
+            check_every_height_now(&mut app, &format!("hit step {steps}"));
+            if steps == 60 {
+                assert!(app.world().get_resource::<HitFlightCue>().is_some());
+                pause(&mut app);
+                check_every_height_now(&mut app, "paused in a hit");
+                pause(&mut app);
+            }
+            app.world_mut().run_schedule(FixedUpdate);
+            app.update();
+            steps += 1;
+        }
+        assert!(
+            steps > 100,
+            "the whole hit, back to the pitch shot: {steps}"
+        );
+    }
+
+    #[test]
+    fn the_side_view_is_the_same_at_every_height() {
+        let shake = Vec3::new(0.2, -0.1, 0.0);
+        let side = |height| {
+            let inputs = PlateViewInputs {
+                height,
+                ..PlateViewInputs::default()
+            };
+            let ball = BallPresentation::Waiting;
+            gameplay_view(CameraView::Side, ball, inputs, REFERENCE_ASPECT, shake)
+        };
+        for height in CameraHeight::ALL {
+            assert_eq!(side(height), side(CameraHeight::High), "{height:?}");
+            assert_eq!(side(height).transform.translation, CAMERA_POSITION + shake);
+        }
     }
 
     fn viewport_projection(viewport: Vec2) -> Mat4 {

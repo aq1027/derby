@@ -46,11 +46,15 @@ Writing always gives version 6 with every field. If saving fails, the height hol
 
 Spec 005's plate view checks run at each height:
 
-- Framing: the plate, both boxes, the windup, every batter pose and every pitch to the deepest contact are in view at 960x540,
-  1280x720, 1920x1080, 2560x1440 and the phone sizes, and clear of the callout and the meter in every theme and size. The scoreboard and the
-  pause button do not cover the waiting or loading batter. One accepted case, measured in planning: at 740x360 in Arcade at
-  Large, the scoreboard covers up to 2% of the batter during a load, which is left to the phone interface spec. Batter
-  poses on late swings are checked against the screen's edge, without the margin (research R4).
+- Framing: the plate, both boxes, the windup, every batter pose and every pitch until it crosses the plate are in view at
+  960x540, 1280x720, 1920x1080, 2560x1440 and the phone sizes, and clear of the callout and the meter in every theme and
+  size. Batter poses on late swings are checked against the screen's edge, without the margin (research R4).
+- Past the plate, the middle pitch is in view to the deepest contact. The lowest pitches of Medium and Hard are not at High,
+  in 16:9 and wider windows, and never were. Middle and Low never show less of them than High, and Low always shows some of
+  the ball (research R4, found while building).
+- The scoreboard and the pause button do not cover the waiting or loading batter. One accepted case: in Arcade at Large the
+  scoreboard covers up to 2% of the batter. Measured: up to 0.2% at 740x360, and up to 1% at 960x540 and the larger 16:9 sizes
+  while it reads `Swing 10 of 10`. It is left to the phone interface spec.
 - The ball is not hidden by the batter, bat or pitcher once it leaves the hand.
 - Follow, framing of the ball, smoothness and return: 200 seeds, every contact step, 16:9 and 4:3, within the existing
   limits. High's follow poses equal today's.

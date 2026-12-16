@@ -96,8 +96,7 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         }
         SettingRow::InterfaceSize => settings.ui_size = settings.ui_size.stepped(direction),
         SettingRow::ReducedMotion => settings.step_reduced_motion(direction),
-        // Two values, so either direction flips it.
-        SettingRow::Camera => settings.camera_view = settings.camera_view.next(),
+        SettingRow::Camera => settings.step_camera(direction),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -158,7 +157,7 @@ pub fn row_value(
             None => format!("Follow system ({})", on_off(system_reduced_motion)),
             Some(value) => on_off(value).to_owned(),
         },
-        SettingRow::Camera => settings.camera_view.display_name().to_owned(),
+        SettingRow::Camera => settings.camera_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -645,7 +644,7 @@ mod tests {
     use crate::app::{AssetsReady, Initialization, PresentationSnapshot, RuleClock, build_app};
     use crate::game::state::RoundState;
     use crate::game::{PauseRequested, StartRound};
-    use crate::platform::persistence::{PlayerSettings, ThemeId, UiSize};
+    use crate::platform::persistence::{CameraHeight, CameraView, PlayerSettings, ThemeId, UiSize};
     use crate::presentation::ui::SettingsOverlay;
     use crate::presentation::ui::input_map::{UiAction, UiActionRequested, dispatch_ui_actions};
 
@@ -847,26 +846,62 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_row_reads_flips_both_ways_and_sits_before_camera_shake() {
-        use crate::platform::persistence::CameraView;
-
+    fn the_camera_row_steps_through_its_four_choices_and_sits_before_camera_shake() {
+        // The row's choices in order (spec 009 data-model.md `PlayerSettings`).
+        let choices = [
+            (CameraView::Plate, CameraHeight::High, "Camera: Plate, high"),
+            (
+                CameraView::Plate,
+                CameraHeight::Middle,
+                "Camera: Plate, middle",
+            ),
+            (CameraView::Plate, CameraHeight::Low, "Camera: Plate, low"),
+        ];
         let mut settings = PlayerSettings::default();
-        assert_eq!(
-            row_text(SettingRow::Camera, &settings, false),
-            "Camera: Plate view"
-        );
+        let read = |settings: &PlayerSettings| row_text(SettingRow::Camera, settings, false);
+        assert_eq!(read(&settings), "Camera: Plate, middle");
         assert!(SettingRow::Camera.is_stepper());
-        for step in [Step::Next, Step::Previous] {
-            settings.camera_view = CameraView::Plate;
-            apply_step(&mut settings, SettingRow::Camera, step, false);
-            assert_eq!(settings.camera_view, CameraView::Side, "{step:?}");
-            assert_eq!(
-                row_text(SettingRow::Camera, &settings, false),
-                "Camera: Side view"
-            );
-            apply_step(&mut settings, SettingRow::Camera, step, false);
-            assert_eq!(settings.camera_view, CameraView::Plate, "{step:?}");
+        let step = |settings: &mut PlayerSettings, step| {
+            apply_step(settings, SettingRow::Camera, step, false);
+        };
+
+        // Forward from the side view, whatever height it keeps, and round to it again.
+        for kept in CameraHeight::ALL {
+            settings.camera_view = CameraView::Side;
+            settings.camera_height = kept;
+            assert_eq!(read(&settings), "Camera: Side view");
+            for (view, height, text) in choices {
+                step(&mut settings, Step::Next);
+                assert_eq!(
+                    (settings.camera_view, settings.camera_height),
+                    (view, height)
+                );
+                assert_eq!(read(&settings), text);
+            }
+            step(&mut settings, Step::Next);
+            assert_eq!(read(&settings), "Camera: Side view");
+            assert_eq!(settings.camera_height, CameraHeight::Low, "left as it was");
         }
+        // And back.
+        for kept in CameraHeight::ALL {
+            settings.camera_view = CameraView::Side;
+            settings.camera_height = kept;
+            for (view, height, text) in choices.into_iter().rev() {
+                step(&mut settings, Step::Previous);
+                assert_eq!(
+                    (settings.camera_view, settings.camera_height),
+                    (view, height)
+                );
+                assert_eq!(read(&settings), text);
+            }
+            step(&mut settings, Step::Previous);
+            assert_eq!(read(&settings), "Camera: Side view");
+            assert_eq!(settings.camera_height, CameraHeight::High, "left as it was");
+        }
+        // C goes back to the height left behind.
+        settings.camera_view = settings.camera_view.next();
+        assert_eq!(read(&settings), "Camera: Plate, high");
+
         let before = settings;
         apply_toggle(&mut settings, SettingRow::Camera);
         assert_eq!(
@@ -890,18 +925,13 @@ mod tests {
         );
 
         settings.camera_view = CameraView::Side;
+        settings.camera_height = CameraHeight::Low;
         settings.restore_defaults();
-        assert_eq!(settings.camera_view, CameraView::Plate);
-        assert_eq!(
-            row_text(SettingRow::Camera, &settings, false),
-            "Camera: Plate view"
-        );
+        assert_eq!(read(&settings), "Camera: Plate, middle");
     }
 
     #[test]
     fn changing_the_camera_from_paused_settings_leaves_the_round_untouched() {
-        use crate::platform::persistence::CameraView;
-
         let mut app = build_app();
         app.init_resource::<PlayerSettings>()
             .init_resource::<SettingsOverlay>()
@@ -928,14 +958,15 @@ mod tests {
         };
         send(&mut app, UiAction::OpenSettings);
         for (step, expected) in [
-            (Step::Next, CameraView::Side),
-            (Step::Previous, CameraView::Plate),
+            (Step::Next, "Plate, low"),
+            (Step::Next, "Side view"),
+            (Step::Next, "Plate, high"),
+            (Step::Previous, "Side view"),
+            (Step::Previous, "Plate, low"),
         ] {
             send(&mut app, UiAction::StepSetting(SettingRow::Camera, step));
-            assert_eq!(
-                app.world().resource::<PlayerSettings>().camera_view,
-                expected
-            );
+            let settings = app.world().resource::<PlayerSettings>();
+            assert_eq!(row_value(SettingRow::Camera, settings, false), expected);
             assert_eq!(round_view(&app), paused, "{step:?}");
         }
         send(&mut app, UiAction::CloseSettings);
@@ -1441,6 +1472,68 @@ mod tests {
                     Val::Auto
                 };
                 assert_eq!(min_width, expected, "{row:?}");
+            }
+        }
+    }
+
+    // --- Spec 009 T017: the Camera row's four texts fit its control ---
+
+    #[test]
+    fn every_camera_choice_fits_between_its_arrows_in_every_theme_and_size() {
+        use crate::presentation::ui::layout_support::{SCREENS, drawn_rect, laid_out_app, settle};
+        use bevy::text::TextLayoutInfo;
+
+        for (width, height, touch) in SCREENS {
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    let mut app = laid_out_app(width, height, touch, settings);
+                    open_settings(&mut app);
+                    for _ in 0..4 {
+                        act(
+                            &mut app,
+                            UiAction::StepSetting(SettingRow::Camera, Step::Next),
+                        );
+                        settle(&mut app);
+                        let world = app.world_mut();
+                        let shown = row_value(SettingRow::Camera, world.resource(), false);
+                        let context = format!("{width}x{height} {theme:?} {ui_size:?} {shown:?}");
+                        let value = world
+                            .query::<(Entity, &SettingValue)>()
+                            .iter(world)
+                            .find(|(_, value)| value.0 == SettingRow::Camera)
+                            .map(|(entity, _)| entity)
+                            .expect("the Camera row's value");
+                        let world = app.world();
+                        assert_eq!(world.get::<Text>(value).unwrap().0, shown, "{context}");
+                        let stepper = world.get::<ChildOf>(value).unwrap().parent();
+                        let parts: Vec<Rect> = world
+                            .get::<Children>(stepper)
+                            .unwrap()
+                            .iter()
+                            .map(|part| drawn_rect(world, part))
+                            .collect();
+                        let [previous, text, next] = parts[..] else {
+                            panic!("{context}: two arrows and a value");
+                        };
+                        assert!(
+                            previous.max.x <= text.min.x + 0.5 && text.max.x <= next.min.x + 0.5,
+                            "{context}: {parts:?}"
+                        );
+                        let drawn = world.get::<TextLayoutInfo>(value).unwrap().size;
+                        assert!(
+                            drawn.x <= text.width() + 0.5 && drawn.y <= text.height() + 0.5,
+                            "{context}: {drawn} in {text:?}"
+                        );
+                        // Two lines at most on a phone, so the row never gets taller.
+                        let row = drawn_rect(world, stepper).height();
+                        assert!(row <= previous.height() + 0.5, "{context}: {row} tall");
+                    }
+                }
             }
         }
     }

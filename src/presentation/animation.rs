@@ -1250,10 +1250,11 @@ mod tests {
     #[test]
     fn an_unhit_pitch_stays_small_enough_and_leaves_the_bottom_of_the_screen() {
         use super::plate_view_unhit_ball;
+        use crate::platform::persistence::CameraHeight;
         use crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS as BALL_RADIUS;
         use crate::presentation::plate_view::test_view::{PITCH_SHOT_VIEWPORTS, ScreenView};
         use crate::presentation::plate_view::{
-            MAX_BALL_SCREEN_FRACTION, PITCH_EYE, PLATE_VIEW_BALL_EXIT_DEPTH, PlateViewPose,
+            MAX_BALL_SCREEN_FRACTION, PLATE_VIEW_BALL_EXIT_DEPTH, PlateViewPose, pitch_eye,
         };
 
         let pitch = crate::app::new_pitch(0);
@@ -1266,7 +1267,7 @@ mod tests {
         );
         for viewport in PITCH_SHOT_VIEWPORTS {
             let view = ScreenView::new(
-                &PlateViewPose::pitch_shot(viewport.x / viewport.y),
+                &PlateViewPose::pitch_shot(CameraHeight::High, viewport.x / viewport.y),
                 viewport,
             );
             let mut on_screen_steps = 0;
@@ -1274,7 +1275,7 @@ mod tests {
                 let ball = plate_view_unhit_ball(&pitch, step).unwrap();
                 assert_eq!(ball, pitch.position_at(step), "on along the pitch's line");
                 assert!(
-                    ball.distance(PITCH_EYE) > BALL_RADIUS * 4.0,
+                    ball.distance(pitch_eye(CameraHeight::High)) > BALL_RADIUS * 4.0,
                     "never at the eye"
                 );
                 let height = view.drawn_height(ball, BALL_RADIUS);
