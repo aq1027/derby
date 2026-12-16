@@ -823,6 +823,10 @@ a whole, not step by step. No tuning was asked for, so Middle and Low stay as pl
 were not given, nor whether a real phone was used, nor separate answers on the low strike against the pitcher's trousers or
 the scoreboard in Arcade at Large, so none of that is claimed here.
 
+Found afterwards: `trunk serve` on port 8080 had been serving a build of Claude's throwaway copy since 19:43, which Claude had
+built into the project's `target` folder by mistake. It had the same game code as this story plus a test hook that does
+nothing unless a `derby.debug` value is saved in the browser, so the verdict stands for this story's code.
+
 **Checked by Claude only.** Headless Chromium on desktop and emulated Android phone and tablet. No real phone and no WebKit.
 
 - [x] `cargo test` (555 and 25 passed, 1 ignored), format, lints and the wasm check. High's pinned camera, and every
@@ -838,3 +842,35 @@ the scoreboard in Arcade at Large, so none of that is claimed here.
 
 Not to be released before User Story 3's T024: an unhit ball flies past the camera larger than spec 005 allows, and the
 lower cameras make it more frequent (research R8).
+
+## Spec 009 User Story 3: the end of the pitch (T023-T025) - awaiting the owner's playtest (T026)
+
+Recorded 2026-12-15 on `009-plate-view-clarity`, before the commit of T023-T025.
+
+**Checked by Claude only.** Headless Chromium on desktop and emulated Android phone and tablet. No real phone and no WebKit.
+
+- [x] `cargo test` (557 and 25 passed, 1 ignored), format, lints and the wasm check. High's pinned camera, and every
+      recorded value in `src/game/` and `tests/round_flow.rs`, pass unedited.
+- [x] Release `.wasm` 9,423,444 bytes: 1,053 more than v0.2.0.
+- [x] Playwright on the release build: 23 passed, 1 skipped (the touch round on desktop, as expected), no console errors.
+- [x] Frames of a low Medium fastball at each height, from a throwaway copy that freezes on an exact step: drawn solid at
+      steps 68 and 71, gone at 74 and 77, and the review still shows the box, ring and line. The phone matches at 77 and in
+      the review. Late hits (12 steps) on a low and a high strike still show the ball at the bat or leaving it, except where
+      the meter covers a low one at High.
+
+The unhit ball no longer flies past the camera, so the hold on releasing User Story 2 is lifted once this is accepted.
+
+**Owner's notes on the contact flash (T026, in progress)**, 2026-12-15:
+
+1. "The contact pop thing is too far back, it looks like it's right in front of our face." Claude made it 17% of the screen's
+   height on every hit; it had been up to half the screen on late ones.
+2. "Pop looks pretty much the same as last time", "it does not look like it's right at the contact point", and the released
+   v0.2.0 "looks the same", so spec 009 did not cause it. Frames after contact showed the flash staying in the air alone for
+   over 20 steps once the bat and ball had gone. **Changed**: in the plate view it now lasts 0.08 s, not 0.18, at 11% of the
+   screen's height, so it goes with them (research R12).
+
+The results above are from after this change, apart from the frames of the pitch's end, which it does not touch.
+
+3. After the second change: "feel and looks a lot better". **Accepted.**
+
+Still to answer: whether the ball vanishing at the catcher feels right, and whether a closer camera is wanted (steps 11-15).

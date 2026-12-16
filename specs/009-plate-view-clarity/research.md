@@ -186,6 +186,10 @@ ball's path. Past the glove, an unhit ball goes over spec 005's limit of a quart
 
 Ending the ball at the glove removes it, so User Story 2 should not be released without T024.
 
+**Built (T024)**: that is gone. Every pitch any mode can throw stays within a quarter of the screen at every height and checked
+window, and is hidden from the glove on. The ball now vanishes while still on the screen, where before it left by the bottom,
+most visibly at Low. Whether that feels too sudden is the owner's call (quickstart step 11).
+
 ## R9. The closer camera (FR-016, FR-017, FR-020)
 
 **Decision**: Not built unless the owner asks for it after playing. If asked, offer 15 and 13 feet. Rule out 10.
@@ -213,3 +217,23 @@ tests in `tests/round_flow.rs`, which hold the sample rounds, were not run on th
 
 **Decision**: `.wasm` growth at most 188,447 bytes (2% of v0.2.0's 9,422,391), and 60 fps on the test devices, as in spec
 008. There are no new assets or crates. Per frame, the work is the same camera pose with a different start.
+
+## R12. The contact flash (found in the owner's T026 playtest)
+
+**Found**: the owner said the contact pop looked "right in front of our face", where it used to look closer to the bat. Frames
+of the same swings in v0.2.0 and now show the flash in the same place, at the ball, and at the same size. Two things around it
+changed: the batter moved 0.23 units away, so the flash no longer overlaps them, and the lower cameras put it at eye level.
+It was also never sized for this view: 0.55 units in radius, about 29% of the screen's height on time and 53% on a late hit,
+since late contact is nearer the camera.
+
+**First try, not enough**: the flash at 17% of the screen's height on every hit, still 0.18 s long. The owner saw no real
+difference, and noticed that v0.2.0 does the same. Frames 1, 4, 8 and 14 steps after contact showed why: the bat has moved on
+by about 0.75 units after one step and the ball is gone by the fourth, but the flash stayed behind on its own for over 20
+steps, so it looked as if it hung in front of the camera.
+
+**Decision**: In the plate view the flash lasts 0.08 s, not 0.18, so it goes with the bat and the ball. It is 11% of the screen's
+height at every height, pitch and timing, scaled by its depth from the camera. A sweet spot is still 1.6 times larger
+and half again as long: 17% and 0.12 s. It stays at the contact point. The side view and the colors do not change.
+
+**Alternatives considered**: Carrying the flash on the bat. By the fourth step the bat is behind the batter, and the flash with
+it, so nothing marks where the ball was hit.

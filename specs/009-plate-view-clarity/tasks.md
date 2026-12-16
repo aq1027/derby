@@ -118,12 +118,12 @@ ball is there for the bat to meet.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T023 [US3] In `src/presentation/animation.rs`, replace `an_unhit_pitch_stays_small_enough_and_leaves_the_bottom_of_the_screen` and `in_the_plate_view_a_missed_pitch_flies_on_then_hides_until_the_next_pause` with contracts/end-of-pitch.md's rules: over every type, mode, strike and outside place, drawn at full strength at every step before the glove and hidden from there until the next pre-pitch pause, for a miss and a pitch let go, with reduced motion too; never over a quarter of the screen tall at any height; and the deepest contact of every pitch in front of the glove. Keep a check that the side view still rests the ball in the mitt. Confirm they fail (FR-018, FR-019, SC-010a)
+- [X] T023 [US3] In `src/presentation/animation.rs`, replace `an_unhit_pitch_stays_small_enough_and_leaves_the_bottom_of_the_screen` and `in_the_plate_view_a_missed_pitch_flies_on_then_hides_until_the_next_pause` with contracts/end-of-pitch.md's rules: over every type, mode, strike and outside place, drawn at full strength at every step before the glove and hidden from there until the next pre-pitch pause, for a miss and a pitch let go, with reduced motion too; never over a quarter of the screen tall at any height; and the deepest contact of every pitch in front of the glove. Keep a check that the side view still rests the ball in the mitt. Confirm they fail (FR-018, FR-019, SC-010a)
 
 ### Implementation for User Story 3
 
-- [ ] T024 [US3] In `src/presentation/plate_view.rs`, end the unhit ball at the glove by changing `PLATE_VIEW_BALL_EXIT_DEPTH`, and update the comments there and on `plate_view_unhit_ball` in `src/presentation/animation.rs` (data-model.md `Unhit ball`, research R8). The laces go with the ball; the review's box, ring and line still show
-- [ ] T025 [US3] Run the gates as in T007, with T002's value in `src/presentation/plate_view.rs` unedited
+- [X] T024 [US3] In `src/presentation/plate_view.rs`, end the unhit ball at the glove by changing `PLATE_VIEW_BALL_EXIT_DEPTH`, and update the comments there and on `plate_view_unhit_ball` in `src/presentation/animation.rs` (data-model.md `Unhit ball`, research R8). The laces go with the ball; the review's box, ring and line still show
+- [X] T025 [US3] Run the gates as in T007, with T002's value in `src/presentation/plate_view.rs` unedited
 - [ ] T026 [US3] Owner playtest, steps 11–15 of `specs/009-plate-view-clarity/quickstart.md`, with everything so far in place, recorded in `tests/browser-smoke.md` (SC-008, SC-009). Show the owner the drift numbers in research R9 and ask whether a closer camera is still wanted. Record the answer there too (FR-016, FR-020, SC-010)
 
 **Checkpoint**: the pitch ends at the catcher, and the closer camera is decided. Releasable.
