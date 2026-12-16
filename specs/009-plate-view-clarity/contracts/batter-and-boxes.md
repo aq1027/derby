@@ -1,0 +1,39 @@
+# Contract: The Batter's Spot and the Boxes
+
+Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) and the batter parts of spec 008's
+[pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md). Numbers in [data-model.md](../data-model.md), reasons in
+[research.md](../research.md) R1 to R3.
+
+## The batter
+
+- Stands 1.03 from the pitch's line, at the same depth as before, in both views and every mode.
+- The stance and load do not depend on the pitch (FR-006).
+- The bat's reach, both around and ahead, comes from the height of the ball being met.
+
+## The boxes
+
+- Both boxes are 1.27 × 1.91, mirrored, with their inside lines at x = ±0.45.
+- All chalk around home lies on the dirt circle, the outline's full width included.
+
+## Rules the tests enforce
+
+Over the stance and every load length in every mode, at 1280x720, at each height:
+
+- The gap between the zone's inside edge and the nearest point of the batter or bat is at least 2 ball widths (SC-001).
+- No strike, of any type in any mode, touches the batter or bat on the screen before it crosses the plate (SC-002).
+- Hard's inside balls pass closer to the batter than any strike, and do not touch the batter or bat either.
+
+Over every pitch type, mode, swing step, the strike grid and every Hard place outside the zone (SC-003):
+
+| Case | Bat to ball, at most |
+|------|----------------------|
+| Strike, ideal band | 0.05 |
+| Strike, whole window | 0.10 |
+| Chased pitch that is hit | 0.25 |
+
+- Hands stay on the bat and feet on the ground, within spec 008's limits.
+- Feet are inside the box in the stance, the load, and early and on-time swings (FR-004).
+- No hit in the ideal band on a middle pitch waits for the ball. No Starter middle pitch waits more than 9 steps.
+- A missed swing stays visibly clear of the ball, by spec 008's distances.
+- The middle pitch's recorded batter poses are updated once, in the task that moves the batter. No other recorded value
+  changes (SC-006).
