@@ -208,6 +208,8 @@ the page: the last choice is kept.
   never pass through the camera. (Revised in planning from 5%: the game draws the ball about 7.5 times
   real size for readability, and no low camera can keep it under 5% and still have it leave the bottom
   of the screen; research R4.)
+  **Changed by spec 009**: the ball now disappears at the catcher's mitt instead of leaving the bottom of the screen. See
+  [end-of-pitch.md](../009-plate-view-clarity/contracts/end-of-pitch.md).
 - **FR-003**: The plate view MUST show depth: the ball MUST appear larger as it approaches the
   plate, so its approach can be judged.
 - **FR-004**: In the plate view, the ball MUST be in view and unobstructed by the batter, the bat, the
@@ -229,6 +231,8 @@ the page: the last choice is kept.
   for that hit, and cut back at once to the pitch shot before the next windup.
 - **FR-011**: The side view MUST look and behave as it does before this feature, including its framing
   and how it follows a hit.
+  **Changed by spec 009**: the camera is the same, but the batter's new spot and the bigger boxes show in this view too. See
+  [batter-and-boxes.md](../009-plate-view-clarity/contracts/batter-and-boxes.md).
 - **FR-012**: Changing the Camera setting MUST apply at once, including from the pause menu mid-round,
   and MUST NOT change the round's state, pitch number, score, or clock.
 - **FR-012a**: Pressing C during play MUST flip between the plate view and the side view and save the

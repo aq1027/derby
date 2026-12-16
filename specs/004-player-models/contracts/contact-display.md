@@ -6,6 +6,10 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
 
 ## Contact point (FR-010, clarification)
 
+> **Changed by spec 009**: the bat's reach is no longer one distance. It comes from the height of the ball being met, and a
+> middle Starter pitch waits at most 9 steps, not 8. In the plate view the contact flash is smaller and shorter. See
+> [batter-and-boxes.md](../../009-plate-view-clarity/contracts/batter-and-boxes.md) and [research R12](../../009-plate-view-clarity/research.md).
+
 > **Distances superseded by spec 008**: the depths and reach below are for today's one pitch, now Starter's fastball down
 > the middle. Other pitches differ in speed, path and location, so each has its own window and contact points. The batter
 > leans and crouches to reach them, and a hit is met no lower than 0.45. See

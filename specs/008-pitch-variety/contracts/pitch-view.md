@@ -6,6 +6,8 @@ the rules and never changes them.
 
 ## Timeline
 
+> **Changed by spec 009**: in the plate view an unhit ball disappears when it reaches the catcher. See [end-of-pitch.md](../../009-plate-view-clarity/contracts/end-of-pitch.md).
+
 | Step | Strike zone box | Ball | Review |
 |------|-----------------|------|--------|
 | Pause, 0 to 30 (set) | shown | in the glove | gone |
@@ -54,6 +56,9 @@ Twelve segments, four a part, with notches after the fourth and eighth. Each par
 for the mode. Starter reads exactly as it does today. The PWR column uses the same reading.
 
 ## Figures
+
+> **Changed by spec 009**: the batter stands further from the plate, so a middle pitch's poses changed once. The limits
+> below still hold. See [batter-and-boxes.md](../../009-plate-view-clarity/contracts/batter-and-boxes.md).
 
 - **Batter**: leans toward or away from the plate by up to 0.45 or 0.20, and crouches by up to 0.3 for low contact.
   For every strike the bat passes within 0.05 of the contact point in the good-contact band, and within 0.1

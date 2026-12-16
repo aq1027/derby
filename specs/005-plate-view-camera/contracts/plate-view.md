@@ -7,6 +7,10 @@ check, provided every check below still passes.
 
 ## Constants
 
+> **Changed by spec 009**: `PITCH_EYE`, `PITCH_LOOK_AT` and `FOLLOW_RISE_STEPS` below are now the High camera's. Middle, the
+> default, and Low have their own. See [camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md). `PLATE_VIEW_BALL_EXIT_DEPTH` is now the catcher's glove, -2.75.
+> See [end-of-pitch.md](../../009-plate-view-clarity/contracts/end-of-pitch.md). The distance and the field of view did not change.
+
 | Constant | Start | Research |
 |----------|-------|----------|
 | `PITCH_EYE` | (0, 1.8, -5.5) (was -6.5; moved closer after the US1 browser check) | R3, R14 |
@@ -42,6 +46,9 @@ check, provided every check below still passes.
 
 ## Pitch shot (FR-002 to FR-005, SC-001)
 
+> **Changed by spec 009**: these checks run at each camera height, and batter poses on late swings are checked against the
+> screen's edge. See [camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md).
+
 > **Extended by spec 008**: "the pitch" below was the game's one pitch. The ball must now stay on screen and clear of the
 > batter from the release to the plate for every pitch type and location, Hard's pitches outside the zone included, at
 > 16:9, 4:3 and a phone's shape. See `Checks` in [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md).
@@ -61,6 +68,9 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
   FR-003).
 
 ## Unhit pitch (FR-002a)
+
+> **Replaced by spec 009**: an unhit ball is drawn until it reaches the catcher's glove, then hidden. It no longer leaves by
+> the bottom of the screen. See [end-of-pitch.md](../../009-plate-view-clarity/contracts/end-of-pitch.md).
 
 > **Extended by spec 008**: after a miss or a pitch let go, this view also shows the strike zone box, a ring where the
 > ball crossed and its path line until the next pause. See `Timeline` in [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md).

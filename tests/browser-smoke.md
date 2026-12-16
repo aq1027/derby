@@ -882,4 +882,43 @@ The results above are from after this change, apart from the frames of the pitch
 - Not answered separately, so not claimed: whether the ball vanishing at the catcher is too sudden, the ball on late swings,
   and SC-008's count of 20 pitches on Hard. Browser, device, viewport and input were not given.
 - **Closer camera (FR-016, SC-010)**: shown research R9's numbers for 17, 15 and 13 feet, the owner wants to try it, then
-  play it and decide whether to keep it. So T027-T029 go ahead.
+  play it and decide whether to keep it. So T027 goes ahead.
+
+## Spec 009 closer camera (T027) - the owner keeps today's 17 feet
+
+Recorded 2026-12-16. Claude made pictures of the same nine moments at 17, 15 and 13 feet at Middle, from a throwaway copy in
+headless Chromium at 1280x720, and a playable copy that switched between the three. Neither closer distance passed every
+camera check (research R9).
+
+**Decision (FR-020, SC-010)**: "ok lets leave it 17 ft". The owner decided after seeing the pictures and Claude's view that
+closer brings the "too inside" look back for little gain. They did not say whether they played the copy. Nothing was added, and
+T028 and T029 are skipped.
+
+## Spec 009 every theme and height (T032) - checked by Claude only
+
+Recorded 2026-12-16 at commit `9dcca34`, on the release build in headless Chromium, in Medium, at 1280x720 and on an emulated
+Pixel 7 on its side (863x360). 36 runs: the four themes, reduced motion (Ballpark) and the side view (Ballpark), each at High,
+Middle and Low, on both. No real phone was used. No page or console errors.
+
+- [x] Themes: at every height the box, the review of a pitch let go and a hit's follow show as they should. On desktop the
+      scoreboard, the callout and the meter are clear of each other and of the box.
+- [x] Reduced motion: the pitch is seen from the chosen height, and a hit cuts to one still shot.
+- [x] Side view: the height changes nothing, and the review shows the path line only.
+- [x] Pausing: every run was paused about 0.3 s after the release. Two captures a second apart were identical, and on resuming
+      the ball was still on its way and went on to the review.
+
+Findings, neither new in this spec, which changed only tests in `hud.rs`. Both belong with spec 006's accepted exception (the
+interface is too big for a phone):
+
+- In Arcade on the phone, a hit's callout runs under the scoreboard, which hides the start of its detail line. Spec 008 noted
+  the same for a pitch let go.
+- On the phone, the callout covers the batter's head or bat in the review, at every height.
+
+Three phone runs stalled on loading in the PC's graphics mode, with no error (`tests/e2e/gpu.js`), and passed in a fresh browser.
+
+## Spec 009 completion (T033) - accepted by the owner, with two exceptions
+
+Recorded 2026-12-16. Asked whether to mark the spec complete without these two checks, the owner answered "Yes, finish it":
+
+- The frame rate was not measured on a real phone, only on an emulated Pixel 7 using the PC's graphics card.
+- SC-008's count of 20 pitches on Hard at Middle (the aim is 16 called right) was not done.
