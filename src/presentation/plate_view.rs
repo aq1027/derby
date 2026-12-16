@@ -558,19 +558,27 @@ pub(crate) mod test_view {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::{Range, RangeInclusive};
+
     use bevy::prelude::*;
 
     use crate::game::pitch::Pitch;
-    use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType, places_outside};
+    use crate::game::pitching::{
+        Difficulty, Location, PitchPlan, PitchType, ZONE_HALF_HEIGHT, ZONE_HALF_WIDTH,
+        places_outside,
+    };
 
     use super::test_view::{BALL_RADIUS, PITCH_SHOT_VIEWPORTS, ScreenView};
     use super::{PITCH_EYE, PITCH_FOV_DEG, PITCH_LOOK_AT, PlateViewPose, REFERENCE_ASPECT};
-    use crate::app::{PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch};
+    use crate::app::{
+        PITCH_CONTACT_POSITION, PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch,
+    };
     use crate::presentation::figures::{
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
-        batter_contact_pose, batter_follow_through, batter_load_pose, batter_stance, figure_points,
-        forward_kinematics, hand_position, pitcher_anchor, pitcher_pose,
+        batter_contact_pose, batter_follow_through, batter_load_pose, batter_part_corners,
+        batter_stance, figure_points, forward_kinematics, hand_position, pitcher_anchor,
+        pitcher_pose,
     };
     use crate::presentation::stadium::{
         BATTERS_BOX_CENTER, BATTERS_BOX_SIZE, HOME_PLATE_HEIGHT, HOME_PLATE_POINTS,
@@ -584,16 +592,20 @@ mod tests {
         )
     }
 
-    fn batter_poses_through_the_swing() -> Vec<Pose> {
+    /// The batter's poses up to and through swings at the middle pitch, and whether each belongs
+    /// to a late swing.
+    fn batter_poses_through_the_swing() -> Vec<(Pose, bool)> {
         let pitch = new_pitch(0);
-        let mut poses = vec![batter_stance()];
+        let mut poses = vec![(batter_stance(), false)];
         for held in 0..=Difficulty::Starter.load_parts().over_from() + 12 {
-            poses.push(batter_load_pose(held, Difficulty::Starter.load_parts()));
+            let pose = batter_load_pose(held, Difficulty::Starter.load_parts());
+            poses.push((pose, false));
         }
         for step in PITCH_WINDOW_START..=PITCH_WINDOW_END {
             let contact = batter_contact_pose(pitch.position_at(meet_contact_step(&pitch, step)));
+            let late = step > PITCH_IDEAL_CONTACT_STEP;
             for since in 0..=BATTER_FOLLOW_THROUGH_STEPS {
-                poses.push(batter_follow_through(&contact, since as f32));
+                poses.push((batter_follow_through(&contact, since as f32), late));
             }
         }
         poses
@@ -685,12 +697,17 @@ mod tests {
                     );
                 }
             }
-            for (index, pose) in batter.iter().enumerate() {
+            for (index, (pose, late)) in batter.iter().enumerate() {
                 for point in figure_points(FigureKind::Batter, FigureKind::Batter.anchor(), pose) {
-                    assert!(
-                        view.in_view(point),
-                        "{viewport}: batter pose {index}: {point}"
-                    );
+                    // On the latest swings the batter leans far back, and the front foot comes down
+                    // to the screen's very edge: no margin there (spec 009 research R4).
+                    let seen = if *late {
+                        view.screen(point)
+                            .is_some_and(|at| Rect::new(0.0, 0.0, 1.0, 1.0).contains(at))
+                    } else {
+                        view.in_view(point)
+                    };
+                    assert!(seen, "{viewport}: batter pose {index}: {point}");
                 }
             }
         }
@@ -806,6 +823,160 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // --- Spec 009 T003: clear space between the batter and the zone ---
+
+    /// The gap's checked window (contracts/batter-and-boxes.md), in pixels.
+    const GAP_VIEWPORT: Vec2 = Vec2::new(1280.0, 720.0);
+
+    /// The outline of a convex part's corners on the screen, in order round it.
+    fn outline(corners: &[Vec2]) -> Vec<Vec2> {
+        let mut sorted = corners.to_vec();
+        sorted.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).expect("finite"));
+        let half = |points: &mut dyn Iterator<Item = Vec2>| {
+            let mut chain: Vec<Vec2> = Vec::new();
+            for point in points {
+                while let [.., a, b] = chain[..]
+                    && (b - a).perp_dot(point - b) <= 0.0
+                {
+                    chain.pop();
+                }
+                chain.push(point);
+            }
+            chain.pop();
+            chain
+        };
+        let mut chain = half(&mut sorted.iter().copied());
+        chain.extend(half(&mut sorted.iter().rev().copied()));
+        chain
+    }
+
+    /// How far `point` is from a part's `outline`, its inside included; 0 on or inside it.
+    fn distance_to_outline(point: Vec2, outline: &[Vec2]) -> f32 {
+        let mut nearest = f32::INFINITY;
+        let mut inside = true;
+        for (index, &start) in outline.iter().enumerate() {
+            let along = outline[(index + 1) % outline.len()] - start;
+            inside &= along.perp_dot(point - start) >= 0.0;
+            let t = ((point - start).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+            nearest = nearest.min(point.distance(start + along * t));
+        }
+        if inside { 0.0 } else { nearest }
+    }
+
+    /// The stance and every load length of a mode, past the latest change of pose.
+    fn waiting_poses(difficulty: Difficulty) -> Vec<Pose> {
+        let parts = difficulty.load_parts();
+        let loads = (0..=parts.over_from() + 12).map(|held| batter_load_pose(held, parts));
+        std::iter::once(batter_stance()).chain(loads).collect()
+    }
+
+    /// Every drawn part of the waiting batter, its bat included, as outlines in pixels.
+    fn waiting_outlines(view: &ScreenView, difficulty: Difficulty) -> Vec<Vec<Vec2>> {
+        waiting_poses(difficulty)
+            .iter()
+            .flat_map(batter_part_corners)
+            .map(|corners| outline(&corners.map(|corner| pixels(view, corner))))
+            .collect()
+    }
+
+    fn pixels(view: &ScreenView, point: Vec3) -> Vec2 {
+        view.screen(point).expect("in front of the eye") * GAP_VIEWPORT
+    }
+
+    /// The drawn ball's width at the plate, in pixels: the unit the gaps are measured in.
+    fn ball_width_at_the_plate(view: &ScreenView) -> f32 {
+        view.drawn_height(PITCH_CONTACT_POSITION, BALL_RADIUS) * GAP_VIEWPORT.y
+    }
+
+    /// SC-001: at least two ball widths between the zone's inside edge and the batter or bat.
+    #[test]
+    fn the_waiting_batter_leaves_two_balls_of_space_beside_the_zone() {
+        let view = pitch_shot_view(GAP_VIEWPORT);
+        let ball = ball_width_at_the_plate(&view);
+        // The batter stands to the left on the screen. The edge leans a little with the view.
+        let edge = [-ZONE_HALF_HEIGHT, ZONE_HALF_HEIGHT]
+            .map(|up| PITCH_CONTACT_POSITION + Vec3::new(ZONE_HALF_WIDTH, up, 0.0))
+            .map(|corner| pixels(&view, corner).x)
+            .into_iter()
+            .fold(f32::INFINITY, f32::min);
+        for difficulty in Difficulty::ALL {
+            let nearest = waiting_outlines(&view, difficulty)
+                .iter()
+                .flatten()
+                .map(|corner| corner.x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let gap = (edge - nearest) / ball;
+            assert!(gap >= 2.0, "{difficulty:?}: only {gap} balls of space");
+        }
+    }
+
+    /// SC-002: no strike touches the waiting batter or bat on the screen before it crosses the
+    /// plate. Hard's inside balls come closer than any strike at their height, and do not touch
+    /// either. The heights are compared apart since the batter is nearest at the shin and the cap.
+    #[test]
+    fn no_pitch_touches_the_waiting_batter_before_it_crosses_the_plate() {
+        let view = pitch_shot_view(GAP_VIEWPORT);
+        let spots = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        let heights = spots.into_iter().chain([-0.95, 0.95]);
+        let mut strikes: Vec<_> = heights
+            .flat_map(|v| spots.map(|u| Location::new(u, v).expect("finite")))
+            .map(|location| (location, f32::INFINITY))
+            .collect();
+        let mut inside_balls = Vec::new();
+        for difficulty in Difficulty::ALL {
+            let batter = waiting_outlines(&view, difficulty);
+            // The clear space between the ball's edge and the batter, in widths of the ball as it
+            // is drawn then, at its least on the way to the plate.
+            let clearance = |kind: PitchType, location: Location| {
+                let pitch = Pitch::new(0, difficulty, PitchPlan { kind, location });
+                (0..=pitch.plate_step())
+                    .map(|step| {
+                        let ball = pitch.position_at(step);
+                        let at = pixels(&view, ball);
+                        let width = view.drawn_height(ball, BALL_RADIUS) * GAP_VIEWPORT.y;
+                        let gap = batter
+                            .iter()
+                            .map(|part| distance_to_outline(at, part))
+                            .fold(f32::INFINITY, f32::min);
+                        gap / width - 0.5
+                    })
+                    .fold(f32::INFINITY, f32::min)
+            };
+            let kinds: &[PitchType] = match difficulty {
+                Difficulty::Starter => &[PitchType::FourSeam],
+                Difficulty::Medium | Difficulty::Hard => &PitchType::ALL,
+            };
+            for &kind in kinds {
+                for (location, nearest) in &mut strikes {
+                    let gap = clearance(kind, *location);
+                    assert!(gap > 0.0, "{difficulty:?} {kind:?} {location:?} touches");
+                    *nearest = nearest.min(gap);
+                }
+                if difficulty == Difficulty::Hard {
+                    for location in places_outside(kind) {
+                        let gap = clearance(kind, location);
+                        assert!(gap > 0.0, "{kind:?} {location:?} touches");
+                        if location.u() > 1.0 {
+                            inside_balls.push((gap, kind, location));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!inside_balls.is_empty());
+        for (gap, kind, location) in inside_balls {
+            let strike = strikes
+                .iter()
+                .filter(|(strike, _)| strike.v() == location.v())
+                .map(|(_, nearest)| *nearest)
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                gap < strike,
+                "{kind:?} {location:?}: {gap} balls, no closer than a strike's {strike}"
+            );
         }
     }
 
@@ -925,10 +1096,17 @@ mod tests {
     /// Every contact step of the window across 200 seeds, loaded and not, as the app builds it:
     /// pressed at `contact_step` after a launch at step 1000, resolved on the press's step.
     fn swept_hits() -> Vec<SweptHit> {
+        let hits = swept_hits_over(0..200, PITCH_WINDOW_START..=PITCH_WINDOW_END);
+        assert!(hits.len() >= 200 * 31 * 9 / 10, "{} hits", hits.len());
+        hits
+    }
+
+    /// The sweep's hits for some of its seeds and contact steps.
+    fn swept_hits_over(seeds: Range<u64>, contact_steps: RangeInclusive<u64>) -> Vec<SweptHit> {
         let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
         let mut hits = Vec::new();
-        for seed in 0..200_u64 {
-            for contact_step in window.clone() {
+        for seed in seeds {
+            for contact_step in contact_steps.clone() {
                 let load = if seed % 2 == 0 {
                     LoadState::None
                 } else {
@@ -964,8 +1142,36 @@ mod tests {
                 });
             }
         }
-        assert!(hits.len() >= 200 * 31 * 9 / 10, "{} hits", hits.len());
         hits
+    }
+
+    /// Spec 009 T002 (FR-007): High is exactly the camera of v0.2.0. Recorded on that release's
+    /// code; only the owner picking a closer camera (T028) may change it. The follow is taken at
+    /// the ideal contact step, which the bat meets with no wait wherever the batter stands.
+    #[test]
+    fn the_high_camera_is_exactly_the_one_of_v0_2_0() {
+        let phone = 844.0 / 390.0;
+        let hits = swept_hits_over(0..20, PITCH_IDEAL_CONTACT_STEP..=PITCH_IDEAL_CONTACT_STEP);
+        assert!(hits.len() >= 18, "{} hits", hits.len());
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        let mut add = |pose: &PlateViewPose| {
+            let values = [pose.eye.to_array(), pose.look_at.to_array()].concat();
+            for value in values.into_iter().chain([pose.vertical_fov_deg]) {
+                for byte in value.to_bits().to_le_bytes() {
+                    hash ^= u64::from(byte);
+                    hash = hash.wrapping_mul(0x0100_0000_01B3);
+                }
+            }
+        };
+        for aspect in [REFERENCE_ASPECT, 4.0 / 3.0, phone] {
+            add(&PlateViewPose::pitch_shot(aspect));
+            for hit in &hits {
+                for (_, pose) in hit.poses(aspect) {
+                    add(&pose);
+                }
+            }
+        }
+        assert_eq!(hash, 0x371f_8998_081c_9693, "High moved: {hash:#x}");
     }
 
     fn direction(pose: &PlateViewPose) -> Vec3 {

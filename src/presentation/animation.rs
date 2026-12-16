@@ -1467,8 +1467,9 @@ mod tests {
             .resource::<crate::app::FigureCues>()
             .contact
             .expect("an early swing makes contact");
+        // As far out as the bat reaches, about 1 unit (spec 009 research R2).
         assert!(
-            contact.point.distance(PITCH_CONTACT_POSITION) > 1.0,
+            contact.point.distance(PITCH_CONTACT_POSITION) > 0.9,
             "out in front"
         );
         let mut flash = app

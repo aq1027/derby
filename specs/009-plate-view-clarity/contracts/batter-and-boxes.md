@@ -21,7 +21,8 @@ Over the stance and every load length in every mode, at 1280x720, at each height
 
 - The gap between the zone's inside edge and the nearest point of the batter or bat is at least 2 ball widths (SC-001).
 - No strike, of any type in any mode, touches the batter or bat on the screen before it crosses the plate (SC-002).
-- Hard's inside balls pass closer to the batter than any strike, and do not touch the batter or bat either.
+- Hard's inside balls pass closer to the batter than any strike at the same height, and do not touch the batter or bat
+  either. (The batter is nearest at the shin and the cap, so a strike at the knees can pass closer than a belt-high ball.)
 
 Over every pitch type, mode, swing step, the strike grid and every Hard place outside the zone (SC-003):
 
@@ -32,7 +33,7 @@ Over every pitch type, mode, swing step, the strike grid and every Hard place ou
 | Chased pitch that is hit | 0.25 |
 
 - Hands stay on the bat and feet on the ground, within spec 008's limits.
-- Feet are inside the box in the stance, the load, and early and on-time swings (FR-004).
+- Feet are inside the box in the stance, the load, and swings up to the ideal step (FR-004).
 - No hit in the ideal band on a middle pitch waits for the ball. No Starter middle pitch waits more than 9 steps.
 - A missed swing stays visibly clear of the ball, by spec 008's distances.
 - The middle pitch's recorded batter poses are updated once, in the task that moves the batter. No other recorded value
