@@ -3,6 +3,9 @@
 Extends spec 002's [settings-storage contract](../../002-unified-game-ui/contracts/settings-storage.md)
 and its settings panel and shortcut map. Decisions in [research.md](../research.md) R9.
 
+> **Changed by spec 009**: the Camera row now steps through four choices (Plate, high; Plate, middle; Plate, low; Side view),
+> H steps the height, and settings are stored as version 6 with `camera_height`. C is unchanged. See [camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md).
+
 ## Version 3 value (written)
 
 ```json

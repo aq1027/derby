@@ -40,6 +40,9 @@ The results table keeps its columns and always has 10 swings. Its "No swing" wor
 
 ## Storage
 
+> **Changed by spec 009**: settings are now version 6, which adds `camera_height`. Version 5 settings load with every choice
+> kept and the height at Middle. See [camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md).
+
 | Key | Contents |
 |-----|----------|
 | `derby.settings` | Version 5: version 4 plus `difficulty` |

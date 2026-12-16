@@ -207,6 +207,20 @@ At Middle, widening the view so the zone stays the same size:
 That works against the first two stories. The owner should see these numbers with the screenshots. The 15 and 13 foot
 failures look fixable by lengthening the return and the rise, which would be part of that work.
 
+**Tried (T027) and decided**: the owner kept 17 feet. Side-by-side pictures at Middle showed little to gain: with the zone and
+the batter held at the same size, a closer camera mostly makes the pitcher smaller. The drift was plain to see. At 13 feet an
+inside strike ended over the batter's leg and a low strike nearly off the screen. A copy with the aim set so the zone stayed put
+and a longer return (75 and 95 steps) still failed more checks than the table lists:
+
+| Check | 15 ft | 13 ft |
+|-------|-------|-------|
+| High balls kept off the screen's edge in the follow | 23 cases inside the 5% margin | 271 cases |
+| Space beside the zone at High (SC-001, at least 2 balls) | 1.99 | 1.95 |
+| Low curveball's cut at Middle (SC-004, at least 10%) | 9.7% | 7.6% |
+| Lowest pitches at the latest contact, at Low | a changeup below the zone is off the screen | so is one at the zone's corner |
+| Batter's front foot on the latest swings, at High | off the screen | off the screen |
+| Middle pitch clear of the timing meter | passes | fails at the latest contact |
+
 ## R10. What must not change (FR-021, SC-006)
 
 With the batter, boxes, reach, stride and heights all changed in the copy, every recorded value in the library tests still

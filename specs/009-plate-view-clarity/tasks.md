@@ -132,18 +132,18 @@ ball is there for the bat to meet.
 
 > Skip T027–T029 and mark them `skipped` if the answer in T026 is no.
 
-- [ ] T027 [US3] In a throwaway copy outside the repository, take the moments listed in contracts/end-of-pitch.md at 17, 15 and 13 feet, at the owner's height, and show them side by side with the drift numbers and the checks each distance does not pass yet. Record the owner's choice in `tests/browser-smoke.md` (FR-016)
-- [ ] T028 [US3] If a closer distance was picked, set the eye's depth and the angle of view for all three heights in `src/presentation/plate_view.rs`, and lengthen the rise and the return until every check in contracts/camera-height.md passes at each height. T002's value then changes by the owner's choice: record the new one and say why in its comment (FR-017, research R9)
-- [ ] T029 [US3] If a closer distance was picked, run the gates as in T007 and have the owner play again, recorded in `tests/browser-smoke.md`
+- [X] T027 [US3] In a throwaway copy outside the repository, take the moments listed in contracts/end-of-pitch.md at 17, 15 and 13 feet, at the owner's height, and show them side by side with the drift numbers and the checks each distance does not pass yet. Record the owner's choice in `tests/browser-smoke.md` (FR-016)
+- [X] T028 [US3] **Skipped: the owner kept 17 feet (T027).** If a closer distance was picked, set the eye's depth and the angle of view for all three heights in `src/presentation/plate_view.rs`, and lengthen the rise and the return until every check in contracts/camera-height.md passes at each height. T002's value then changes by the owner's choice: record the new one and say why in its comment (FR-017, research R9)
+- [X] T029 [US3] **Skipped: the owner kept 17 feet (T027).** If a closer distance was picked, run the gates as in T007 and have the owner play again, recorded in `tests/browser-smoke.md`
 
 ---
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T030 [P] Add short "changed by spec 009" notes, pointing to `specs/009-plate-view-clarity/contracts/`, in `specs/004-player-models/contracts/figures.md`, `specs/004-player-models/contracts/contact-display.md` (the bat's reach and the longest wait), `specs/005-plate-view-camera/contracts/plate-view.md`, `specs/005-plate-view-camera/contracts/camera-setting.md`, `specs/005-plate-view-camera/spec.md` (FR-002a and FR-011), `specs/008-pitch-variety/contracts/pitch-view.md` and `specs/008-pitch-variety/contracts/round-and-modes.md`
-- [ ] T031 Run the release gates in `specs/009-plate-view-clarity/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth against the budget. Record the results there (SC-011)
-- [ ] T032 Check every theme, reduced motion, the side view and pausing in the middle of a pitch, at each height, on desktop and an emulated phone. Record it in `tests/browser-smoke.md`
-- [ ] T033 Set the status in `specs/009-plate-view-clarity/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
+- [X] T030 [P] Add short "changed by spec 009" notes, pointing to `specs/009-plate-view-clarity/contracts/`, in `specs/004-player-models/contracts/figures.md`, `specs/004-player-models/contracts/contact-display.md` (the bat's reach and the longest wait), `specs/005-plate-view-camera/contracts/plate-view.md`, `specs/005-plate-view-camera/contracts/camera-setting.md`, `specs/005-plate-view-camera/spec.md` (FR-002a and FR-011), `specs/008-pitch-variety/contracts/pitch-view.md` and `specs/008-pitch-variety/contracts/round-and-modes.md`
+- [X] T031 Run the release gates in `specs/009-plate-view-clarity/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth against the budget. Record the results there (SC-011)
+- [X] T032 Check every theme, reduced motion, the side view and pausing in the middle of a pitch, at each height, on desktop and an emulated phone. Record it in `tests/browser-smoke.md`
+- [x] T033 Set the status in `specs/009-plate-view-clarity/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
 
 ---
 

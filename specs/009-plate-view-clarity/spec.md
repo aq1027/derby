@@ -4,7 +4,10 @@
 
 **Created**: 2026-12-15
 
-**Status**: Draft
+**Status**: Complete (2026-12-16; all tasks done, release gates pass (wasm +1,053 bytes, within budget), and the owner
+played and accepted User Stories 1 to 3 and kept the camera at 17 feet, recorded in `tests/browser-smoke.md`. Exceptions
+accepted by the owner: the frame rate was not measured on a real phone, only on an emulated one, and SC-008's count of 20
+pitches on Hard was not done)
 
 **Input**: User description: "The plate camera is a bit high; it is tough to decide if a knee-high fastball is low or
 in the zone. Maybe height settings: the current view as the highest, then one a bit lower, then one lower than that,
