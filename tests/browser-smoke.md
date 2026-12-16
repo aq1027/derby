@@ -922,3 +922,15 @@ Recorded 2026-12-16. Asked whether to mark the spec complete without these two c
 
 - The frame rate was not measured on a real phone, only on an emulated Pixel 7 using the PC's graphics card.
 - SC-008's count of 20 pitches on Hard at Middle (the aim is 16 called right) was not done.
+
+## Release v0.3.0 (spec 009) - checks passed, run by Claude
+
+Recorded 2026-12-16 on `009-plate-view-clarity` at `d1410ec` plus the version change to 0.3.0. No real phone was used.
+
+- [x] The CI checks: format, lints, `cargo test` (557 and 25 passed, 1 ignored) and the wasm check.
+- [x] The release build with the deploy workflow's version and cache stamps. `.wasm` 9,422,633 bytes: 242 more than
+      v0.2.0, within spec 009's 188,447.
+- [x] Playwright on that stamped build: 23 passed, 1 skipped (the touch round on desktop, as expected), no retries.
+- [x] Updating from v0.2.0 (desktop Chromium, both release builds on one local address): the first visit loads v0.3.0 and
+      removes the old offline cache. The settings (Arcade, Hard, 40% volume, no camera shake) and the Hard best are kept, and
+      the camera height starts at Middle. The title screen then loads with the server stopped. No console errors.
