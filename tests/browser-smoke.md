@@ -814,9 +814,14 @@ Pointed out to the owner before the verdict: late swings lean back further than 
 `specs/009-plate-view-clarity/research.md` R2). The clearest case is a far outside pitch chased in Hard and hit a few steps
 late, still called `Ideal`: the batter slides well back and the front leg runs off the bottom of the screen.
 
-## Spec 009 User Story 2: camera heights (T020, T021) - awaiting the owner's playtest (T022)
+## Spec 009 User Story 2: camera heights (T020-T022) - accepted by the owner
 
 Recorded 2026-12-15 on `009-plate-view-clarity`, before the commit of T009-T021.
+
+**Owner playtest (T022)**, 2026-12-15, steps 5-10 of `specs/009-plate-view-clarity/quickstart.md`: "looking good", given as
+a whole, not step by step. No tuning was asked for, so Middle and Low stay as planned. Browser, device, viewport and input
+were not given, nor whether a real phone was used, nor separate answers on the low strike against the pitcher's trousers or
+the scoreboard in Arcade at Large, so none of that is claimed here.
 
 **Checked by Claude only.** Headless Chromium on desktop and emulated Android phone and tablet. No real phone and no WebKit.
 
