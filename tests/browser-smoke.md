@@ -843,7 +843,7 @@ nothing unless a `derby.debug` value is saved in the browser, so the verdict sta
 Not to be released before User Story 3's T024: an unhit ball flies past the camera larger than spec 005 allows, and the
 lower cameras make it more frequent (research R8).
 
-## Spec 009 User Story 3: the end of the pitch (T023-T025) - awaiting the owner's playtest (T026)
+## Spec 009 User Story 3: the end of the pitch (T023-T026) - accepted by the owner
 
 Recorded 2026-12-15 on `009-plate-view-clarity`, before the commit of T023-T025.
 
@@ -873,4 +873,13 @@ The results above are from after this change, apart from the frames of the pitch
 
 3. After the second change: "feel and looks a lot better". **Accepted.**
 
-Still to answer: whether the ball vanishing at the catcher feels right, and whether a closer camera is wanted (steps 11-15).
+**Owner playtest (T026)**, recorded 2026-12-16, steps 11-15 of `specs/009-plate-view-clarity/quickstart.md`: **accepted**.
+
+- As a whole: "I did playtest it and its good to me".
+- SC-009: the inside ball feels "better and not like its going to hit the batter or that it was too inside off the plate
+  like it did before". Middle was not changed or complained about.
+- The contact pop: "much better too".
+- Not answered separately, so not claimed: whether the ball vanishing at the catcher is too sudden, the ball on late swings,
+  and SC-008's count of 20 pitches on Hard. Browser, device, viewport and input were not given.
+- **Closer camera (FR-016, SC-010)**: shown research R9's numbers for 17, 15 and 13 feet, the owner wants to try it, then
+  play it and decide whether to keep it. So T027-T029 go ahead.
