@@ -790,3 +790,26 @@ Recorded 2026-12-15 on `008-pitch-variety` at `5e82050` plus the version change 
 - [x] Updating from v0.1.0 (desktop Chromium, both release builds on one local address): the first visit loads v0.2.0 and
       removes the old offline cache, the saved best shows as the Starter best, the Arcade theme is kept, and the title
       screen then loads with the server stopped. No console errors.
+
+## Spec 009 User Story 1: the batter's new spot (T007, T008) - accepted by the owner
+
+Recorded 2026-12-15 on `009-plate-view-clarity`, before the commit of T001-T008.
+
+**Owner playtest (T008)**, 2026-12-15, steps 1-4 of `specs/009-plate-view-clarity/quickstart.md`: "I think this feels good",
+given as a whole, not step by step. No tuning was asked for, so the batter stays at 1.03. Browser, device, viewport and
+input were not given, nor a separate answer on the late lean below, so none of that is claimed here.
+
+**Checked by Claude only** (T007). No real phone was used.
+
+- [x] `cargo test` (539 and 25 passed, 1 ignored), format, lints and the wasm check. High's pinned camera, and every
+      recorded value in `src/game/` and `tests/round_flow.rs`, pass unedited.
+- [x] Release `.wasm` 9,422,393 bytes: 2 more than v0.2.0.
+- [x] Playwright on the release build: 14 passed, 1 skipped (the touch round on desktop, as expected).
+- [x] Frames of the stance, an inside strike, a Hard inside ball, and early (12 steps), on-time and late (10 steps) contact
+      on inner, outer, high and low pitches, in both views, and a Hard slider chased off the outside edge. Taken in headless
+      Chromium at 1280x720 from a throwaway copy that swings on an exact step and freezes. The bat is on the ball in each
+      hit, and no limb looks stretched.
+
+Pointed out to the owner before the verdict: late swings lean back further than in v0.2.0 (numbers in
+`specs/009-plate-view-clarity/research.md` R2). The clearest case is a far outside pitch chased in Hard and hit a few steps
+late, still called `Ideal`: the batter slides well back and the front leg runs off the bottom of the screen.

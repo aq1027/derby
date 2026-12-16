@@ -143,21 +143,22 @@ const _: () = assert!(
 
 // --- Swing geometry (research R5, R6) ---
 
-/// The batter's spine stands this far off the pitch line, level with the ideal contact point.
-pub const BATTER_SPINE_OFF_PITCH_LINE: f32 = 0.80;
+/// The batter's spine stands this far off the pitch line, level with the ideal contact point:
+/// the nearest spot with two ball widths of clear space beside the zone (spec 009 research R1).
+pub const BATTER_SPINE_OFF_PITCH_LINE: f32 = 1.03;
 /// The bat's knob sits this far out from the spine's axis at contact.
 pub const BAT_GRIP_OUT: f32 = 0.30;
 /// The grip above the spine joint at contact.
 pub const BAT_GRIP_UP: f32 = 0.16;
-/// Largest bat angle from square the arc reaches. Out front that is the bat's reach: the
-/// batter stays in the box and the ball comes on to the bat. Late, the body leans back.
+/// Largest bat angle from square the arc reaches, where the bat is long enough (`most_turn`). Out
+/// front the batter stays in the box and the ball comes on to the bat. Late, the body leans back.
 pub const MAX_BAT_ANGLE: f32 = 50.0 * PI / 180.0;
 /// The bat's start behind the batter, where the swing streak begins.
 pub const STREAK_START_ANGLE: f32 = -110.0 * PI / 180.0;
 /// The natural stride's range along the pitch line (toward the pitcher is positive). The
 /// forward limit keeps the front foot inside the batter's box.
 pub const NATURAL_STRIDE_MIN: f32 = -0.30;
-pub const NATURAL_STRIDE_MAX: f32 = 0.17;
+pub const NATURAL_STRIDE_MAX: f32 = 0.22;
 /// The pelvis drops this much per unit of lean back.
 pub const LUNGE_DROP_PER_UNIT: f32 = 0.10;
 
@@ -1098,9 +1099,6 @@ pub const MISS_CLEARANCE: f32 = 0.3;
 /// How far over the ball a missed chase swings, or under it from this height up.
 const CHASE_OFF: f32 = 0.6;
 const CHASE_UNDER_FROM: f32 = 1.0;
-/// The farthest from the spine's line, across the ground, that the end of the bat meets a ball. A
-/// late swing at a pitch farther off turns less and leans back more instead.
-pub const BAT_SWEEP_REACH: f32 = 1.35;
 /// Share of the leg's whole length a stretch for a far outside pitch may use.
 const STRETCH_LEG_SHARE: f32 = 0.995;
 /// The front foot plants this far ahead of the pelvis on a stride or a lunge, and on a lean
@@ -1196,6 +1194,28 @@ fn low_crouch(y: f32) -> f32 {
     LOW_CROUCH_MAX * share.clamp(0.0, 1.0)
 }
 
+/// The farthest from the spine's line, across the ground, that the end of the bat meets a ball at
+/// height `y` (world): the bat's length, less what it spends going up or down from the knob, which
+/// comes down with the crouch for that height (spec 009 research R2).
+pub fn sweep_reach(y: f32) -> f32 {
+    let square = Vec3::NEG_Y * (SWING_ROOT_DROP + low_crouch(y));
+    let knob = BATTER_ANCHOR.y + spine_joint(square).y + BAT_GRIP_UP;
+    let off_level = y - knob;
+    BAT_GRIP_OUT
+        + (BAT_LENGTH * BAT_LENGTH - off_level * off_level)
+            .max(0.0)
+            .sqrt()
+}
+
+/// The farthest from square the bat turns, either way, and still meets a ball at height `y` (world)
+/// that is `off_line` from the spine's line.
+fn most_turn(off_line: f32, y: f32) -> f32 {
+    (off_line / sweep_reach(y))
+        .min(1.0)
+        .acos()
+        .min(MAX_BAT_ANGLE)
+}
+
 /// How much lower the pelvis has to come for both legs to reach their feet from `root`, the hips
 /// turned by `turn`: nothing unless the batter stretches for a pitch well outside the zone.
 fn stretch_drop(root: Vec3, turn: f32) -> f32 {
@@ -1215,22 +1235,23 @@ fn stretch_drop(root: Vec3, turn: f32) -> f32 {
 }
 
 /// How far ahead of the batter's anchor, along the pitch line, the bat can meet a ball at `point`
-/// (world) with the batter in the box: the arc's reach at `MAX_BAT_ANGLE` from the longest natural
-/// stride, the batter leaning to the pitch. A ball met earlier than this comes on along its pitch
-/// to this point and meets the bat there.
+/// (world) with the batter in the box: as far round as the bat reaches at the ball's height
+/// (`most_turn`) from the longest natural stride, the batter leaning to the pitch. A ball met
+/// earlier than this comes on along its pitch to this point and meets the bat there.
 pub fn batter_reach_ahead(point: Vec3) -> f32 {
     let off_line =
         BATTER_SPINE_OFF_PITCH_LINE + (PITCH_CONTACT_POSITION.x - point.x) - swing_lean(point);
-    NATURAL_STRIDE_MAX + off_line * MAX_BAT_ANGLE.tan()
+    NATURAL_STRIDE_MAX + off_line * most_turn(off_line, point.y).tan()
 }
 
 /// The batter's pose with the bat on `point` (world), where the bat meets the ball (research
 /// R5). The bat sweeps a near-horizontal arc about the spine, which stands
 /// `BATTER_SPINE_OFF_PITCH_LINE` off the pitch line: at heading θ it crosses the line
-/// `0.80 tan θ` along it, and the contact slides from the sweet spot toward the bat's end. Within
-/// `±MAX_BAT_ANGLE` that is the whole reach, with only a natural stride for the look. The batter
+/// `BATTER_SPINE_OFF_PITCH_LINE * tan θ` along it, and the contact slides toward the bat's end.
+/// Within `most_turn` that is the whole reach, with only a natural stride for the look. The batter
 /// never lunges out of the box: a point further out front is met at `batter_reach_ahead`. Past
-/// the arc behind, the heading caps and the body leans back by the remainder.
+/// the arc behind, the heading caps and the body leans back by the remainder: a late swing at a
+/// pitch farther off turns less and leans back more.
 ///
 /// The batter also leans to an inner or outer pitch and crouches for a low one (spec 008 research
 /// R11). Both belong to the contact, so nothing before the swing shows where the pitch is going.
@@ -1243,10 +1264,7 @@ pub fn batter_contact_pose(point: Vec3) -> ContactPose {
     let stride = natural_stride(target.x);
     let mut bat_angle = ((target.x - stride) / off_line).atan();
     let mut along = stride;
-    let most_turn = (off_line / BAT_SWEEP_REACH)
-        .min(1.0)
-        .acos()
-        .min(MAX_BAT_ANGLE);
+    let most_turn = most_turn(off_line, point.y);
     if bat_angle.abs() > most_turn {
         bat_angle = most_turn.copysign(bat_angle);
         along = target.x - off_line * bat_angle.tan();
@@ -1753,6 +1771,67 @@ pub fn figure_points(kind: FigureKind, anchor: Transform, pose: &Pose) -> Vec<Ve
         points.push(mitt_pocket(&joints));
     }
     points
+}
+
+/// The eight corners of every block drawn for the posed batter, its bat included (world). Checked
+/// against the spawned figure by `the_batters_part_corners_are_the_drawn_ones`.
+#[cfg(test)]
+pub(crate) fn batter_part_corners(pose: &Pose) -> Vec<[Vec3; 8]> {
+    let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
+    let handle = BAT_LENGTH * BAT_HANDLE_SHARE;
+    let bat = |thickness: f32, length: f32| Vec3::new(thickness, thickness, length);
+    let cap = HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03);
+    let mut parts = vec![
+        (Joint::Pelvis, PELVIS_BLOCK_SIZE, Vec3::ZERO),
+        (Joint::Spine, TORSO_SIZE, Vec3::Y * TORSO_SIZE.y * 0.5),
+        (Joint::Neck, Vec3::splat(HEAD_SIZE), HEAD_CENTER),
+        (Joint::Neck, CAP_SIZE, cap),
+        (
+            Joint::Grip,
+            bat(BAT_HANDLE_THICKNESS, handle),
+            Vec3::Z * handle * 0.5,
+        ),
+        (
+            Joint::Grip,
+            bat(BAT_BARREL_THICKNESS, BAT_LENGTH - handle),
+            Vec3::Z * (handle + BAT_LENGTH) * 0.5,
+        ),
+    ];
+    let limb = |thickness: f32, length: f32| {
+        let size = Vec3::new(thickness, length, thickness);
+        (size, Vec3::NEG_Y * length * 0.5)
+    };
+    for side in Side::BOTH {
+        for (joint, (size, at)) in [
+            (side.shoulder(), limb(ARM_THICKNESS, UPPER_ARM_LENGTH)),
+            (side.elbow(), limb(ARM_THICKNESS, FOREARM_LENGTH)),
+            (
+                side.elbow(),
+                (Vec3::splat(HAND_SIZE), Vec3::NEG_Y * HAND_REACH),
+            ),
+            (side.hip(), limb(LEG_THICKNESS, THIGH_LENGTH)),
+            (side.knee(), limb(LEG_THICKNESS, SHIN_LENGTH)),
+            (
+                side.knee(),
+                (
+                    FOOT_SIZE,
+                    Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05),
+                ),
+            ),
+        ] {
+            parts.push((joint, size, at));
+        }
+    }
+    parts
+        .into_iter()
+        .map(|(joint, size, at)| {
+            std::array::from_fn(|corner| {
+                let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
+                let offset = size * Vec3::new(sign(0), sign(1), sign(2));
+                joints[joint.index()].transform_point(at + offset)
+            })
+        })
+        .collect()
 }
 
 /// A figure's anchor and pose for the current frame.
@@ -2686,6 +2765,47 @@ mod tests {
             .1
     }
 
+    /// Spec 009 T003 measures the batter by these corners, so they have to be what is drawn.
+    #[test]
+    fn the_batters_part_corners_are_the_drawn_ones() {
+        let mut app = app_with_figures();
+        let world = app.world_mut();
+        let mut drawn = Vec::new();
+        let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let pose = world.resource::<FigurePoses>().get(FigureKind::Batter).pose;
+        let joints = forward_kinematics(FigureKind::Batter.anchor(), &pose);
+        for (mesh, at, parent) in parts.iter(world) {
+            let Some(joint) = world.get::<FigureJoint>(parent.parent()) else {
+                continue;
+            };
+            if joint.figure != FigureKind::Batter {
+                continue;
+            }
+            let vertices = meshes.get(&mesh.0).unwrap();
+            let vertices = vertices.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            drawn.push(
+                vertices
+                    .as_float3()
+                    .unwrap()
+                    .iter()
+                    .map(|&vertex| at.transform_point(vertex.into()))
+                    .map(|vertex| joints[joint.joint.index()].transform_point(vertex))
+                    .collect::<Vec<Vec3>>(),
+            );
+        }
+        let corners = batter_part_corners(&pose);
+        assert_eq!(corners.len(), drawn.len());
+        for part in &corners {
+            let same = |vertices: &Vec<Vec3>| {
+                let near = |a: &Vec3, b: &Vec3| a.distance(*b) < EPSILON;
+                vertices.iter().all(|v| part.iter().any(|c| near(v, c)))
+                    && part.iter().all(|c| vertices.iter().any(|v| near(v, c)))
+            };
+            assert_eq!(drawn.iter().filter(|part| same(part)).count(), 1);
+        }
+    }
+
     #[test]
     fn the_drawn_pitcher_follows_the_rule_clock_and_freezes_while_paused() {
         use crate::game::PauseRequested;
@@ -2775,7 +2895,7 @@ mod tests {
             if step >= PITCH_IDEAL_CONTACT_STEP - IDEAL_BAND_STEPS as u64 {
                 assert_eq!(wait, 0, "step {step}: met where the ball is");
             }
-            assert!(wait <= 8, "step {step}: waits {wait} steps");
+            assert!(wait <= 9, "step {step}: waits {wait} steps");
         }
         let wait = crate::app::meet_contact_step(&pitch, PITCH_WINDOW_START) - PITCH_WINDOW_START;
         assert!(wait > 0, "the window's start is beyond the bat's reach");
@@ -2830,11 +2950,21 @@ mod tests {
         }
         let early = batter_contact_pose(met_ball(PITCH_WINDOW_START));
         let late = batter_contact_pose(met_ball(PITCH_WINDOW_END));
+        // The bat's length sets how far round it goes (spec 009 research R2). Out front the ball
+        // is met on the first step it comes within reach, so the bat is within a step of that.
+        let turn = |ball: Vec3| most_turn(BATTER_SPINE_OFF_PITCH_LINE, ball.y);
+        let reached = met_ball(PITCH_WINDOW_START);
+        assert!(turn(reached) < MAX_BAT_ANGLE);
+        assert!(early.bat_angle <= turn(reached) + EPSILON);
+        let pitch = new_pitch(0);
+        let first = crate::app::meet_contact_step(&pitch, PITCH_WINDOW_START);
+        let before = pitch.position_at(first - 1);
         assert!(
-            (early.bat_angle - MAX_BAT_ANGLE).abs() < 1e-3,
-            "out front at full reach"
+            (batter_contact_pose(before).bat_angle - turn(before)).abs() < EPSILON,
+            "a step earlier the ball is past the bat's full reach"
         );
-        assert!((late.bat_angle + MAX_BAT_ANGLE).abs() < EPSILON);
+        let deepest = met_ball(PITCH_WINDOW_END);
+        assert!((late.bat_angle + turn(deepest)).abs() < EPSILON);
         assert!(late.pose.root.x < -1.3, "lean back {}", late.pose.root.x);
     }
 
@@ -2892,7 +3022,8 @@ mod tests {
             })
     }
 
-    /// Recorded from the code before the batter leaned: the middle pitch is still today's.
+    /// Recorded when spec 009 moved the batter off the plate, the one change it allows (SC-006);
+    /// before that, from the code before the batter leaned. The middle pitch is still today's.
     #[test]
     fn a_middle_pitch_keeps_todays_contact_poses() {
         let mut hash = 0xCBF2_9CE4_8422_2325_u64;
@@ -2904,16 +3035,49 @@ mod tests {
             }
         }
         assert_eq!(
-            hash, 0xc26d_8cd9_ec90_6b71,
+            hash, 0xb651_d7f9_2afb_9846,
             "the middle pitch's poses changed"
         );
     }
 
+    /// Both feet, whole, are inside the batter's box's lines on the ground.
+    fn assert_feet_in_the_box(pose: &Pose, context: &str) {
+        use crate::presentation::stadium::{BATTERS_BOX_CENTER, BATTERS_BOX_SIZE};
+        let batters_box = Rect::from_center_size(BATTERS_BOX_CENTER.xz(), BATTERS_BOX_SIZE);
+        let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
+        for side in Side::BOTH {
+            let shin = joints[side.knee().index()];
+            let middle = Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05);
+            for corner in 0..8 {
+                let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
+                let offset = FOOT_SIZE * Vec3::new(sign(0), sign(1), sign(2));
+                let at = shin.transform_point(middle + offset);
+                assert!(
+                    batters_box.contains(at.xz()),
+                    "{context}: {side:?} foot out of the box at {at}"
+                );
+            }
+        }
+    }
+
+    /// Spec 009 FR-004: the box holds the batter's feet while waiting. Swings up to the ideal step
+    /// are checked with the strikes and the chases below; past it the batter leans back, and the
+    /// back foot may step over the line.
+    #[test]
+    fn the_waiting_batters_feet_are_inside_the_box() {
+        assert_feet_in_the_box(&batter_stance(), "stance");
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            for held in 0..=parts.over_from() + 12 {
+                let context = format!("{difficulty:?} load {held}");
+                assert_feet_in_the_box(&batter_load_pose(held, parts), &context);
+            }
+        }
+    }
+
     #[test]
     fn the_bat_meets_every_strike_with_limbs_in_reach_and_feet_planted() {
-        use crate::presentation::stadium::{BATTERS_BOX_CENTER, BATTERS_BOX_SIZE};
         let anchor = FigureKind::Batter.anchor();
-        let box_front = BATTERS_BOX_CENTER.z + BATTERS_BOX_SIZE.y * 0.5;
         for pitch in strikes() {
             let location = pitch.plan().location;
             for step in pitch.valid_window() {
@@ -2936,13 +3100,7 @@ mod tests {
                         "{context}: lunges {}",
                         contact.pose.root.x
                     );
-                    for side in Side::BOTH {
-                        let toe = ankle_position(&joints, side).z + FOOT_SIZE.z * 0.5;
-                        assert!(
-                            toe <= box_front + 1e-4,
-                            "{context}: {side:?} foot out of the box"
-                        );
-                    }
+                    assert_feet_in_the_box(&contact.pose, &context);
                 }
                 for (foot, stance) in contact.pose.feet.iter().zip(BATTER_STANCE_FEET) {
                     assert_eq!((foot.y, foot.z), (stance.y, stance.z), "{context}");
@@ -3006,6 +3164,9 @@ mod tests {
                 let joints = forward_kinematics(anchor, &contact.pose);
                 let gap = bat_point_nearest(&joints, ball).distance(ball);
                 assert!(gap <= 0.25, "{context}: the bat is {gap} off");
+                if offset <= 0 {
+                    assert_feet_in_the_box(&contact.pose, &context);
+                }
                 for since in 1..=BATTER_FOLLOW_THROUGH_STEPS {
                     let pose = batter_follow_through(&contact, since as f32);
                     assert_limbs_reach(FigureKind::Batter, &pose, &context);

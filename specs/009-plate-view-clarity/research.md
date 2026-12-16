@@ -52,6 +52,15 @@ to 0.73–0.99, so it is out on the barrel.
 ball instead of 8 (75 ms, not 67). Over every pitch the longest wait is 16 steps. Middle Starter pitches hit in the ideal band
 still do not wait. Only the picture waits; results and flights are the same.
 
+**Found while building (T006)**: late swings lean back further than before, since the bat turns less at this distance. The
+owner should look at these in the T008 playtest. How far the body leans back, in scene units, worst and on average:
+
+| Steps late | Strikes, v0.2.0 | Strikes, now | Chases, v0.2.0 | Chases, now |
+|------------|-----------------|--------------|----------------|-------------|
+| 0 | 0.21, 0.00 | 0.21, 0.00 | 0.21, 0.05 | 0.42, 0.06 |
+| 3 | 0.54, 0.15 | 0.86, 0.18 | 0.54, 0.23 | 1.32, 0.43 |
+| 6 | 1.18, 0.39 | 1.52, 0.50 | 1.18, 0.60 | 1.92, 0.89 |
+
 **Alternatives considered**:
 - Leaning or stepping toward the plate (0.05 to 0.24): not needed for the reach, and it broke the straight-up middle swing.
 - A longer bat: it would look wrong against the batter.
@@ -63,6 +72,10 @@ circle grows from 1.7 to **2.2**: the furthest box corner is 2.07 from home.
 
 The batter's feet stand at x = 1.01 to 1.05 and reach z = 0.50 on early and on-time swings. The box runs from 0.45 to 1.72
 and to z = 0.755, so they stay inside.
+
+**Found while building (T006)**: "on time" here means up to the ideal step, as in specs 004 and 008. Later than that the
+batter leans back and the back heel can cross the box's back line, even inside the ideal band of 6 steps either way. Today's
+short boxes had more of it: of 486 strikes hit 3 steps late the heel was over the line on 144, and now on 42.
 
 ## R4. The three heights (FR-007, FR-011, SC-005)
 

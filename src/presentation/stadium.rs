@@ -28,9 +28,10 @@ const RUBBER_BEHIND_CENTER: f32 = 1.5 * SCENE_UNITS_PER_FOOT;
 const MOUND_RINGS: u32 = 24;
 const MOUND_SEGMENTS: u32 = 64;
 /// The batter's box for a right-handed batter: centered on the plate along the pitch line, off
-/// to the +X side; and its size (width across, length along the pitch line).
-pub const BATTERS_BOX_CENTER: Vec3 = Vec3::new(0.85, 0.0, PITCH_CONTACT_POSITION.z);
-pub const BATTERS_BOX_SIZE: Vec2 = Vec2::new(0.8, 1.3);
+/// to the +X side; and its size (width across, length along the pitch line), a real box's 4 by 6
+/// feet at the batter's scale, its inside line at 0.45 (spec 009 research R3).
+pub const BATTERS_BOX_CENTER: Vec3 = Vec3::new(1.085, 0.0, PITCH_CONTACT_POSITION.z);
+pub const BATTERS_BOX_SIZE: Vec2 = Vec2::new(1.27, 1.91);
 /// Home plate's five corners on the field, its point toward the catcher.
 pub const HOME_PLATE_POINTS: [Vec3; 5] = [
     Vec3::new(-0.3, 0.0, HOME.z + 0.3),
@@ -52,8 +53,9 @@ const HOME_DIRT_HEIGHT: f32 = 0.02;
 pub const CHALK_HEIGHT: f32 = 0.024;
 /// Height home plate is drawn at: just above the dirt and the chalk around it.
 pub const HOME_PLATE_HEIGHT: f32 = 0.03;
-/// Radius of the dirt circle around home plate.
-const HOME_DIRT_RADIUS: f32 = 1.7;
+/// Radius of the dirt circle around home plate, clear of the boxes' far corners, 2.07 from home
+/// (spec 009 research R3).
+const HOME_DIRT_RADIUS: f32 = 2.2;
 /// Width of the foul lines' chalk.
 const FOUL_LINE_WIDTH: f32 = 0.09;
 /// Width of the batter's boxes' chalk outline.
@@ -576,6 +578,48 @@ mod tests {
                 HOME_PLATE_HEIGHT > CHALK_HEIGHT && HOME_PLATE_HEIGHT - HOME_DIRT_HEIGHT <= 0.015
             )
         };
+    }
+
+    /// Spec 009 T004 (FR-002, FR-003): both boxes are real size, mirrored, and all their chalk lies
+    /// on the home dirt. Measured on what is spawned.
+    #[test]
+    fn the_batters_boxes_are_real_size_and_lie_on_the_home_dirt() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, spawn_stadium);
+        app.update();
+
+        let world = app.world_mut();
+        let mut parts = world.query::<(&StadiumPart, &Mesh3d, &Transform)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        // The dirt is drawn as a fan, whose straight edges pass a little inside the circle.
+        let dirt = HOME_DIRT_RADIUS * (std::f32::consts::PI / ARC_SEGMENTS as f32).cos();
+        let mut boxes = [None::<Rect>; 2];
+        for (part, mesh, pose) in parts.iter(world) {
+            // The foul lines, the only turned chalk, run on out to the fence.
+            if !matches!(part, StadiumPart::Chalk) || pose.rotation != Quat::IDENTITY {
+                continue;
+            }
+            let vertices = meshes.get(&mesh.0).unwrap();
+            let vertices = vertices.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            for &vertex in vertices.as_float3().unwrap() {
+                let corner = pose.transform_point(vertex.into());
+                let from_home = (corner - HOME).with_y(0.0).length();
+                assert!(from_home < dirt, "chalk corner {corner} is off the dirt");
+                let at = Vec2::new(corner.x.abs(), corner.z);
+                let side = &mut boxes[usize::from(corner.x > 0.0)];
+                *side = Some(side.map_or(Rect::from_corners(at, at), |all| all.union_point(at)));
+            }
+        }
+        for (side, chalk) in boxes.into_iter().enumerate() {
+            let chalk = chalk.expect("a box on each side");
+            let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+            assert!(near(chalk.width(), 1.27), "box {side}: {chalk:?}");
+            assert!(near(chalk.height(), 1.91), "box {side}: {chalk:?}");
+            assert!(near(chalk.min.x, 0.45), "box {side}: inside line");
+            assert!(near(chalk.center().y, HOME.z), "box {side}: {chalk:?}");
+        }
     }
 
     #[test]
