@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
 
-use crate::app::HitFlightCue;
+use crate::app::{CATCHER_GLOVE_DEPTH, HitFlightCue};
 use crate::platform::persistence::CameraHeight;
 use crate::presentation::animation::LANDING_MARKER_HEIGHT;
 use crate::presentation::figures::smoothstep;
@@ -39,8 +39,9 @@ pub const fn pitch_look_at(height: CameraHeight) -> Vec3 {
 pub const PITCH_FOV_DEG: f32 = 38.0;
 /// Below this aspect the vertical field of view widens to keep the 16:9 horizontal view (R3).
 pub const REFERENCE_ASPECT: f32 = 16.0 / 9.0;
-/// Depth past the plate where an unhit ball, already below the screen, is hidden (R4).
-pub const PLATE_VIEW_BALL_EXIT_DEPTH: f32 = -5.0;
+/// Depth past the plate where an unhit ball is hidden: the catcher's glove, which every late swing
+/// meets the ball in front of (spec 009 research R8).
+pub const PLATE_VIEW_BALL_EXIT_DEPTH: f32 = CATCHER_GLOVE_DEPTH;
 /// The tallest an unhit ball may be drawn, as a share of the screen height (R4, FR-002a).
 pub const MAX_BALL_SCREEN_FRACTION: f32 = 0.25;
 /// Rule steps the pitch shot holds after the bat meets the ball, before the follow begins (R5).
