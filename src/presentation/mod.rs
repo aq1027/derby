@@ -4,6 +4,7 @@ pub mod figures;
 pub mod input;
 pub mod pitch_view;
 pub mod plate_view;
+pub mod prepare;
 pub mod stadium;
 pub mod theme;
 pub mod touch;

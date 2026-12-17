@@ -101,7 +101,7 @@ pub const FOLLOW_BAND: Rect = Rect {
     max: Vec2::new(0.90, 0.80),
 };
 /// Rule steps the camera takes to ease back to the pitch shot once the ball is at rest (R6).
-pub const RETURN_STEPS: u64 = 60;
+pub const RETURN_STEPS: u64 = 66;
 /// The most the eye may move in one rule step, in scene units (R5, SC-004).
 pub const MAX_EYE_STEP: f32 = 0.15;
 /// The most the view direction may turn in one rule step, in degrees (R5, SC-004).
@@ -355,7 +355,7 @@ impl Tracker {
             aim_elevation.min(FOLLOW_MAX_ELEVATION_DEG.to_radians()) - self.elevation,
         );
         // Calm while the ball has room on screen; quick as it nears an edge.
-        let urgency = self.urgency(eye, hit.shown_at(hit.index_at(step)), aspect);
+        let urgency = self.urgency(eye, hit.shown_at(hit.position_at(step)), aspect);
         let top_speed = FOLLOW_CALM_TURN_DEG
             + (MAX_TURN_STEP_DEG * LIMIT_SHARE - FOLLOW_CALM_TURN_DEG) * urgency;
         let accel = FOLLOW_TURN_ACCEL_DEG
@@ -374,8 +374,8 @@ impl Tracker {
             / (FOLLOW_ZOOM_FAR_DISTANCE - FOLLOW_ZOOM_NEAR_DISTANCE))
             .clamp(0.0, 1.0);
         let zoomed = PITCH_FOV_DEG + (FOLLOW_MIN_FOV_DEG - PITCH_FOV_DEG) * far * rise;
-        let mut framed = vec![hit.shown_at(hit.index_at(step))];
-        if hit.index_at(step) + FOLLOW_MARKER_LEAD_POINTS >= hit.landing_index {
+        let mut framed = vec![hit.shown_at(hit.position_at(step))];
+        if hit.position_at(step) + FOLLOW_MARKER_LEAD_POINTS as f32 >= hit.landing_index as f32 {
             framed.push(landing_marker_point(hit));
         }
         let wanted_fov = widened_vertical_fov_deg(zoomed, aspect).max(fitted_vertical_fov_deg(
@@ -402,12 +402,15 @@ fn follow_eye(height: CameraHeight, hold_end: u64, step: u64) -> Vec3 {
 }
 
 /// Where the follow aims at rule `step`: the mean of the shown ball over the last
-/// `FOLLOW_AIM_LAG_POINTS` path indices, so bounces do not jolt the camera.
+/// `FOLLOW_AIM_LAG_POINTS` path points, so bounces do not jolt the camera.
 fn follow_aim(hit: &HitFlightCue, step: u64) -> Vec3 {
-    let index = hit.index_at(step);
-    let first = (index + 1).saturating_sub(FOLLOW_AIM_LAG_POINTS);
-    let sum: Vec3 = (first..=index).map(|at| hit.shown_at(at)).sum();
-    sum / (index - first + 1) as f32
+    let position = hit.position_at(step);
+    let count = (position as usize + 1).min(FOLLOW_AIM_LAG_POINTS);
+    let sum: Vec3 = (0..count)
+        .rev()
+        .map(|back| hit.shown_at(position - back as f32))
+        .sum();
+    sum / count as f32
 }
 
 /// A direction's heading (radians from +Z toward +X) and elevation (radians above the horizon).
@@ -527,7 +530,7 @@ fn reduced_motion_pose(hit: &HitFlightCue, aspect: f32) -> PlateViewPose {
 
 /// Where the landing marker is drawn for a hit: on the grass under the shown landing point.
 pub fn landing_marker_point(hit: &HitFlightCue) -> Vec3 {
-    let landing = hit.shown_at(hit.landing_index);
+    let landing = hit.shown_at(hit.landing_index as f32);
     Vec3::new(landing.x, LANDING_MARKER_HEIGHT, landing.z)
 }
 
@@ -666,7 +669,7 @@ mod tests {
     use crate::app::{
         PITCH_CONTACT_POSITION, PITCH_WINDOW_END, PITCH_WINDOW_START, meet_contact_step, new_pitch,
     };
-    use crate::platform::persistence::CameraHeight;
+    use crate::platform::persistence::{BallFlight, CameraHeight};
     use crate::presentation::figures::{
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
@@ -1250,11 +1253,11 @@ mod tests {
         follow_rise_steps, follow_track,
     };
     use crate::app::{
-        FLIGHT_PLAYBACK_RATE, FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP,
-        READY_DWELL_STEPS, RESULT_LINGER_STEPS,
+        FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP, READY_DWELL_STEPS,
+        RESULT_LINGER_STEPS, ReplayPace,
     };
     use crate::game::ball_flight::simulate_flight;
-    use crate::game::hitting::LoadState;
+    use crate::game::hitting::{HitType, LoadState};
     use crate::game::swing::SwingResult;
     use crate::presentation::animation::landing_marker_position;
     use crate::presentation::figures::{WINDUP_START_STEP, smoothstep};
@@ -1289,28 +1292,33 @@ mod tests {
         }
 
         fn ball_at(&self, step: u64) -> Vec3 {
-            self.cue.shown_at(self.cue.index_at(step))
+            self.cue.shown_at(self.cue.position_at(step))
         }
 
         fn landing_step(&self) -> u64 {
-            self.cue.replay_start_step
-                + self
-                    .cue
-                    .landing_index
-                    .div_ceil(FLIGHT_PLAYBACK_RATE as usize) as u64
+            self.cue.replay_start_step + self.cue.pace.step_of(self.cue.landing_index)
         }
     }
 
-    /// Every contact step of the window across 200 seeds, loaded and not, as the app builds it:
+    /// Every contact step of the window across 200 seeds, loaded and not, at each Ball flight in
+    /// turn, as the app builds it:
     /// pressed at `contact_step` after a launch at step 1000, resolved on the press's step.
     fn swept_hits() -> Vec<SweptHit> {
-        let hits = swept_hits_over(0..200, PITCH_WINDOW_START..=PITCH_WINDOW_END);
-        assert!(hits.len() >= 200 * 31 * 9 / 10, "{} hits", hits.len());
+        let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
+        let hits: Vec<_> = BallFlight::ALL
+            .into_iter()
+            .flat_map(|flight| swept_hits_over(flight, 0..200, window.clone()))
+            .collect();
+        assert!(hits.len() >= 3 * 200 * 31 * 9 / 10, "{} hits", hits.len());
         hits
     }
 
     /// The sweep's hits for some of its seeds and contact steps.
-    fn swept_hits_over(seeds: Range<u64>, contact_steps: RangeInclusive<u64>) -> Vec<SweptHit> {
+    fn swept_hits_over(
+        flight: BallFlight,
+        seeds: Range<u64>,
+        contact_steps: RangeInclusive<u64>,
+    ) -> Vec<SweptHit> {
         let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
         let mut hits = Vec::new();
         for seed in seeds {
@@ -1337,10 +1345,13 @@ mod tests {
                 let meet = press + (met - contact_step);
                 let display = FlightDisplay::new(pitch.position_at(met), &path, result.landing());
                 // record_result: the replay starts once the ball has come on to the bat.
-                let cue = HitFlightCue::new(&display, &path, meet);
-                let dwell = path.len() as u64 / FLIGHT_PLAYBACK_RATE
-                    + RESULT_LINGER_STEPS
-                    + (met - contact_step);
+                let pace = ReplayPace::new(
+                    flight,
+                    HitType::from_launch_deg(result.launch().launch_deg()),
+                    &path,
+                );
+                let cue = HitFlightCue::new(&display, &path, meet, pace);
+                let dwell = pace.end_step() + RESULT_LINGER_STEPS + (met - contact_step);
                 hits.push(SweptHit {
                     marker: landing_marker_position(result.landing().expect("a hit lands")),
                     next_windup: press + dwell + WINDUP_START_STEP,
@@ -1353,34 +1364,59 @@ mod tests {
         hits
     }
 
-    /// Spec 009 T002 (FR-007): High is exactly the camera of v0.2.0. Recorded on that release's
-    /// code; only the owner picking a closer camera (T028) may change it. The follow is taken at
-    /// the ideal contact step, which the bat meets with no wait wherever the batter stands.
+    /// Spec 009 T002 (FR-007): High is exactly the camera of v0.2.0. The pitch shot's value is of
+    /// that release's numbers. The hits' was recorded again for spec 010, whose glide shows the
+    /// flight slower and gives the return 6 more steps; before the glide went in, the follow still
+    /// gave v0.2.0's value. The follow is taken at the ideal contact step, which the bat meets with
+    /// no wait wherever the batter stands.
     #[test]
-    fn the_high_camera_is_exactly_the_one_of_v0_2_0() {
-        let phone = 844.0 / 390.0;
-        let hits = swept_hits_over(0..20, PITCH_IDEAL_CONTACT_STEP..=PITCH_IDEAL_CONTACT_STEP);
-        assert!(hits.len() >= 18, "{} hits", hits.len());
-        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
-        let mut add = |pose: &PlateViewPose| {
-            let values = [pose.eye.to_array(), pose.look_at.to_array()].concat();
-            for value in values.into_iter().chain([pose.vertical_fov_deg]) {
-                for byte in value.to_bits().to_le_bytes() {
-                    hash ^= u64::from(byte);
-                    hash = hash.wrapping_mul(0x0100_0000_01B3);
-                }
-            }
-        };
-        let high = CameraHeight::High;
-        for aspect in [REFERENCE_ASPECT, 4.0 / 3.0, phone] {
-            add(&PlateViewPose::pitch_shot(high, aspect));
-            for hit in &hits {
-                for (_, pose) in hit.poses(high, aspect) {
-                    add(&pose);
+    fn the_high_camera_is_exactly_the_recorded_one() {
+        struct Recorded(u64);
+        impl Recorded {
+            fn add(&mut self, pose: &PlateViewPose) {
+                let values = [pose.eye.to_array(), pose.look_at.to_array()].concat();
+                for value in values.into_iter().chain([pose.vertical_fov_deg]) {
+                    for byte in value.to_bits().to_le_bytes() {
+                        self.0 ^= u64::from(byte);
+                        self.0 = self.0.wrapping_mul(0x0100_0000_01B3);
+                    }
                 }
             }
         }
-        assert_eq!(hash, 0x371f_8998_081c_9693, "High moved: {hash:#x}");
+
+        let phone = 844.0 / 390.0;
+        let hits = swept_hits_over(
+            BallFlight::Natural,
+            0..20,
+            PITCH_IDEAL_CONTACT_STEP..=PITCH_IDEAL_CONTACT_STEP,
+        );
+        assert!(hits.len() >= 18, "{} hits", hits.len());
+        let [mut pitches, mut follows] = [(); 2].map(|()| Recorded(0xCBF2_9CE4_8422_2325));
+        let high = CameraHeight::High;
+        for aspect in [REFERENCE_ASPECT, 4.0 / 3.0, phone] {
+            pitches.add(&PlateViewPose::pitch_shot(high, aspect));
+            for hit in &hits {
+                for (_, pose) in hit.poses(high, aspect) {
+                    follows.add(&pose);
+                }
+            }
+        }
+        assert_eq!(
+            pitches.0, 0x94cb_cf5f_b3cb_59bd,
+            "High moved: {:#x}",
+            pitches.0
+        );
+        assert_eq!(
+            follows.0, 0x5d1a_7b82_7114_8960,
+            "the follow moved: {:#x}",
+            follows.0
+        );
+    }
+
+    /// The angle between two directions, exact for small ones too: `Vec3::angle_between` takes an
+    /// arc cosine, which rounds a hundredth of a degree to nothing or to three (spec 010 R5).
+    fn angle_between(from: Vec3, to: Vec3) -> f32 {
+        from.cross(to).length().atan2(from.dot(to))
     }
 
     fn direction(pose: &PlateViewPose) -> Vec3 {
@@ -1446,11 +1482,7 @@ mod tests {
         let mut changes = [Vec::new(), Vec::new(), Vec::new()];
         for pair in poses.windows(2) {
             changes[0].push(pair[0].eye.distance(pair[1].eye));
-            changes[1].push(
-                direction(&pair[0])
-                    .angle_between(direction(&pair[1]))
-                    .to_degrees(),
-            );
+            changes[1].push(angle_between(direction(&pair[0]), direction(&pair[1])).to_degrees());
             changes[2].push((pair[0].vertical_fov_deg - pair[1].vertical_fov_deg).abs());
         }
         changes
@@ -1631,6 +1663,7 @@ mod tests {
             next_windup: u64::MAX,
             cue: HitFlightCue {
                 landing_index: shown.len() - 1,
+                pace: ReplayPace::new(BallFlight::default(), HitType::PopUp, &shown),
                 shown,
                 replay_start_step: 100,
             },
@@ -1664,7 +1697,6 @@ mod tests {
     fn the_return_ends_before_the_next_windup_without_changing_rule_timing() {
         assert_eq!(READY_DWELL_STEPS, 150);
         assert_eq!(RESULT_LINGER_STEPS, 90);
-        assert_eq!(FLIGHT_PLAYBACK_RATE, 3);
         let hits = swept_hits();
         let longest = hits
             .iter()

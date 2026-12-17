@@ -934,3 +934,18 @@ Recorded 2026-12-16 on `009-plate-view-clarity` at `d1410ec` plus the version ch
 - [x] Updating from v0.2.0 (desktop Chromium, both release builds on one local address): the first visit loads v0.3.0 and
       removes the old offline cache. The settings (Arcade, Hard, 40% volume, no camera shake) and the Hard best are kept, and
       the camera height starts at Middle. The title screen then loads with the server stopped. No console errors.
+
+## Spec 010 glide (T009) - the owner picked medium, and asked for a setting
+
+Recorded 2026-12-16. The trial build offered light, medium, strong and v0.3.0's speed. The owner did not say which ones they
+played, or on what.
+
+- "it was a pick of light and medium, but I think we can choose medium".
+- Asked for a speed-up setting: medium as the default, light one step faster, and v0.3.0's speed the fastest, with better names.
+  Built as Ball flight: Natural, Quick, Turbo. Then: "also the ball flight is good".
+- Not answered, so not claimed: the wait after a landing, and whether "HOME RUN" at the contact spoils the flight.
+
+## Spec 010 iPhone freeze (T013) - not reproduced over the home network
+
+Recorded 2026-12-16, v0.3.0 from the PC: "with my phone I could not reproduce the issue, maybe its something with first loading
+the stuff from github pages?" No report was sent. Not yet tried again on the published site. See research R7.

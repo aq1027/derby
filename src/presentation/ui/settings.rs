@@ -33,6 +33,8 @@ pub enum SettingRow {
     InterfaceSize,
     ReducedMotion,
     Camera,
+    /// How fast a hit is shown flying (spec 010).
+    BallFlight,
     CameraShake,
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
@@ -44,12 +46,13 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// The panel's rows, in focus order.
-    pub const ALL: [SettingRow; 8] = [
+    pub const ALL: [SettingRow; 9] = [
         SettingRow::Theme,
         SettingRow::Volume,
         SettingRow::InterfaceSize,
         SettingRow::ReducedMotion,
         SettingRow::Camera,
+        SettingRow::BallFlight,
         SettingRow::CameraShake,
         SettingRow::TimingMeter,
         SettingRow::TouchZones,
@@ -97,6 +100,7 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         SettingRow::InterfaceSize => settings.ui_size = settings.ui_size.stepped(direction),
         SettingRow::ReducedMotion => settings.step_reduced_motion(direction),
         SettingRow::Camera => settings.step_camera(direction),
+        SettingRow::BallFlight => settings.ball_flight = settings.ball_flight.stepped(direction),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -113,6 +117,7 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::InterfaceSize
         | SettingRow::ReducedMotion
         | SettingRow::Camera
+        | SettingRow::BallFlight
         | SettingRow::TouchZones
         | SettingRow::Difficulty => {}
     }
@@ -126,6 +131,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::InterfaceSize => "Interface size",
         SettingRow::ReducedMotion => "Reduced motion",
         SettingRow::Camera => "Camera",
+        SettingRow::BallFlight => "Ball flight",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
@@ -158,6 +164,7 @@ pub fn row_value(
             Some(value) => on_off(value).to_owned(),
         },
         SettingRow::Camera => settings.camera_name().to_owned(),
+        SettingRow::BallFlight => settings.ball_flight.display_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -199,6 +206,14 @@ pub struct VolumeSegment(pub usize);
 /// Marks the live preview so tests and later focus code can find it.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsPreview;
+
+/// The Back and Restore defaults row. Its parent is the panel, whose first child is the heading.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsActions;
+
+/// The volume bar, hidden on phones, where the percentage says enough.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VolumeBar;
 
 /// The labels | controls grid of rows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +259,7 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
             ..default()
         },
     )
+    .insert(VolumeBar)
     .with_children(|bar| {
         for index in 0..VOLUME_SEGMENTS {
             bar.spawn((
@@ -446,7 +462,8 @@ pub fn spawn_settings(mut commands: Commands) {
                     ("Back", UiAction::CloseSettings),
                     ("Restore defaults", UiAction::RestoreDefaults),
                 ],
-            );
+            )
+            .insert(SettingsActions);
         },
     );
 }
@@ -566,7 +583,6 @@ fn grid_columns(compact: bool) -> Vec<RepeatedGridTrack> {
 /// The compact Settings (window height below 540): rows in two label | control columns in
 /// reading order across the panel, and no preview. Values may wrap at word breaks there and
 /// steppers drop their widest-value minimum; a row is as tall as its 44-pixel arrows either way.
-/// Back and Restore defaults already share one row.
 pub fn apply_compact_settings(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut grids: GridQuery,
@@ -633,6 +649,104 @@ pub fn apply_compact_settings(
                 node.min_width = min_width;
             }
         }
+    }
+}
+
+/// The line that holds the heading and the buttons on a phone: a touch button and a little room.
+const TOP_LINE_PX: f32 = 50.0;
+/// How far the buttons sit from the panel's corner there.
+const CORNER_PX: f32 = 4.0;
+/// Below this window height the rows sit closer together, so nine fit the smallest desktop window.
+const CLOSE_ROWS_BELOW_HEIGHT: f32 = 600.0;
+
+type FrameQuery<'w, 's> = Query<'w, 's, (&'static mut Node, Option<&'static mut SpacingRole>)>;
+
+/// The rest of the compact Settings: the panel takes the full width, Back and Restore defaults
+/// share the heading's line, and the volume bar goes (spec 010 research R10). Every arrangement is
+/// written out both ways, since a window can be resized. All sizes are logical pixels, so they are
+/// divided by the scale that `Val::Px` is multiplied by.
+pub fn apply_compact_settings_frame(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    scale: Res<UiScale>,
+    actions: Query<(Entity, &ChildOf), With<SettingsActions>>,
+    grids: Query<Entity, With<SettingsGrid>>,
+    bars: Query<Entity, With<VolumeBar>>,
+    children: Query<&Children>,
+    mut frames: FrameQuery,
+) {
+    let (Ok(window), Ok((actions, panel))) = (windows.single(), actions.single()) else {
+        return;
+    };
+    if window.height() <= 0.0 || scale.0 <= 0.0 {
+        return;
+    }
+    let compact = super::compact(window.height());
+    let mut arrange = |entity: Entity, spacing: SpacingRole, change: &dyn Fn(&mut Node)| {
+        let Ok((mut node, role)) = frames.get_mut(entity) else {
+            return;
+        };
+        let mut wanted = node.clone();
+        change(&mut wanted);
+        node.set_if_neq(wanted);
+        if let Some(mut role) = role {
+            role.set_if_neq(spacing);
+        }
+    };
+
+    let close = SpacingRole::padded(SpaceSize::Sm, SpaceSize::Sm);
+    let roomy = SpacingRole::padded(SpaceSize::Xl, SpaceSize::Md);
+    let panel = panel.parent();
+    arrange(panel, if compact { close } else { roomy }, &|node| {
+        (node.width, node.max_width) = if compact {
+            (Val::Percent(zones::FULL), Val::Percent(zones::FULL))
+        } else {
+            (
+                Val::Percent(zones::MENU_PANEL_WIDTH),
+                Val::Px(zones::RESULTS_PANEL_MAX_WIDTH_PX),
+            )
+        };
+    });
+    let buttons = SpacingRole::padded(SpaceSize::Sm, SpaceSize::Md);
+    let corner = SpacingRole::gap(SpaceSize::Sm);
+    arrange(actions, if compact { corner } else { buttons }, &|node| {
+        if compact {
+            node.position_type = PositionType::Absolute;
+            node.top = Val::Px(CORNER_PX / scale.0);
+            node.right = Val::Px(2.0 * CORNER_PX / scale.0);
+            node.padding = UiRect::ZERO;
+        } else {
+            node.position_type = PositionType::Relative;
+            node.top = Val::Auto;
+            node.right = Val::Auto;
+        }
+    });
+    let rows = if window.height() < CLOSE_ROWS_BELOW_HEIGHT {
+        SpaceSize::Sm
+    } else {
+        SpaceSize::Md
+    };
+    if let Ok(grid) = grids.single() {
+        arrange(grid, SpacingRole::gap(rows), &|_| {});
+    }
+    // The heading has no spacing of its own.
+    let no_spacing = SpacingRole::gap(SpaceSize::Xs);
+    if let Some(&heading) = children.get(panel).ok().and_then(|parts| parts.first()) {
+        arrange(heading, no_spacing, &|node| {
+            (node.align_self, node.min_height) = if compact {
+                (AlignSelf::FlexStart, Val::Px(TOP_LINE_PX / scale.0))
+            } else {
+                (AlignSelf::Auto, Val::Auto)
+            };
+        });
+    }
+    for bar in &bars {
+        arrange(bar, no_spacing, &|node| {
+            node.display = if compact {
+                Display::None
+            } else {
+                Display::Flex
+            };
+        });
     }
 }
 
@@ -918,6 +1032,7 @@ mod tests {
                 SettingRow::InterfaceSize,
                 SettingRow::ReducedMotion,
                 SettingRow::Camera,
+                SettingRow::BallFlight,
                 SettingRow::CameraShake,
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
@@ -1119,7 +1234,7 @@ mod tests {
     }
 
     #[test]
-    fn without_touch_ui_settings_has_spec_005_rows_and_focus_order_only() {
+    fn without_touch_ui_settings_has_no_touch_rows_and_keeps_its_focus_order() {
         let mut app = desktop_ui_app(1280, 720);
         app.world_mut()
             .write_message(UiActionRequested(UiAction::OpenSettings));
@@ -1127,13 +1242,14 @@ mod tests {
         app.update();
         assert!(app.world().resource::<SettingsOverlay>().open);
 
-        // Spec 005's Settings focus order, written out so a new stop fails this guard.
+        // Spec 005's Settings focus order and spec 010's Ball flight, written out so a new stop fails this guard.
         let expected = [
             UiAction::StepSetting(SettingRow::Theme, Step::Next),
             UiAction::StepSetting(SettingRow::Volume, Step::Next),
             UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
             UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
             UiAction::StepSetting(SettingRow::Camera, Step::Next),
+            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
             UiAction::ToggleSetting(SettingRow::CameraShake),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::CloseSettings,
@@ -1236,6 +1352,7 @@ mod tests {
             UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
             UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
             UiAction::StepSetting(SettingRow::Camera, Step::Next),
+            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
             UiAction::ToggleSetting(SettingRow::CameraShake),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::StepSetting(SettingRow::TouchZones, Step::Next),
@@ -1412,10 +1529,10 @@ mod tests {
         let placed = placements(&mut app);
         assert_eq!(placed.len(), SettingRow::ALL.len());
         for (index, (row, label, control)) in placed.into_iter().enumerate() {
-            let (grid_row, first) = if index < 4 {
+            let (grid_row, first) = if index < 5 {
                 (index + 1, 1)
             } else {
-                (index - 3, 3)
+                (index - 4, 3)
             };
             let row_start = |placement: GridPlacement| placement.get_start();
             assert_eq!(label, GridPlacement::start(first as i16), "{row:?}");
@@ -1535,6 +1652,106 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // --- Spec 010: Ball flight, and room for it ---
+
+    #[test]
+    fn the_ball_flight_row_steps_both_ways_and_restore_defaults_puts_it_back() {
+        let mut settings = PlayerSettings::default();
+        let mut step = |step| {
+            apply_step(&mut settings, SettingRow::BallFlight, step, false);
+            row_text(SettingRow::BallFlight, &settings, false)
+        };
+        assert_eq!(step(Step::Next), "Ball flight: Quick");
+        assert_eq!(step(Step::Next), "Ball flight: Turbo");
+        assert_eq!(step(Step::Next), "Ball flight: Natural");
+        assert_eq!(step(Step::Previous), "Ball flight: Turbo");
+        settings.restore_defaults();
+        assert_eq!(settings, PlayerSettings::default());
+    }
+
+    #[test]
+    fn settings_fits_every_screen_theme_and_size_with_every_value_shown() {
+        use crate::presentation::ui::UiScreen;
+        use crate::presentation::ui::layout_support::{
+            SCREENS, assert_menu_fits, drawn_rect, laid_out_app, settle,
+        };
+        use crate::presentation::ui::widgets::{TOUCH_TARGET_PX, UiButton};
+
+        for (width, height, touch) in SCREENS {
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    let mut app = laid_out_app(width, height, touch, settings);
+                    open_settings(&mut app);
+                    settle(&mut app);
+                    // Four turns show every value of every row but Volume's, and end as they began
+                    // for Camera. The theme and size stay, being the case under test.
+                    for turn in 0..4 {
+                        let context = format!("{width}x{height} {theme:?} {ui_size:?} turn {turn}");
+                        assert_menu_fits(&mut app, UiScreen::Settings, &context);
+                        let world = app.world_mut();
+                        let buttons: Vec<_> = world
+                            .query::<(Entity, &UiButton, &ComputedNode)>()
+                            .iter(world)
+                            .filter(|(.., node)| node.size().x > 0.0)
+                            .map(|(entity, button, _)| (entity, button.action))
+                            .collect();
+                        for (entity, action) in buttons {
+                            let size = drawn_rect(app.world(), entity).size();
+                            assert!(
+                                !touch || size.min_element() >= TOUCH_TARGET_PX - 0.5,
+                                "{context}: {action:?} is {size}"
+                            );
+                        }
+                        for row in SettingRow::ALL {
+                            if matches!(row, SettingRow::Theme | SettingRow::InterfaceSize) {
+                                continue;
+                            }
+                            act(
+                                &mut app,
+                                if row.is_stepper() {
+                                    UiAction::StepSetting(row, Step::Next)
+                                } else {
+                                    UiAction::ToggleSetting(row)
+                                },
+                            );
+                        }
+                        settle(&mut app);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_made_short_and_tall_again_gets_its_settings_back() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+
+        let nodes = |app: &mut App| {
+            let world = app.world_mut();
+            world
+                .query::<&Node>()
+                .iter(world)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut app = laid_out_app(1024, 768, true, PlayerSettings::default());
+        open_settings(&mut app);
+        settle(&mut app);
+        let before = nodes(&mut app);
+        for height in [390.0, 768.0] {
+            let world = app.world_mut();
+            let mut window = world.query::<&mut Window>().single_mut(world).unwrap();
+            window.resolution.set(1024.0, height);
+            settle(&mut app);
+            assert_eq!(nodes(&mut app) == before, height == 768.0, "{height}");
         }
     }
 }

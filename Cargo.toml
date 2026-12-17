@@ -15,7 +15,7 @@ bevy = { version = "=0.20.1", default-features = false, features = ["bevy_winit"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "=0.20.1", default-features = false, features = ["bevy_winit", "webgl2"] }
-web-sys = { version = "=0.3.107", features = ["Document", "MediaQueryList", "Storage", "Window"] }
+web-sys = { version = "=0.3.107", features = ["Document", "Element", "MediaQueryList", "Storage", "Window"] }
 
 [profile.dev]
 opt-level = 1

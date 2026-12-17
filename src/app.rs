@@ -19,7 +19,9 @@ use crate::game::{
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
-use crate::platform::persistence::{LocalBest, LocalRecord, PersistencePlugin, PlayerSettings};
+use crate::platform::persistence::{
+    BallFlight, LocalBest, LocalRecord, PersistencePlugin, PlayerSettings,
+};
 use crate::presentation::{
     animation::{GameplayAnimationPlugin, SoundCue},
     camera::GameplayCameraPlugin,
@@ -27,6 +29,7 @@ use crate::presentation::{
     input::GameplayInputPlugin,
     pitch_view::PitchViewPlugin,
     plate_view::PLATE_VIEW_BALL_RADIUS,
+    prepare::{PreparePlugin, Preparing},
     stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
     touch::TouchPlugin,
@@ -362,19 +365,112 @@ impl FlightDisplay {
         self.display_offset_feet * (1.0 - crate::presentation::figures::smoothstep(t))
     }
 
-    /// The shown point for path index `index` (flight feet), holding the last point after the
-    /// path ends.
-    pub fn shown(&self, path: &[Vec3], index: usize) -> Vec3 {
-        path[index.min(path.len() - 1)] + self.offset_at(index)
+    /// The shown point at path `position` (flight feet), between the two nearest path points and
+    /// holding the last one after the path ends.
+    pub fn shown(&self, path: &[Vec3], position: f32) -> Vec3 {
+        between_points(path.len(), position, |index| {
+            path[index] + self.offset_at(index)
+        })
+    }
+}
+
+/// The point at `position` along `count` points, between the two nearest and holding the last one.
+fn between_points(count: usize, position: f32, point: impl Fn(usize) -> Vec3) -> Vec3 {
+    let last = count - 1;
+    let index = position.max(0.0) as usize;
+    if index >= last {
+        return point(last);
+    }
+    point(index).lerp(point(index + 1), position.max(0.0) - index as f32)
+}
+
+/// Path points a hit's replay shows per rule step as the ball leaves the bat: three times real
+/// speed.
+pub const GLIDE_START_RATE: f32 = 3.0;
+
+/// Path points per rule step the replay eases to, by the Ball flight setting (spec 010 FR-007).
+const fn glide_rate(flight: BallFlight) -> f32 {
+    match flight {
+        BallFlight::Natural => 1.5,
+        BallFlight::Quick => 1.8,
+        BallFlight::Turbo => GLIDE_START_RATE,
+    }
+}
+
+/// How quickly the replay eases from its start to its glide, in rule steps (spec 010 research R1).
+const GLIDE_EASE_STEPS: f32 = 30.0;
+/// The most rule steps any hit takes to reach the ground; a hit that would take longer glides
+/// faster (spec 010 research R1).
+const GLIDE_LONGEST_STEPS: u64 = 504;
+/// How long a ball that stays in the park is waited for after it first touches the ground, in
+/// rule steps (spec 010 FR-006).
+const AFTER_LANDING_STEPS: u64 = 90;
+
+/// How far a hit's replay has come, for everything that shows it: the ball, its spin, the landing
+/// marker, the camera, and how long the result lasts (spec 010 data-model.md `ReplayPace`). Worked
+/// out once, when the hit resolves; the rules' path is untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ReplayPace {
+    /// Path points per rule step the replay eases to.
+    rate: f32,
+    /// Rule steps after the replay's start when it counts as over.
+    end_step: u64,
+}
+
+impl ReplayPace {
+    /// The pace for a hit of this kind that flies `path` (flight feet), shown as `flight` asks.
+    pub fn new(flight: BallFlight, kind: HitType, path: &[Vec3]) -> Self {
+        let on_the_ground = path.iter().position(|point| point.y <= 0.0);
+        let ground = on_the_ground.unwrap_or(path.len() - 1) as f32;
+        let eased = Self::starting_steps(GLIDE_LONGEST_STEPS);
+        let needed = (ground - GLIDE_START_RATE * eased) / (GLIDE_LONGEST_STEPS as f32 - eased);
+        let mut pace = Self {
+            rate: glide_rate(flight).max(needed),
+            end_step: 0,
+        };
+        let rest = pace.step_of(path.len());
+        // A grounder's roll decides its distance, and a home run's path ends where it comes down.
+        pace.end_step = match on_the_ground {
+            Some(ground) if kind != HitType::Grounder => {
+                rest.min(pace.step_of(ground) + AFTER_LANDING_STEPS)
+            }
+            _ => rest,
+        };
+        pace
+    }
+
+    /// The path position shown `steps` rule steps after the replay's start: a fraction, between
+    /// two path points. The points shown per step ease from `GLIDE_START_RATE` to `rate`.
+    pub fn position(&self, steps: u64) -> f32 {
+        self.rate * steps as f32 + (GLIDE_START_RATE - self.rate) * Self::starting_steps(steps)
+    }
+
+    /// How many of `steps` rule steps count as shown at the start's speed, the rest being at the
+    /// glide's. It grows ever slower, toward `GLIDE_EASE_STEPS`.
+    fn starting_steps(steps: u64) -> f32 {
+        GLIDE_EASE_STEPS * (1.0 - (-(steps as f32) / GLIDE_EASE_STEPS).exp())
+    }
+
+    /// The first rule step after the replay's start that shows path point `index`.
+    pub fn step_of(&self, index: usize) -> u64 {
+        let mut step = 0;
+        while self.position(step) < index as f32 {
+            step += 1;
+        }
+        step
+    }
+
+    pub fn end_step(&self) -> u64 {
+        self.end_step
     }
 }
 
 /// The hit replay's progress, so the landing marker shows when the replay reaches the landing
 /// rather than by distance (contracts/contact-display.md). Default outside a hit's result.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct FlightReplay {
-    /// The path index shown now.
-    pub index: usize,
+    /// The path position shown now, between two path points.
+    pub position: f32,
     /// The path index nearest the scored landing, during a hit's result.
     pub landing_index: Option<usize>,
 }
@@ -382,7 +478,7 @@ pub struct FlightReplay {
 impl FlightReplay {
     pub fn has_landed(&self) -> bool {
         self.landing_index
-            .is_some_and(|landing| self.index >= landing)
+            .is_some_and(|landing| self.position >= landing as f32)
     }
 }
 
@@ -396,19 +492,25 @@ pub struct HitFlightCue {
     pub shown: Vec<Vec3>,
     /// `FlightDisplay.landing_index`: where the landing marker appears.
     pub landing_index: usize,
-    /// Rule step the replay's index 0 is shown; each later step shows `FLIGHT_PLAYBACK_RATE`
-    /// more points.
+    /// Rule step the replay's index 0 is shown.
     pub replay_start_step: u64,
+    /// How the replay moves on from there.
+    pub pace: ReplayPace,
 }
 
 impl HitFlightCue {
     /// The cue for a hit flying `path` (flight feet), shown through `display`, whose replay's
-    /// index 0 is shown at `replay_start_step`.
-    pub fn new(display: &FlightDisplay, path: &[Vec3], replay_start_step: u64) -> Self {
+    /// index 0 is shown at `replay_start_step` and moves on at `pace`.
+    pub fn new(
+        display: &FlightDisplay,
+        path: &[Vec3],
+        replay_start_step: u64,
+        pace: ReplayPace,
+    ) -> Self {
         let shown = (0..path.len())
             .map(|index| {
                 crate::presentation::animation::flight_scene_position(
-                    display.shown(path, index) - CONTACT_ORIGIN_FEET,
+                    display.shown(path, index as f32) - CONTACT_ORIGIN_FEET,
                 )
             })
             .collect();
@@ -416,22 +518,24 @@ impl HitFlightCue {
             shown,
             landing_index: display.landing_index,
             replay_start_step,
+            pace,
         }
     }
 
-    /// The rule step the replay reaches the path's last point: the ball is at rest.
+    /// The rule step the replay counts as over.
     pub fn replay_end_step(&self) -> u64 {
-        self.replay_start_step + self.shown.len().div_ceil(FLIGHT_PLAYBACK_RATE as usize) as u64
+        self.replay_start_step + self.pace.end_step()
     }
 
-    /// The path index shown at rule `step`: 0 before the replay starts.
-    pub fn index_at(&self, step: u64) -> usize {
-        step.saturating_sub(self.replay_start_step) as usize * FLIGHT_PLAYBACK_RATE as usize
+    /// The path position shown at rule `step`: 0 before the replay starts.
+    pub fn position_at(&self, step: u64) -> f32 {
+        self.pace
+            .position(step.saturating_sub(self.replay_start_step))
     }
 
-    /// The shown point for path index `index`, holding the last point after the path ends.
-    pub fn shown_at(&self, index: usize) -> Vec3 {
-        self.shown[index.min(self.shown.len() - 1)]
+    /// The shown point at path `position`, holding the last point after the path ends.
+    pub fn shown_at(&self, position: f32) -> Vec3 {
+        between_points(self.shown.len(), position, |index| self.shown[index])
     }
 }
 
@@ -512,14 +616,15 @@ impl HitSpin {
         }
     }
 
-    /// The turn made in the rule step that takes the replay from path index `from` to `to`: the
-    /// launch's spin until the ball lands, then rolling the way it moves, so it stops when it does.
-    fn turn(&self, path: &[Vec3], from: usize, to: usize) -> Quat {
-        let turns = if to < self.ground_index {
-            self.turns_a_second / FIXED_UPDATE_HZ as f32
+    /// The turn made in the rule step that takes the replay from path position `from` to `to`: the
+    /// launch's spin until the ball lands, as much slower as the flight is shown slower than it
+    /// leaves the bat, then rolling the way it moves, so it stops when it does.
+    fn turn(&self, path: &[Vec3], from: f32, to: f32) -> Quat {
+        let turns = if to < self.ground_index as f32 {
+            self.turns_a_second / FIXED_UPDATE_HZ as f32 * ((to - from) / GLIDE_START_RATE)
         } else {
-            let last = path.len() - 1;
-            let moved = (path[to.min(last)] - path[from.min(last)]).with_y(0.0);
+            let at = |position| between_points(path.len(), position, |index| path[index]);
+            let moved = (at(to) - at(from)).with_y(0.0);
             let around = std::f32::consts::TAU * PLATE_VIEW_BALL_RADIUS;
             (Vec3::Y.cross(moved) * SCENE_UNITS_PER_FOOT / around)
                 .clamp_length_max(HIT_MAX_TURNS_A_SECOND / FIXED_UPDATE_HZ as f32)
@@ -568,6 +673,8 @@ struct GameplaySession {
     result_dwell_steps: u64,
     flight_path: Vec<Vec3>,
     flight_elapsed_steps: u64,
+    /// How the current hit's replay moves on.
+    replay_pace: ReplayPace,
     /// How the current hit's ball is shown turning, if it is a hit.
     hit_spin: Option<HitSpin>,
     /// Invariant: one entry per result recorded in `round`; cleared whenever the round resets.
@@ -608,6 +715,7 @@ impl Default for GameplaySession {
             result_dwell_steps: 0,
             flight_path: Vec::new(),
             flight_elapsed_steps: 0,
+            replay_pace: ReplayPace::default(),
             hit_spin: None,
             swing_log: Vec::new(),
             last_swing: None,
@@ -743,6 +851,7 @@ pub fn build_render_app() -> App {
         GameplayInputPlugin,
         TouchPlugin,
         GameplayUiPlugin,
+        PreparePlugin,
     ));
     app
 }
@@ -851,10 +960,12 @@ fn bundled_font_paths() -> impl Iterator<Item = (FontFace, &'static str)> {
         .filter_map(|face| face.asset_path().map(|path| (face, path)))
 }
 
-fn track_game_asset_loading(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn track_game_asset_loading(
     initialization: Res<Initialization>,
     asset_server: Res<AssetServer>,
     assets: Res<GameAssets>,
+    preparing: Option<Res<Preparing>>,
     mut retry_requests: MessageReader<RetryLoading>,
     mut fonts: ResMut<GameFonts>,
     mut ready_writer: MessageWriter<AssetsReady>,
@@ -883,7 +994,8 @@ fn track_game_asset_loading(
         .fonts
         .iter()
         .map(|(_, handle)| asset_server.recursive_dependency_load_state(handle));
-    match combine_load_states(sound_states.chain(font_states)) {
+    let outcome = combine_load_states(sound_states.chain(font_states));
+    match wait_for_preparing(outcome, preparing.as_deref()) {
         AssetLoadOutcome::Ready => {
             // Filled once every face is loaded; the change restyles all text in place.
             *fonts = GameFonts::from_handles(&assets.fonts);
@@ -893,6 +1005,20 @@ fn track_game_asset_loading(
             failed_writer.write(AssetsFailed);
         }
         AssetLoadOutcome::Pending => {}
+    }
+}
+
+/// Loaded files count only once everything has been drawn behind the loading screen (spec 010
+/// FR-011). A failure is told at once.
+fn wait_for_preparing(
+    outcome: AssetLoadOutcome,
+    preparing: Option<&Preparing>,
+) -> AssetLoadOutcome {
+    match outcome {
+        AssetLoadOutcome::Ready if preparing.is_some_and(|preparing| !preparing.is_done()) => {
+            AssetLoadOutcome::Pending
+        }
+        outcome => outcome,
     }
 }
 
@@ -915,9 +1041,6 @@ pub const RESULT_LINGER_STEPS: u64 = 90;
 /// The wait after a pitch that was not hit, from when its ball crosses the plate: time to read the
 /// review (spec 008 research R13).
 pub const REVIEW_LINGER_STEPS: u64 = 144;
-/// Simulated flight steps shown per rule step so long flights resolve within a short dwell.
-pub const FLIGHT_PLAYBACK_RATE: u64 = 3;
-
 /// A middle fastball in Starter: the one pitch thrown before spec 008.
 pub fn new_pitch(id: u64) -> Pitch {
     Pitch::new(id, Difficulty::Starter, PitchPlan::MIDDLE_FASTBALL)
@@ -983,6 +1106,7 @@ fn advance_rules(
                     &mut ball,
                     &mut pitch_resolved,
                     None,
+                    BallFlight::default(), // no hit to show
                     step,
                 );
             }
@@ -996,20 +1120,21 @@ fn advance_rules(
                     *ball = pitched_ball(carry, carry.elapsed_steps());
                 }
             } else if !session.flight_path.is_empty() {
+                let from = session.replay_pace.position(session.flight_elapsed_steps);
                 session.flight_elapsed_steps += 1;
-                let index = (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize;
+                let to = session.replay_pace.position(session.flight_elapsed_steps);
                 let path = &session.flight_path;
                 let met = match *ball {
                     BallPresentation::Pitch { spin, .. }
                     | BallPresentation::Flight { spin, .. } => spin,
                     BallPresentation::Waiting => Quat::IDENTITY,
                 };
-                let turn = session.hit_spin.map_or(Quat::IDENTITY, |spin| {
-                    spin.turn(path, index - FLIGHT_PLAYBACK_RATE as usize, index)
-                });
+                let turn = session
+                    .hit_spin
+                    .map_or(Quat::IDENTITY, |spin| spin.turn(path, from, to));
                 let point = session.flight_display.map_or_else(
-                    || path[index.min(path.len() - 1)],
-                    |display| display.shown(path, index),
+                    || between_points(path.len(), to, |index| path[index]),
+                    |display| display.shown(path, to),
                 );
                 *ball = BallPresentation::Flight {
                     offset_feet: point - CONTACT_ORIGIN_FEET,
@@ -1036,6 +1161,7 @@ fn end_pitch(
     ball: &mut BallPresentation,
     pitch_resolved: &mut MessageWriter<PitchResolved>,
     swing: Option<(SwingResult, ContactCue)>,
+    flight: BallFlight,
     step: u64,
 ) -> bool {
     let Some(pitch_id) = session.round.active_pitch() else {
@@ -1075,18 +1201,26 @@ fn end_pitch(
         .flight_display
         .and(contact)
         .map_or(0, |cue| cue.meet_step.saturating_sub(cue.step));
+    session.replay_pace =
+        swing
+            .filter(|_| !flight_path.is_empty())
+            .map_or(ReplayPace::default(), |(result, _)| {
+                let kind = HitType::from_launch_deg(result.launch().launch_deg());
+                ReplayPace::new(flight, kind, &flight_path)
+            });
     session.result_dwell_steps = if flight_path.is_empty() {
         let to_the_plate = pitch.map_or(0, |pitch| {
             pitch.plate_step().saturating_sub(pitch.elapsed_steps())
         });
         to_the_plate + REVIEW_LINGER_STEPS
     } else {
-        flight_path.len() as u64 / FLIGHT_PLAYBACK_RATE + RESULT_LINGER_STEPS + session.meet_wait
+        session.replay_pace.end_step() + RESULT_LINGER_STEPS + session.meet_wait
     };
     // The replay's index 0 is shown once an early hit's ball has come on to the bat.
-    session.hit_cue = session
-        .flight_display
-        .map(|display| HitFlightCue::new(&display, &flight_path, step + session.meet_wait));
+    session.hit_cue = session.flight_display.map(|display| {
+        let start = step + session.meet_wait;
+        HitFlightCue::new(&display, &flight_path, start, session.replay_pace)
+    });
     session.hit_spin = swing
         .filter(|_| !flight_path.is_empty())
         .map(|(result, _)| HitSpin::new(&result.launch(), &flight_path));
@@ -1230,6 +1364,7 @@ fn apply_return_to_title_requests(
 
 fn resolve_swing_requests(
     clock: Res<RuleClock>,
+    settings: Res<PlayerSettings>,
     mut initialization: ResMut<Initialization>,
     mut session: ResMut<GameplaySession>,
     mut ball: ResMut<BallPresentation>,
@@ -1291,6 +1426,7 @@ fn resolve_swing_requests(
             &mut ball,
             &mut pitch_resolved,
             Some((result, contact)),
+            settings.ball_flight,
             clock.step,
         ) {
             break;
@@ -1316,10 +1452,10 @@ fn publish_figure_cues(
     }
     let in_flight = session.round.state() == RoundState::Result && !session.flight_path.is_empty();
     replay.set_if_neq(FlightReplay {
-        index: if in_flight {
-            (session.flight_elapsed_steps * FLIGHT_PLAYBACK_RATE) as usize
+        position: if in_flight {
+            session.replay_pace.position(session.flight_elapsed_steps)
         } else {
-            0
+            0.0
         },
         landing_index: session
             .flight_display
@@ -1394,11 +1530,10 @@ mod tests {
     use bevy::app::{App, FixedUpdate};
 
     use super::{
-        AssetLoadOutcome, AssetsFailed, AssetsReady, FLIGHT_PLAYBACK_RATE, FigureCues,
-        FixedRoundSeed, GameplaySession, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP,
-        PITCH_LET_GO_STEP, PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RetryLoading,
-        RoundSeed, RuleClock, StartRound, SwingLogEntry, build_app, combine_load_states,
-        swing_number,
+        AssetLoadOutcome, AssetsFailed, AssetsReady, FigureCues, FixedRoundSeed, GLIDE_START_RATE,
+        GameplaySession, Initialization, Outcome, PITCH_IDEAL_CONTACT_STEP, PITCH_LET_GO_STEP,
+        PITCH_WINDOW_END, PresentationSnapshot, READY_DWELL_STEPS, RetryLoading, RoundSeed,
+        RuleClock, StartRound, SwingLogEntry, build_app, combine_load_states, swing_number,
     };
     use crate::game::hitting::{FieldZone, LoadTiming};
     use crate::game::state::RoundState;
@@ -1979,7 +2114,7 @@ mod tests {
     use super::{
         BallPresentation, CATCHER_GLOVE_DEPTH, ContactCue, ContactKind, FlightDisplay,
         FlightReplay, MIN_BLEND_POINTS, PITCH_CONTACT_POSITION, PITCH_WINDOW_START,
-        SCENE_UNITS_PER_FOOT, meet_contact_step, new_pitch,
+        SCENE_UNITS_PER_FOOT, between_points, meet_contact_step, new_pitch,
     };
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::hitting::LoadState;
@@ -2087,7 +2222,7 @@ mod tests {
                     (contact - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT
                 );
                 assert!(
-                    scene_point(display.shown(&path, 0)).distance(contact) < 1e-3,
+                    scene_point(display.shown(&path, 0.0)).distance(contact) < 1e-3,
                     "{context}: point 0 is the contact point"
                 );
 
@@ -2101,7 +2236,7 @@ mod tests {
                     nearest,
                     "{context}: the landing index is the point nearest the scored landing"
                 );
-                let at_landing = display.shown(&path, display.landing_index);
+                let at_landing = display.shown(&path, display.landing_index as f32);
                 let gap = (at_landing - path[display.landing_index]).length();
                 if display.landing_index >= MIN_BLEND_POINTS {
                     assert_eq!(display.blend_end, display.landing_index, "{context}");
@@ -2115,7 +2250,7 @@ mod tests {
                     );
                 }
 
-                let rate = FLIGHT_PLAYBACK_RATE as usize;
+                let rate = GLIDE_START_RATE as usize;
                 for index in (rate..=path.len() + rate).step_by(rate) {
                     let added = (display.offset_at(index) - display.offset_at(index - rate))
                         .length()
@@ -2150,8 +2285,8 @@ mod tests {
             assert_eq!(replay.landing_index, Some(landing_index));
             if replay.has_landed() && landed_at.is_none() {
                 landed_at = Some(frame);
-                assert!(replay.index >= landing_index);
-                assert!(replay.index < landing_index + FLIGHT_PLAYBACK_RATE as usize);
+                assert!(replay.position >= landing_index as f32);
+                assert!(replay.position < landing_index as f32 + GLIDE_START_RATE);
             }
         }
         assert!(landed_at.is_some(), "the replay reaches the landing");
@@ -2617,18 +2752,11 @@ mod tests {
             assert_eq!(cue.shown.len(), path.len(), "{context}");
             for (index, &point) in cue.shown.iter().enumerate() {
                 let expected =
-                    flight_scene_position(display.shown(&path, index) - CONTACT_ORIGIN_FEET);
+                    flight_scene_position(display.shown(&path, index as f32) - CONTACT_ORIGIN_FEET);
                 assert!(point.distance(expected) < 1e-5, "{context}: point {index}");
             }
             assert_eq!(cue.landing_index, display.landing_index, "{context}");
             assert_eq!(cue.replay_start_step, resolved_at + meet_wait, "{context}");
-            let rate = FLIGHT_PLAYBACK_RATE as usize;
-            assert_eq!(
-                cue.replay_end_step(),
-                cue.replay_start_step + cue.shown.len().div_ceil(rate) as u64,
-                "{context}"
-            );
-
             // The drawn ball is the cue's point for the replay index at each rule step.
             while state(&app) == RoundState::Result {
                 app.world_mut().run_schedule(FixedUpdate);
@@ -2637,12 +2765,12 @@ mod tests {
                 }
                 assert_eq!(hit_cue(&app).as_ref(), Some(&cue), "{context}: unchanged");
                 if let BallPresentation::Flight { offset_feet, .. } = ball(&app) {
-                    let index = (step(&app) - cue.replay_start_step) as usize * rate;
+                    let position = cue.position_at(step(&app));
                     let drawn = flight_scene_position(offset_feet);
                     assert!(
-                        drawn.distance(cue.shown_at(index)) < 1e-4,
+                        drawn.distance(cue.shown_at(position)) < 1e-4,
                         "{context}: drawn at {drawn}, cue {}",
-                        cue.shown_at(index)
+                        cue.shown_at(position)
                     );
                 }
             }
@@ -2842,7 +2970,7 @@ mod tests {
         let cue = cues(&app).contact.expect("a hit");
         assert_eq!(cue.kind, ContactKind::Contact);
         assert_eq!(cue.point.y, CONTACT_HEIGHT_MIN);
-        let first = hit_cue(&app).expect("a hit").shown_at(0);
+        let first = hit_cue(&app).expect("a hit").shown_at(0.0);
         assert!(first.distance(cue.point) < 1e-3, "{first} vs {}", cue.point);
     }
 
@@ -2943,7 +3071,7 @@ mod tests {
     use crate::game::hitting::Launch;
     use bevy::math::Vec3;
 
-    const REPLAY: usize = FLIGHT_PLAYBACK_RATE as usize;
+    const REPLAY: usize = GLIDE_START_RATE as usize;
     /// The most any shown ball turns in a rule step, in radians.
     const MOST_A_STEP: f32 = HIT_MAX_TURNS_A_SECOND * std::f32::consts::TAU / 120.0 + 1e-3;
 
@@ -2953,7 +3081,7 @@ mod tests {
         let spin = HitSpin::new(launch, &path);
         let turns = (0..path.len())
             .step_by(REPLAY)
-            .map(|from| spin.turn(&path, from, from + REPLAY))
+            .map(|from| spin.turn(&path, from as f32, (from + REPLAY) as f32))
             .collect();
         (path, turns)
     }
@@ -3021,7 +3149,8 @@ mod tests {
                     }
                 }
                 let end = HitSpin::new(&result.launch(), &path);
-                let after = end.turn(&path, path.len() + 30, path.len() + 30 + REPLAY);
+                let rest = (path.len() + 30) as f32;
+                let after = end.turn(&path, rest, rest + GLIDE_START_RATE);
                 assert!(
                     after.angle_between(Quat::IDENTITY) < 1e-3,
                     "{context}: at rest"
@@ -3052,6 +3181,268 @@ mod tests {
                 flown += u32::from(flying);
                 before = now;
             }
+        }
+    }
+
+    // --- Spec 010 T003, T004: the glide ---
+
+    use super::{AFTER_LANDING_STEPS, RESULT_LINGER_STEPS, ReplayPace};
+    use crate::game::hitting::HitType;
+    use crate::platform::persistence::BallFlight;
+
+    /// One simulated hit, as the replay sees it.
+    struct SampleHit {
+        kind: HitType,
+        home_run: bool,
+        path: Vec<Vec3>,
+        landing_index: usize,
+        context: String,
+    }
+
+    impl SampleHit {
+        fn pace(&self, flight: BallFlight) -> ReplayPace {
+            ReplayPace::new(flight, self.kind, &self.path)
+        }
+
+        /// The first path point on the ground.
+        fn ground(&self) -> usize {
+            let ground = self.path.iter().position(|point| point.y <= 0.0);
+            ground.unwrap_or(self.path.len() - 1)
+        }
+    }
+
+    /// 200 seeds at every contact step, with no load and a perfect one (contracts/glide.md).
+    fn sample_hits() -> Vec<SampleHit> {
+        let window = PITCH_WINDOW_START..=PITCH_WINDOW_END;
+        let mut hits = Vec::new();
+        for seed in 0..200_u64 {
+            for load in [LoadState::None, LoadState::Perfect] {
+                for contact_step in window.clone() {
+                    let result = SwingResult::resolve_loaded(
+                        seed % 10 + 1,
+                        contact_step,
+                        load,
+                        PITCH_IDEAL_CONTACT_STEP,
+                        window.clone(),
+                        seed,
+                    );
+                    let Some(flight) = simulate_flight(&result.launch()) else {
+                        continue;
+                    };
+                    let display =
+                        FlightDisplay::new(PITCH_CONTACT_POSITION, &flight.path, result.landing());
+                    hits.push(SampleHit {
+                        kind: HitType::from_launch_deg(result.launch().launch_deg()),
+                        home_run: result.is_home_run(),
+                        path: flight.path,
+                        landing_index: display.landing_index,
+                        context: format!("seed {seed}, {load:?}, contact {contact_step}"),
+                    });
+                }
+            }
+        }
+        assert_eq!(hits.len(), 12_400);
+        hits
+    }
+
+    fn seconds(steps: u64) -> f32 {
+        steps as f32 / 120.0
+    }
+
+    /// A started round whose hits are drawn from `seed`.
+    fn seeded_app(seed: u64) -> App {
+        let mut app = build_app();
+        app.insert_resource(FixedRoundSeed(seed));
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn every_glide_starts_as_fast_as_before_then_slows_without_a_step() {
+        let hits = sample_hits();
+        for flight in [BallFlight::Natural, BallFlight::Quick] {
+            for hit in &hits {
+                let pace = hit.pace(flight);
+                let context = format!("{flight:?} {}", hit.context);
+                // SC-003: a twentieth of a second off the bat.
+                let covered = between_points(hit.path.len(), pace.position(6), |at| hit.path[at])
+                    .distance(hit.path[0]);
+                let before = hit.path[18].distance(hit.path[0]);
+                assert!(covered >= 0.9 * before, "{context}: {covered} of {before}");
+                let shown = |step| pace.position(step) - pace.position(step - 1);
+                assert!(shown(1) > 0.97 * GLIDE_START_RATE, "{context}");
+                for step in 2..=pace.end_step() {
+                    let slowed = shown(step - 1) - shown(step);
+                    assert!((-1e-3..=0.06).contains(&slowed), "{context}: {slowed}");
+                }
+                assert!(
+                    shown(pace.end_step()) < 0.95 * GLIDE_START_RATE,
+                    "{context}: it glides"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_glide_lands_within_the_times_the_spec_sets() {
+        let hits = sample_hits();
+        for flight in BallFlight::ALL {
+            let mut to_the_fence = Vec::new();
+            let mut longer = 0.0;
+            for hit in &hits {
+                let pace = hit.pace(flight);
+                let ground = seconds(pace.step_of(hit.ground()));
+                assert!(ground <= 4.5, "{}: {ground} s", hit.context);
+                if hit.home_run {
+                    to_the_fence.push(seconds(pace.step_of(hit.landing_index)));
+                }
+                longer += seconds(pace.end_step()) - seconds(hit.path.len() as u64 / 3);
+            }
+            to_the_fence.sort_by(f32::total_cmp);
+            let typical = to_the_fence[to_the_fence.len() / 2];
+            let round = 10.0 * longer / hits.len() as f32;
+            println!("{flight:?}: fence {typical:.2} s, a round {round:.1} s longer");
+            let expected = match flight {
+                BallFlight::Natural => 1.65..=1.85,
+                BallFlight::Quick => 1.4..=1.6,
+                BallFlight::Turbo => 0.95..=1.05,
+            };
+            assert!(expected.contains(&typical), "{flight:?}: {typical} s");
+            assert!(round <= 15.0, "{flight:?}: {round} s longer");
+        }
+    }
+
+    #[test]
+    fn the_replay_is_over_soon_after_a_landing_and_at_rest_for_the_others() {
+        let hits = sample_hits();
+        for flight in BallFlight::ALL {
+            for hit in &hits {
+                let pace = hit.pace(flight);
+                let context = format!("{flight:?} {}", hit.context);
+                let rest = pace.step_of(hit.path.len());
+                if hit.kind == HitType::Grounder || hit.home_run {
+                    assert_eq!(pace.end_step(), rest, "{context}: shown to the end");
+                } else {
+                    let waited = pace.step_of(hit.ground()) + AFTER_LANDING_STEPS;
+                    assert_eq!(pace.end_step(), waited.min(rest), "{context}");
+                }
+                // The ball never hangs still in the air while the result is read (FR-006).
+                for step in pace.end_step()..pace.end_step() + RESULT_LINGER_STEPS {
+                    let at = |step| {
+                        between_points(hit.path.len(), pace.position(step), |at| hit.path[at])
+                    };
+                    let (ball, next) = (at(step), at(step + 1));
+                    assert!(ball.y <= 1e-3 || ball != next, "{context}: stops at {ball}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn turbo_shows_v0_3_0s_speed_all_the_way() {
+        for hit in sample_hits().iter().step_by(7) {
+            let pace = hit.pace(BallFlight::Turbo);
+            for step in [0, 1, 2, 7, 100, 301] {
+                assert_eq!(pace.position(step), 3.0 * step as f32, "{}", hit.context);
+            }
+        }
+    }
+
+    #[test]
+    fn the_ball_flight_setting_changes_the_next_hits_replay_and_nothing_scored() {
+        let hits = BallFlight::ALL.map(|flight| {
+            let mut app = seeded_app(7);
+            app.world_mut().resource_mut::<PlayerSettings>().ball_flight = flight;
+            swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+            let cue = hit_cue(&app).expect("a hit");
+            assert_eq!(cue.pace.rate, super::glide_rate(flight));
+            // A change while the hit is shown waits for the next one.
+            app.world_mut().resource_mut::<PlayerSettings>().ball_flight = flight.stepped(1);
+            app.world_mut().run_schedule(FixedUpdate);
+            assert_eq!(hit_cue(&app).expect("the same hit").pace, cue.pace);
+            let session = app.world().resource::<GameplaySession>();
+            (cue.shown, session.last_swing, session.round.score())
+        });
+        assert_eq!(hits[0], hits[1]);
+        assert_eq!(hits[0], hits[2]);
+    }
+
+    #[test]
+    fn the_spin_slows_with_the_flight() {
+        let fly = Launch::new(0.0, 30.0, 130.0, 2_250.0, 0.0, false, false);
+        let path = simulate_flight(&fly).expect("a hit").path;
+        let spin = HitSpin::new(&fly, &path);
+        let full = spin.turn(&path, 0.0, GLIDE_START_RATE);
+        let half = spin.turn(&path, 30.0, 30.0 + GLIDE_START_RATE / 2.0);
+        let angle = |turn: Quat| turn.to_scaled_axis().length();
+        assert!((angle(half) - angle(full) / 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_pause_during_a_glide_holds_the_ball_and_carries_on_from_there() {
+        let [mut paused, mut played] = [(); 2].map(|()| {
+            let mut app = seeded_app(7);
+            swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+            for _ in 0..40 {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            app
+        });
+        let held = ball(&paused);
+        assert_eq!(held, ball(&played));
+        paused.world_mut().write_message(PauseRequested);
+        paused.update();
+        assert_eq!(state(&paused), RoundState::Paused);
+        for _ in 0..200 {
+            paused.world_mut().run_schedule(FixedUpdate);
+            assert_eq!(ball(&paused), held);
+        }
+        paused.world_mut().write_message(PauseRequested);
+        paused.update();
+        while state(&played) == RoundState::Result {
+            for app in [&mut paused, &mut played] {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert_eq!(ball(&paused), ball(&played));
+            assert_eq!(state(&paused), state(&played));
+        }
+    }
+
+    #[test]
+    fn the_last_hit_is_shown_to_its_end_before_the_results() {
+        let mut app = started_app();
+        for _ in 0..9 {
+            play_pitch(&mut app, true);
+            run_fixed_until(&mut app, RoundState::Ready);
+        }
+        let swung = swing_at(&mut app, PITCH_IDEAL_CONTACT_STEP);
+        let pace = app.world().resource::<GameplaySession>().replay_pace;
+        run_fixed_until(&mut app, RoundState::Complete);
+        assert_eq!(
+            step(&app),
+            swung + pace.end_step() + RESULT_LINGER_STEPS,
+            "its replay, then the time to read it"
+        );
+    }
+
+    // --- Spec 010 T015: loading waits for everything to be drawn once ---
+
+    #[test]
+    fn loaded_files_wait_for_preparing_and_a_failure_does_not() {
+        use super::{AssetLoadOutcome, wait_for_preparing};
+        use crate::presentation::prepare::Preparing;
+
+        let preparing = Preparing::default();
+        for (outcome, expected) in [
+            (AssetLoadOutcome::Ready, AssetLoadOutcome::Pending),
+            (AssetLoadOutcome::Pending, AssetLoadOutcome::Pending),
+            (AssetLoadOutcome::Failed, AssetLoadOutcome::Failed),
+        ] {
+            assert_eq!(wait_for_preparing(outcome, Some(&preparing)), expected);
+            assert_eq!(wait_for_preparing(outcome, None), outcome);
         }
     }
 }

@@ -42,8 +42,9 @@ self.addEventListener("install", (event) => {
       }
       const html = await shell.clone().text();
       await cache.put(scopeUrl("./"), shell);
-      const urls = [...SHELL_URLS.slice(1).map(scopeUrl), ...generatedUrls(html)];
-      await cache.addAll(urls.map((url) => new Request(url, { cache: "reload" })));
+      const fresh = SHELL_URLS.slice(1).map((path) => new Request(scopeUrl(path), { cache: "reload" }));
+      // A hashed name never changes its contents, so the copy the page has just downloaded will do.
+      await cache.addAll([...fresh, ...generatedUrls(html)]);
       await self.skipWaiting();
     })(),
   );

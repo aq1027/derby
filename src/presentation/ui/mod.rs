@@ -233,6 +233,7 @@ impl Plugin for GameplayUiPlugin {
                     screens::update_rotate_overlay,
                     settings::update_settings_panel,
                     settings::apply_compact_settings,
+                    settings::apply_compact_settings_frame,
                 )
                     .chain(),
                 // Styling.
