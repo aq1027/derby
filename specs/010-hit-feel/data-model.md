@@ -83,11 +83,8 @@ The `CameraView` drawn this frame, from a pure function of the settings, reduced
 | Plate | Side | none, or before the cut | Plate |
 | Plate | Side | from `meet_step + HIT_VIEW_CUT_STEPS` (18) until its cue is cleared | Side |
 
-Two things come before the table:
-
-- While `Preparing` asks for a view, that view is shown. Without this the side view is not drawn while loading, and the first cut pauses.
-- `cut_dropped`: set by C while the side view is shown only because of `hit_view`. The rest of that hit shows `Plate`. Cleared with the
-  hit's cue. `camera_view` and `hit_view` keep their values.
+One thing comes before the table. `cut_dropped`: set by C while the side view is shown only because of `hit_view`. The rest of that hit
+shows `Plate`. Cleared with the hit's cue. `camera_view` and `hit_view` keep their values.
 
 With reduced motion the cut is at `meet_step + FOLLOW_HOLD_STEPS` (2). The cue is cleared when the next pitch's pause begins, on a
 restart and on the title.
@@ -99,16 +96,18 @@ restart and on the title.
 
 ## Preparing (new; `src/presentation/prepare.rs`)
 
-| Stage | What is drawn | Leaves when |
-|-------|---------------|-------------|
-| `Plate` | Every mesh that starts hidden, in the plate view | No graphics program has been waiting for more than `SETTLED_FRAMES` (4) frames in a row |
-| `Side` | The same, in the side view | The same |
-| `Done` | The stand-ins are gone | – |
+| Frame | What happens |
+|-------|--------------|
+| 1 | A second camera, `OtherViewCamera`, starts drawing the view the settings do not use. Its picture is never shown |
+| 2 | A stand-in for every mesh that starts hidden goes up in front of the gameplay camera. Both cameras draw them |
+| 3 on | Done once `SETTLED_FRAMES` (1) frame has been drawn with no graphics program waiting. The stand-ins and the second camera go |
 
-`PREPARE_LIMIT_SECONDS` = 10: past it, `Preparing` goes to `Done` whatever the stage. `AssetsReady` waits for `Done` as well as for
+The gameplay camera draws the player's own view throughout.
+
+`PREPARE_LIMIT_SECONDS` = 10: past it, preparing counts as done. `AssetsReady` waits for that as well as for
 the sounds and fonts.
 
 ## Page state (revised; `web/index.html`)
 
-The `data-ready` attribute on `<html>`, set by the game 3 frames after it first draws the title or the load failure screen. `#loading` covers the canvas
+The `data-ready` attribute on `<html>`, set by the game on the second frame (`READY_FRAMES`) after it first draws the title or the load failure screen. `#loading` covers the canvas
 until then.

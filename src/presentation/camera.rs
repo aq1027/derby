@@ -1,16 +1,18 @@
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;
+use bevy::ui::IsDefaultUiCamera;
 
 use crate::app::{
     BallPresentation, ContactKind, FigureCues, GameRulesSet, HitFlightCue, Outcome,
     PresentationSnapshot, RuleClock,
 };
-use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{
+    CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
+};
 use crate::presentation::animation::ball_scene_position;
 use crate::presentation::plate_view::{
     PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
 };
-use crate::presentation::prepare::Preparing;
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
@@ -77,7 +79,6 @@ fn update_gameplay_camera(
     clock: Res<RuleClock>,
     cues: Res<FigureCues>,
     hit: Option<Res<HitFlightCue>>,
-    preparing: Option<Res<Preparing>>,
     mut shake: ResMut<CameraShake>,
     mut camera_query: Query<(&mut Transform, &mut Projection, &Camera), With<GameplayCamera>>,
 ) {
@@ -105,10 +106,7 @@ fn update_gameplay_camera(
         reduced_motion: settings.effective_reduced_motion(system_preference.prefers_reduced_motion),
         height: settings.camera_height,
     };
-    let shown = preparing
-        .and_then(|preparing| preparing.view())
-        .unwrap_or(settings.camera_view);
-    let view = gameplay_view(shown, *ball, plate, aspect, shake_offset);
+    let view = gameplay_view(settings.camera_view, *ball, plate, aspect, shake_offset);
     if *transform != view.transform {
         *transform = view.transform;
     }
@@ -216,6 +214,21 @@ pub fn gameplay_camera_transform() -> Transform {
     Transform::from_translation(CAMERA_POSITION).looking_at(CAMERA_LOOK_AT, Vec3::Y)
 }
 
+/// A view with no ball in play, to draw it once while loading (`prepare.rs`).
+pub fn resting_view(view: CameraView, height: CameraHeight) -> (Transform, Projection) {
+    match view {
+        CameraView::Side => (
+            gameplay_camera_transform(),
+            Projection::Orthographic(gameplay_camera_projection()),
+        ),
+        CameraView::Plate => {
+            let pose = PlateViewPose::pitch_shot(height, REFERENCE_ASPECT);
+            let projection = Projection::Perspective(pose.projection(REFERENCE_ASPECT));
+            (pose.transform(), projection)
+        }
+    }
+}
+
 fn gameplay_camera_projection() -> OrthographicProjection {
     OrthographicProjection {
         scaling_mode: ScalingMode::AutoMin {
@@ -245,6 +258,8 @@ pub fn spawn_gameplay_camera(
     commands.spawn((
         GameplayCamera,
         Camera3d::default(),
+        // Not the camera that draws the other view while loading (`prepare.rs`).
+        IsDefaultUiCamera,
         Projection::Orthographic(gameplay_camera_projection()),
         gameplay_camera_transform(),
     ));
