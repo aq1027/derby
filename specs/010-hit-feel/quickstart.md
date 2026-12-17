@@ -36,7 +36,8 @@ cd tests/e2e && npm run build && npm test
 
 ## Playtest (owner)
 
-Record the browser, device, viewport, input and result in `tests/browser-smoke.md`.
+Record the browser, device, viewport, input and result in `tests/browser-smoke.md`. A record without all five is not finished
+(constitution, Development Workflow).
 
 ### The glide (after US1)
 
@@ -73,5 +74,25 @@ On the released game, v0.3.0, since that is what freezes.
 11. Turn it on in Settings, on the PC and on the phone. Is everything in Settings easy to read and press?
 12. Hit each kind of ball. Is the cut at the right moment? Does it help to see the hit from there?
 13. Let a pitch go and miss one. The camera stays behind the plate.
-14. Press C and H during a hit. Is the next pitch seen from where you expect?
+14. Press C while a hit is shown from the side: the plate view comes back for that hit, and your settings stay. Is that what you expect?
+    H does nothing there. Is the next pitch seen from where you expect?
 15. Turn it off. The follow camera is back.
+
+## Every browser, by hand (T035, T036)
+
+In Chrome, Firefox and Edge with keyboard and mouse, and in Safari on the owner's iPhone by touch:
+
+1. Open the game in a private window. The loading screen stays, readable, until the title works. Press Start at once: the round starts.
+2. Hit a pitch and change the camera view. Nothing freezes.
+3. In Settings, step Ball flight both ways, reload, and see that it was kept. The same for After a hit once it is built.
+4. On an https or localhost address: open the game, wait ten seconds on the title, turn the network off and open it again. The title
+   shows and a round starts. The iPhone needs the published site for this.
+
+## Release gates
+
+- `.wasm` growth within 188,452 bytes of the baseline.
+- `cargo test`, fmt, clippy and the wasm check clean. Playwright passes.
+- 60 fps on a computer and a phone.
+- Opening time on the owner's PC within SC-007, or a new limit the owner has accepted.
+- The browser checks above and the playtests, recorded in `tests/browser-smoke.md`.
+- Known before release and accepted by the owner if still open: the iPhone freeze (SC-006), which only the published site can settle.

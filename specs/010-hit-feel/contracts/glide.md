@@ -1,6 +1,6 @@
 # Contract: The Glide
 
-Replaces the replay speed in spec 005's FR-018 and in spec 003's and 005's contact display contracts. Numbers in
+Replaces the replay speed in spec 005's FR-018 and plate-view contract, and in spec 004's contact display contract. Numbers in
 [data-model.md](../data-model.md).
 
 ## What the player sees

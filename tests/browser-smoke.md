@@ -943,6 +943,7 @@ played, or on what.
 - "it was a pick of light and medium, but I think we can choose medium".
 - Asked for a speed-up setting: medium as the default, light one step faster, and v0.3.0's speed the fastest, with better names.
   Built as Ball flight: Natural, Quick, Turbo. Then: "also the ball flight is good".
+- **Missing**: browser, device, viewport and input, which the constitution asks for. T009 stays open until the owner says.
 - Not answered, so not claimed: the wait after a landing, and whether "HOME RUN" at the contact spoils the flight.
 
 ## Spec 010 iPhone freeze (T013) - not reproduced over the home network
