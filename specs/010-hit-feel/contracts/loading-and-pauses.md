@@ -29,9 +29,12 @@ Extends spec 001's loading screen and spec 006's [web-shell.md](../../006-touch-
 - It never takes more than 10 seconds. After that the game goes on without it.
 - A Start by key, click or tap made once the title can be seen starts the round (FR-013).
 - A retry after a failure does not prepare again.
-- The copy kept for playing offline is made once the game is up, from what the page has just downloaded where the browser kept it.
+- The copy kept for playing offline is made once the game is up, from what the page has just downloaded where the browser kept it
+  (FR-020). Spec 001's "one complete successful online load" now ends when that copy is made, a little after the title shows.
 
 ## If the recording points at sound
+
+**Open**: there is no recording yet, muted or not, so this is neither needed nor ruled out (T013, T018).
 
 Each sound is started once at zero volume on the player's first tap or key, so that the first contact does not wait for it. This part
 is built only if the muted recording has no pause and the one with sound does (research R7).
@@ -46,3 +49,5 @@ is built only if the muted recording has no pause and the one with sound does (r
   starts a round.
 - Playwright, Chromium without the graphics card: the longest pause around the first hit is at most 50 ms longer than around the
   second, and the same for the first and second camera change (SC-006a).
+- Playwright, Chromium with its disk cache and the offline worker allowed: a first visit asks the server for the `.wasm` once. With the
+  server off, the title shows and a round starts. A visit after a new build replaces the old copy (SC-011).

@@ -68,8 +68,9 @@ The ball's position holds at the path's last point once it is past it, as today.
 
 | Field | Change |
 |-------|--------|
-| `schema_version` | 7 |
-| `hit_view` | New. Versions 1 to 6, and any unknown value, give `Follow` |
+| `schema_version` | 7 with Ball flight (built), 8 with `hit_view` |
+| `ball_flight` | New in version 7. Versions 1 to 6, and any unknown value, give `Natural` |
+| `hit_view` | New in version 8, whether or not version 7 has been released. Versions 1 to 7, and any unknown value, give `Follow` |
 
 ## ShownView (resource, new; `src/presentation/camera.rs`)
 
@@ -82,19 +83,25 @@ The `CameraView` drawn this frame, from a pure function of the settings, reduced
 | Plate | Side | none, or before the cut | Plate |
 | Plate | Side | from `meet_step + HIT_VIEW_CUT_STEPS` (18) until its cue is cleared | Side |
 
+Two things come before the table:
+
+- While `Preparing` asks for a view, that view is shown. Without this the side view is not drawn while loading, and the first cut pauses.
+- `cut_dropped`: set by C while the side view is shown only because of `hit_view`. The rest of that hit shows `Plate`. Cleared with the
+  hit's cue. `camera_view` and `hit_view` keep their values.
+
 With reduced motion the cut is at `meet_step + FOLLOW_HOLD_STEPS` (2). The cue is cleared when the next pitch's pause begins, on a
 restart and on the title.
 
 ## Settings rows (revised; `src/presentation/ui/settings.rs`)
 
 `SettingRow::BallFlight`, "Ball flight", a stepper, after Camera: nine rows, the last (Touch zones) for touch only. Built.
-`SettingRow::HitView`, "After a hit", comes with US3, between Camera and Ball flight, and makes ten: five and five on phones.
+`SettingRow::HitView`, "After a hit", comes with US3, between Camera and Ball flight, and makes ten: five and five on phones. Without touch there are nine.
 
 ## Preparing (new; `src/presentation/prepare.rs`)
 
 | Stage | What is drawn | Leaves when |
 |-------|---------------|-------------|
-| `Plate` | Every mesh that starts hidden, in the plate view | No graphics program waiting, and 3 more frames drawn |
+| `Plate` | Every mesh that starts hidden, in the plate view | No graphics program has been waiting for more than `SETTLED_FRAMES` (4) frames in a row |
 | `Side` | The same, in the side view | The same |
 | `Done` | The stand-ins are gone | – |
 

@@ -167,10 +167,19 @@ The offline copy now starts when the game is up, and hashed files come from the 
 copy, and the game then started with the server off. Windows Chrome's pause of 144 and 148 ms at the first change of view is gone, and
 its first-visit freeze of about 7 s is behind the loading screen. Safari was not tested.
 
+**Opening time on the owner's PC misses SC-007** (Windows Chrome, one run each, seconds until the title responds):
+
+| | v0.3.0 | New | Longer | Allowed |
+|---|---|---|---|---|
+| First visit | 7.5 | 8.2 | 0.7 | 0.25 |
+| Graphics data saved | 1.2 | 1.6 | 0.4 | 0.25 |
+
+One run each is too few to judge by: the first visit alone varied by 1.8 s between runs in R7. T019 stays open for it.
+
 ## R9. The side view after a hit (FR-015 to FR-018, SC-008)
 
 **Decision**:
-- A saved choice, `hit_view`: `follow` (default) or `side`. Settings version 7.
+- A saved choice, `hit_view`: `follow` (default) or `side`. Settings version 8, since Ball flight took 7.
 - One small function works out which view is **shown** this step, from the settings, the rule step and the hit. Everything that asks
   "which view?" to draw something (camera, ball size, contact flash, catcher, strike zone box, ring and path line) uses it instead of
   the setting.
@@ -178,7 +187,9 @@ its first-visit freeze of about 7 s is behind the loading screen. Safari was not
   follow already keeps every hit in view in that time. With reduced motion the cut comes after the 2-step contact hold, so that the
   still shot is not shown for an instant.
 - It cuts back when the next pitch's pause begins, 30 steps before the windup.
-- C and H change the same settings as today. In the plate view, C during a hit shows the side view and the next pitch too.
+- C and H change the same settings as today while the plate view is shown. C during a hit then shows the side view, for the next pitch too.
+- After the cut, flipping the camera setting would change nothing on the screen and then show the next pitch from the side. So C drops
+  the cut for that hit, and H does nothing, as in the side view today (analyze, 2026-12-17).
 
 **Rationale**: The side view's pan follows any ball, at any distance, by construction. The pre-drawing in R8 removes the pause of the
 first cut.
@@ -202,6 +213,8 @@ For windows under 600 high, which adds the smallest desktop window (960x540), th
 
 **Measured** with the ninth row: all 48 layouts fit, with nothing overlapping and every touch button still 44 pixels. It was also
 looked at in a browser at 844x390 and 740x360.
+
+**Since then**: Ball flight became the ninth row and is built. After a hit will be the tenth: five and five.
 
 **Alternatives considered**: Scrolling, as the results do: most of the panel is buttons that act on a press, so a drag would change
 settings. Sharing the Camera row again: it would need eight choices.

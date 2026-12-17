@@ -6,17 +6,17 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 
 ## The setting
 
-- Row "After a hit": `Follow camera` or `Side view`, after Camera. It steps both ways and wraps, by keyboard, mouse and touch.
+- Row "After a hit": `Follow camera` or `Side view`, between Camera and Ball flight. It steps both ways and wraps, by keyboard, mouse and touch.
 - Follow camera by default and after Restore defaults.
 - It can be changed while the side view is used for everything. It then shows its value and does nothing until the plate view is back.
-- Settings are saved as version 7, which already has `ball_flight`: add `"hit_view": "follow" | "side"`. If version 7 has been released
-  by then, this becomes version 8.
+- Settings are saved as version 8, which adds `"hit_view": "follow" | "side"`. Version 7 has `ball_flight` and is already saved on the
+  owner's devices, so it is not changed again.
 
 | Stored value | Result |
 |--------------|--------|
-| Versions 1 to 6 | Every field as that version reads today; `follow`, even if a stray `hit_view` is present |
-| Version 7 | Each field; an invalid one falls back to its own default |
-| Version 0 or above 7, or not readable | All defaults |
+| Versions 1 to 7 | Every field as that version reads today; `follow`, even if a stray `hit_view` is present |
+| Version 8 | Each field; an invalid one falls back to its own default |
+| Version 0 or above 8, or not readable | All defaults |
 
 ## The view, with Side view chosen and the plate view used
 
@@ -32,8 +32,11 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 - Everything drawn differently in the two views changes with the cut: the ball's size, the contact flash, the catcher, the strike zone box.
 - With reduced motion the cut comes as soon as the contact hold ends, in place of the still shot.
 - Shake follows the shown view.
-- C flips the camera setting and H steps the height, as today, also during a hit. Neither changes "After a hit". After either, the next
-  pitch is seen in the view the settings say.
+- While the plate view is shown, C flips the camera setting and H steps the height, as today, also during a hit.
+- While the side view is shown only because of this setting, C goes back to the plate view for the rest of that hit, and H does nothing.
+  Neither saves anything. C once more works as today. (To be judged in the playtest.)
+- Neither key changes "After a hit". The next pitch is always seen in the view the settings say.
+- Changed from the pause menu during a hit, "After a hit" and Camera take effect at once.
 - Pause during a hit keeps the shown view. Restart and the title go back to the settings' view at once.
 - After the last swing the hit is shown the same way, then the results.
 
@@ -42,15 +45,17 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 Under 540 high:
 - The heading is at the left of the top line, with Back and Restore defaults at its right.
 - The panel takes the full width. No volume bar, no preview.
-- Rows in two columns, five then four. Focus goes down the left column, down the right, then Back, then Restore defaults.
+- Rows in two columns: five and five with touch, five and four without. Focus goes down the left column, down the right, then Back, then Restore defaults.
 
-Under 600 high the rows sit closer together. At 600 and above, only the new row is different.
+Under 600 high the rows sit closer together. At 600 and above, only the new rows are different.
 
 ## Rules the tests enforce
 
 - The table above, as a pure function, for each combination of settings, reduced motion and moment.
 - With Side view chosen: every hit of the sample is in view at 16:9, 4:3 and the phone sizes, from contact until it ends, and the plate
   view is back before every windup (SC-008).
+- C and H during a hit, before the cut, after it, and after C has dropped it. The saved settings change only where the text above says.
+- With Side view chosen and while the game prepares, the view being prepared is the one shown.
 - Follow camera chosen: every pose is the same as without the setting.
 - Side view used for everything: both choices give the same view.
 - The storage table, and that a v0.3.0 save keeps every choice.

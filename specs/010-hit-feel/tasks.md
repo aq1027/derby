@@ -64,9 +64,9 @@ lands at the same spot for the same score.
 ### Implementation for User Story 1
 
 - [x] T006 [US1] In `src/app.rs`, switch on the glide at medium: the eased rate, the higher rate for the slowest hits, and the end after a landing (data-model.md `Glide`, `ReplayPace`; research R1 and R3). Make the spin follow (research R4). In the same task, in `src/presentation/plate_view.rs`, set `RETURN_STEPS` to 66 and record the camera hash again, once, saying in its comment that the glide changed the follow and that the pitch shot's part did not change (research R5; FR-008). T003–T005 pass
-- [x] T007 [US1] Create `src/platform/page.rs` with the trial's strength read from the page's address, and use it in `src/app.rs` (contracts/glide.md `The trial`, research R6; FR-007). Native builds take medium. Test the reading of each value and of anything else
+- [x] T007 [US1] Create `src/platform/page.rs` with the trial's strength read from the page's address, and use it in `src/app.rs` (research R6; FR-007). The trial is gone since T010. Native builds take medium. Test the reading of each value and of anything else
 - [x] T008 [US1] Run `cargo test`, fmt, clippy, the wasm check and the Playwright smoke run, giving the full-round test in `tests/e2e/smoke.spec.js` more time if it needs it. Confirm that every recorded value in `src/game/` and `tests/round_flow.rs` passes unedited (FR-002, SC-004). Film a home run, pop-up and grounder at each strength in both views and look for stutter, jumps, the ball leaving the view, and the ball stopping in the air. Done 2026-12-16: 565 tests and 25 round tests, Playwright 23 passed and 1 skipped as before. Filmed in Windows Chrome: home runs (light, medium), fly (strong), line drives and grounders (medium, strong), a foul, over both views. No pop-up came up, and not every kind at every strength; the tests cover those
-- [x] T009 [US1] Owner playtest, `The glide` steps in `specs/010-hit-feel/quickstart.md`, on the PC and the phone. Record every strength's verdict, the pick, the wait after a landing, and whether "HOME RUN" at the contact spoils the flight, in `tests/browser-smoke.md` (FR-007, SC-001). If the owner wants that text moved, write it up as its own change. If the pick misses SC-002, SC-003 or SC-005, change the target in `specs/010-hit-feel/spec.md` with the reason. Picked 2026-12-16: medium, with light and today's speed as a setting. The wait after a landing and the result text were not answered
+- [ ] T009 [US1] Owner playtest, `The glide` steps in `specs/010-hit-feel/quickstart.md`, on the PC and the phone. Record every strength's verdict, the pick, the wait after a landing, and whether "HOME RUN" at the contact spoils the flight, in `tests/browser-smoke.md` (FR-007, SC-001). If the owner wants that text moved, write it up as its own change. If the pick misses SC-002, SC-003 or SC-005, change the target in `specs/010-hit-feel/spec.md` with the reason. Picked 2026-12-16: medium, with light and today's speed as a setting. The wait after a landing and the result text were not answered. **Open**: the record lacks the browser, device, viewport and input (constitution); ask the owner
 - [x] T010 [US1] In `src/app.rs` and `src/platform/persistence.rs`, replace the trial with the saved Ball flight setting (Natural, Quick, Turbo; settings version 7), and remove the strong one, the address reading and `src/platform/page.rs`. Add its row in `src/presentation/ui/settings.rs`, with T021's check and T023's phone layout, which the ninth row needs (FR-007)
 
 **Checkpoint**: hits glide at the strength the owner picked. Releasable.
@@ -87,11 +87,12 @@ script on. No pause over a tenth of a second is listed. In the test browser, the
 > T012 and T013 are the owner's part. They need T011 only.
 
 - [x] T012 [US2] Build the two bookmarks from T011's script and hand them to the owner with the `Recording the freeze` steps of `specs/010-hit-feel/quickstart.md`. If bookmarks prove awkward, serve a test page with the script built in. Done 2026-12-16 as the served test page, which has a Report button: easier than pasting a 25,000 character bookmark on a phone. `tests/perf-bookmark.js` still makes the one bookmark that starts and reports
-- [ ] T013 [US2] Owner recording on the iPhone with v0.3.0, with sound and muted. Record both reports, the cause they point to, and which row of research R7's table applies, in `tests/browser-smoke.md` and in `specs/010-hit-feel/research.md` (FR-010). If nothing in the table explains it, or the look would have to change, stop and ask the owner (FR-014)
+- [ ] T013 [US2] Owner recording on the iPhone with v0.3.0, with sound and muted. Record both reports, the cause they point to, and which row of research R7's table applies, in `tests/browser-smoke.md` and in `specs/010-hit-feel/research.md` (FR-010). If nothing in the table explains it, or the look would have to change, stop and ask the owner (FR-014). Tried once 2026-12-16 over the home network: no freeze, no report sent. **Open**: the published site, with sound and muted
 
 ### Tests for User Story 2 ⚠️
 
-> After T013. Write these first and confirm they fail.
+> Planned after T013. Built before it on 2026-12-16, with the owner's go-ahead, since research R7 has R8 built even if the iPhone shows no
+> pause. So the iPhone's cause is still not known, and T013, T018 and T020 stay open.
 
 - [x] T014 [P] [US2] In `tests/e2e/smoke.spec.js`, test that the loading screen is still up when the canvas first exists, that Enter, and a tap on Start, pressed the moment it goes starts a round, and, in Chromium without the graphics card, that the first hit and the first change of camera pause at most 50 ms longer than the second (contracts/loading-and-pauses.md `Rules the tests enforce`; FR-013, SC-006a)
 - [x] T015 [P] [US2] In `src/presentation/prepare.rs`, new, test that every mesh that starts hidden gets one stand-in, the streak included, that none is left afterwards, that `AssetsReady` waits for it and is sent after 10 seconds at the latest, and that settings, snapshot and rule clock do not change (FR-011)
@@ -100,9 +101,11 @@ script on. No pause over a tenth of a second is listed. In the test browser, the
 
 - [x] T016 [US2] In `src/presentation/prepare.rs`, draw the hidden pieces once in the plate view and once in the side view while the game loads, and make `AssetsReady` in `src/app.rs` wait for it (data-model.md `Preparing`, research R8; FR-011). It must not save or change any setting to show the side view
 - [x] T017 [US2] In `src/platform/page.rs`, created again if T010 removed it, and `web/index.html`, keep the loading screen over the canvas until the game marks the page ready, with its message and a bar that moves while the page is busy, or stands still with reduced motion. Add the `Element` feature of `web-sys` in `Cargo.toml` (data-model.md `Page state`; contracts/loading-and-pauses.md `Loading`; FR-012, FR-013). Check both failure screens still show with a working Retry, with sounds blocked and with the `.wasm` blocked. Also: the offline copy starts only once the game is up, and reuses the download the page has made
-- [x] T018 [US2] **Only if T013 points at sound**: in `src/presentation/animation.rs`, start each sound once at zero volume on the first tap or key (contracts/loading-and-pauses.md `If the recording points at sound`). Otherwise mark this `skipped`. **Skipped**: no recording points at sound
-- [x] T019 [US2] Run the gates as in T008. Compare screenshots of the title, a pitch, a hit and a landing with v0.3.0's: the look must be the same (FR-014). Time opening the game on the owner's PC in Windows Chrome, with and without saved graphics data, against v0.3.0 (SC-007), and check an offline visit still loads. Done 2026-12-16, numbers in research R8. Windows Chrome: 8.2 s to a working title on a first visit (7.5 before, the freeze included), 1.6 s after that (1.2 before)
-- [ ] T020 [US2] Owner check, `After the fix` steps of `specs/010-hit-feel/quickstart.md`. The iPhone needs the published site or the phone access of spec 006's quickstart, so agree with the owner how to get this build there. Record the report in `tests/browser-smoke.md` (SC-006). If a pause is still listed, go back to T013 with the new report
+- [ ] T018 [US2] **Only if T013 points at sound**: in `src/presentation/animation.rs`, start each sound once at zero volume on the first tap or key (contracts/loading-and-pauses.md `If the recording points at sound`). Otherwise mark this `skipped`. Reopened 2026-12-17: it was marked skipped with no recording to go by
+- [ ] T019 [US2] Run the gates as in T008. Compare screenshots of the title, a pitch, a hit and a landing with v0.3.0's: the look must be the same (FR-014). Time opening the game on the owner's PC in Windows Chrome, with and without saved graphics data, against v0.3.0 (SC-007), and check an offline visit still loads. Done 2026-12-16, numbers in research R8. Windows Chrome: 8.2 s to a working title on a first visit (7.5 before, the freeze included), 1.6 s after that (1.2 before). **Open**: that is 0.7 and 0.4 s longer, and SC-007 allows 0.25. Measure at least five runs of each, alternating the builds. If it is still over, shorten the preparing in `src/presentation/prepare.rs` and the wait in `web/index.html` without bringing the pauses back (SC-006a). If that is not enough, the owner decides on the limit
+- [ ] T034 [US2] In `tests/e2e/smoke.spec.js`, with the offline worker allowed and a browser profile on disk, test that a first visit asks for the `.wasm` once, that the title shows and a round starts with the server off, and that a newer build replaces the old copy (contracts/loading-and-pauses.md `Rules the tests enforce`; FR-020, SC-011). It must fail on v0.3.0's `web/` files. So far checked once by a script outside the repository
+- [ ] T035 [US2] Before any release of US1 or US2: the `Every browser, by hand` steps of `specs/010-hit-feel/quickstart.md` in Chrome, Firefox and Edge, with the Ball flight row by keyboard and mouse, recorded in `tests/browser-smoke.md` with browser, viewport, input and result (constitution: input validated on the target browsers; FR-012, FR-013, FR-019, SC-012). Safari by touch is with T020, on the owner's iPhone
+- [ ] T020 [US2] Owner check, `After the fix` steps of `specs/010-hit-feel/quickstart.md`. The iPhone needs the published site or the phone access of spec 006's quickstart, so agree with the owner how to get this build there. Include the `Every browser, by hand` steps, by touch in Safari (SC-012). Record the report in `tests/browser-smoke.md` (SC-006). If a pause is still listed, go back to T013 with the new report
 
 **Checkpoint**: the owner's iPhone plays a first round without a freeze. Releasable.
 
@@ -121,16 +124,17 @@ each pitch from behind the plate. Turn it off: the follow camera is back.
 > Write these first and confirm they fail.
 
 - [x] T021 [P] [US3] In `src/presentation/ui/settings.rs`, lay out Settings in every theme and size on the four screens of `src/presentation/ui/layout_support.rs`, with every value of every row, and check it with `assert_menu_fits` and the 44-pixel touch buttons. Today 15 of 48 fail (contracts/view-after-hit.md `Rules the tests enforce`; FR-019, SC-009). Done with T010
-- [ ] T022 [P] [US3] In `src/presentation/camera.rs`, test the shown view as a pure function over every combination of settings, reduced motion and moment, that every hit of the sample stays in view from contact until it ends at 16:9, 4:3 and the phone sizes, and that the plate view is back before every windup. Include C, H, pause, restart, the title and the last swing during a hit (contracts/view-after-hit.md; FR-016 to FR-018, SC-008)
+- [ ] T022 [P] [US3] In `src/presentation/camera.rs`, test the shown view as a pure function over every combination of settings, reduced motion and moment, that every hit of the sample stays in view from contact until it ends at 16:9, 4:3 and the phone sizes, and that the plate view is back before every windup. Include pause, restart, the title and the last swing during a hit, C and H before the cut, after it and after C has dropped it, "After a hit" and Camera changed from the pause menu during a hit, and that `Preparing`'s view is shown whatever the settings (contracts/view-after-hit.md; FR-016 to FR-018, SC-008)
 
 ### Implementation for User Story 3
 
 - [x] T023 [US3] In `src/presentation/ui/settings.rs` and `src/presentation/ui/screens.rs`, rearrange Settings on short screens: Back and Restore defaults on the heading's line, full width, no volume bar, and rows closer together under 600 high (contracts/view-after-hit.md `Settings on a short screen`, research R10). T021 passes with today's eight rows. Update spec 006's compact layout tests with it. Focus order must match what is read. Done with T010, with nine rows
-- [ ] T024 [US3] In `src/platform/persistence.rs`, add `HitView` and `hit_view` to `PlayerSettings` as version 7, with its reading rules. Write the tests first: round trips, versions 1 to 6 with every field kept, a real v0.3.0 value, a stray or unknown value, versions 0 and 8, and restore defaults (data-model.md `HitView`, `PlayerSettings`; contracts/view-after-hit.md `The setting`; FR-015). Update the version expected in `tests/e2e/smoke.spec.js`
-- [ ] T025 [US3] In `src/presentation/camera.rs`, add `ShownView` with the cut and make the camera use it. In the same task make `src/presentation/animation.rs`, `src/presentation/pitch_view.rs` and `src/presentation/figures.rs` use it in place of the setting (data-model.md `ShownView`, research R9; FR-016, FR-017). T022 passes, and with Follow camera chosen every pose is as before
-- [ ] T026 [US3] In `src/presentation/ui/settings.rs`, add the "After a hit" row after Camera, by keyboard, mouse and touch, with ten rows in two columns of five on phones (data-model.md `Settings rows`; FR-015). T021 passes with it. On desktop it makes nine rows: check 960x540
+- [ ] T024 [US3] In `src/platform/persistence.rs`, add `HitView` and `hit_view` to `PlayerSettings` as version 8, with its reading rules. Write the tests first: round trips, versions 1 to 7 with every field kept, a real v0.3.0 value, a version 7 value with each Ball flight, a stray or unknown value, versions 0 and 9, and restore defaults (data-model.md `PlayerSettings.hit_view`, `PlayerSettings.schema_version`, `HitView`; contracts/view-after-hit.md `The setting`; FR-015). Update the version expected in `tests/e2e/smoke.spec.js`
+- [ ] T025 [US3] In `src/presentation/camera.rs`, add `ShownView` with the cut and make the camera use it. `Preparing`'s view comes first, as it does now, or the first cut pauses again. In `src/presentation/ui/input_map.rs`, make C drop the cut and H do nothing while the side view is shown because of `hit_view` (data-model.md `ShownView`; FR-018). In the same task make `src/presentation/animation.rs`, `src/presentation/pitch_view.rs` and `src/presentation/figures.rs` use it in place of the setting (data-model.md `ShownView`, research R9; FR-016, FR-017). T022 passes, and with Follow camera chosen every pose is as before
+- [ ] T026 [US3] In `src/presentation/ui/settings.rs`, add the "After a hit" row between Camera and Ball flight, by keyboard, mouse and touch, with ten rows in two columns of five on phones (data-model.md `Settings rows`; FR-015). T021 passes with it. On desktop it makes nine rows: check 960x540
 - [ ] T027 [US3] In `tests/e2e/smoke.spec.js`, start from a real v0.3.0 save and check that every choice is kept, and take screenshots of Settings on every device and of a hit with the side view chosen. Look at them
 - [ ] T028 [US3] Run the gates as in T008. Film a home run, grounder, foul and pop-up with the side view chosen, with and without reduced motion, and look at the moment of the cut
+- [ ] T036 [US3] Before releasing US3: step 3 of `Every browser, by hand` in `specs/010-hit-feel/quickstart.md` for the "After a hit" row, with C and H during a hit, in Chrome, Firefox and Edge, recorded in `tests/browser-smoke.md` (constitution; FR-015, FR-018, SC-012). Safari by touch is with T029
 - [ ] T029 [US3] Owner playtest, `The side view after a hit` steps of `specs/010-hit-feel/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md`. Tune `HIT_VIEW_CUT_STEPS` if asked and update data-model.md
 
 **Checkpoint**: hits can be seen from the side, and Settings fits every phone. Releasable.
@@ -139,10 +143,10 @@ each pitch from behind the plate. Turn it off: the follow camera is back.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T030 [P] Add short "changed by spec 010" notes, pointing to `specs/010-hit-feel/contracts/`, in `specs/005-plate-view-camera/spec.md` (FR-018), `specs/005-plate-view-camera/contracts/plate-view.md` (the return), `specs/005-plate-view-camera/contracts/camera-setting.md`, `specs/004-player-models/contracts/contact-display.md` (the replay), `specs/006-touch-mobile-controls/contracts/touch-ui.md` (Settings), `specs/006-touch-mobile-controls/contracts/web-shell.md` (the loading screen) and `specs/009-plate-view-clarity/contracts/camera-height.md` (storage).
-- [ ] T031 Run the release gates in `specs/010-hit-feel/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth against the budget. Record the results there (SC-010)
+- [ ] T030 [P] Add short "changed by spec 010" notes, pointing to `specs/010-hit-feel/contracts/`, in `specs/005-plate-view-camera/spec.md` (FR-018), `specs/005-plate-view-camera/contracts/plate-view.md` (the return), `specs/005-plate-view-camera/contracts/camera-setting.md`, `specs/004-player-models/contracts/contact-display.md` (the replay), `specs/006-touch-mobile-controls/contracts/touch-ui.md` (Settings), `specs/006-touch-mobile-controls/contracts/web-shell.md` (the loading screen), `specs/001-browser-home-run-game/contracts/pwa-shell.md` (when the offline copy is made) and `specs/009-plate-view-clarity/contracts/camera-height.md` (storage).
+- [ ] T031 Run the `Release gates` in `specs/010-hit-feel/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, and `.wasm` growth against the budget. Record the results there (SC-010)
 - [ ] T032 Check every theme, reduced motion, both views and pausing in the middle of a hit, with both choices after a hit, on desktop and an emulated phone. Record it in `tests/browser-smoke.md`
-- [ ] T033 Set the status in `specs/010-hit-feel/spec.md` to Complete, with any accepted exceptions, and tick every task in this file
+- [ ] T033 Set the status in `specs/010-hit-feel/spec.md` to Complete, with any accepted exceptions, and tick every finished task in this file. No release while T019, T034 or T035 is open
 
 ---
 
@@ -153,7 +157,8 @@ each pitch from behind the plate. Turn it off: the follow camera is back.
 - **Setup (Phase 1)**: none.
 - **Foundational (Phase 2)**: after Phase 1. Only US1 needs it.
 - **US1 (Phase 3)**: after Phase 2.
-- **US2 (Phase 4)**: T011 needs nothing. T014 onward waits for the owner's recording (T013). Independent of US1 in code.
+- **US2 (Phase 4)**: T011 needs nothing. T014 to T017 were built before the owner's recording (T013); T018 and T020 wait for it. T019, T034 and
+  T035 need nobody and come before any release, US1's included, since both are on one branch. Independent of US1 in code.
 - **US3 (Phase 5)**: after Phase 1 in code. Built after US1, so that the owner judges the side view with the glide, and better after
   US2, so that the first cut does not pause.
 - **Polish (Phase 6)**: after the stories you ship.
@@ -161,8 +166,8 @@ each pitch from behind the plate. Turn it off: the follow camera is back.
 ### Within Each User Story
 
 - US1: T003, T004 and T005 → T006 → T007 → T008 → T009 (owner) → T010.
-- US2: T011 → T012 → T013 (owner) → T014 and T015 → T016 → T017 → T018 if needed → T019 → T020 (owner).
-- US3: T021 and T022 → T023 → T024 → T025 → T026 → T027 → T028 → T029 (owner).
+- US2: T011 → T012 → T013 (owner) → T014 and T015 → T016 → T017 → T019 → T034 → T035 → T018 if needed → T020 (owner). T013 is still open.
+- US3: T021 and T022 → T023 → T024 → T025 → T026 → T027 → T028 → T036 → T029 (owner).
 
 ### Parallel Opportunities
 
@@ -199,12 +204,13 @@ Task: "List every pause in tests/t062-perf-console.js" (T011)
 
 ### Where the work waits for the owner
 
-T009 (pick a glide), T013 (record the freeze), T020 (check the fix), T029 (the side view).
+T009 (what the glide was played on), T013 (record the freeze), T019 (only if the opening time cannot be brought under the limit), T020 (check the fix), T029 (the side view).
 
 ---
 
 ## Notes
 
+- T034 to T036 were added by the analyze step on 2026-12-17, and T009, T018 and T019 reopened. They stand where they are to be done.
 - Commit only when the owner asks.
 - A playtest records what the owner said, not what was expected.
 - Throwaway builds use their own folder outside the repository, never the project's `target`.

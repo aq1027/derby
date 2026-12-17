@@ -90,8 +90,8 @@ land, and lands at the same spot for the same score.
    the next pitch comes without waiting for it to roll to a stop. A home run is shown until it comes down beyond the fence.
 6. **Given** the plate view or the side view, **When** the camera follows a hit, **Then** it keeps the ball in view and stays
    smooth at the new speed.
-7. **Given** the owner has played at least three strengths of glide, **When** one is picked, **Then** the game uses that one for
-   everybody and the others are gone.
+7. **Given** the owner has played at least three strengths of glide, **When** one is picked, **Then** it is what every player starts
+   with, and Settings offers the others the owner kept (FR-007).
 
 ---
 
@@ -155,7 +155,8 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 - **Pausing during a hit** freezes the glide exactly, and resuming carries on from the same place at the same speed.
 - **Reduced motion**: the ball still glides. The plate view keeps its one still shot of the hit, unless the side view after a hit
   is on, in which case the cut replaces it.
-- **Changing the camera during a hit** with C, H or Settings never loses the ball or leaves the wrong view for the next pitch.
+- **Changing the camera during a hit** with C, H or Settings never loses the ball or leaves the wrong view for the next pitch. C always
+  changes what is on the screen (FR-018).
 - **The last hit of a round** is shown like any other, with its landing and the time to read it, before the results.
 - **Restarting or going to the title during a hit** drops the flight and puts the camera back.
 - **A slow device or connection**: the loading screen stays up as long as it needs to, and still shows the failure message with
@@ -181,7 +182,8 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
   result is read. Grounders MUST show their whole roll, since it decides their distance.
 - **FR-007**: The owner MUST play at least three strengths of glide and pick the default. *Decided 2026-12-16*: the middle
   one, and the owner asked for a setting too. "Ball flight" in Settings MUST offer Natural (the pick, and the default), Quick (the
-  lighter glide) and Turbo (v0.3.0's speed, no glide). It MUST be saved, MUST apply from the next hit, and MUST change nothing scored
+  lighter glide) and Turbo (v0.3.0's speed, no glide). It MUST be saved, MUST apply from the next hit, and MUST change nothing scored.
+  The easing (FR-001, FR-004) and SC-002's time to the fence are for Natural and Quick. Turbo has neither, by the owner's choice
 - **FR-008**: The limits on camera motion and on keeping the ball in view from spec 005 MUST hold at the new speed. This replaces
   spec 005's FR-018, which kept the replay speed as it was.
 
@@ -197,6 +199,9 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 - **FR-013**: A Start press made once the title can be seen MUST NOT be lost.
 - **FR-014**: The fix MUST NOT change how the game looks, and MUST NOT make loading on a PC noticeably slower (SC-007). If the recording shows that the
   iPhone can only be fixed by changing the look, the owner decides first.
+- **FR-020**: A first visit MUST download the game's files once, where the browser keeps what it downloads. The copy for offline play
+  MUST be made after the game is up. Playing offline after that, and updating from an earlier release, MUST keep working. *Added
+  2026-12-16*, when the second download was found to double the first wait (research R7); the owner agreed to it with the fix.
 
 **The side view after a hit**
 
@@ -205,13 +210,16 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 - **FR-016**: With the side view chosen, the game MUST show the contact from behind the plate, cut to the side view, follow the
   ball as the side view does today, and cut back before the next windup.
 - **FR-017**: The choice MUST NOT affect pitches, misses, pitches let go, or players who use the side view throughout.
-- **FR-018**: C and H MUST keep working as they do today.
+- **FR-018**: C and H MUST keep working as they do today: C changes the view on the screen, and H steps the height only while the plate
+  view is shown. So while a hit is shown from the side by this choice, C brings back the plate view for the rest of that hit and
+  saves nothing, and H does nothing. *Claude's choice, to be judged in story 3's playtest.*
 - **FR-019**: Every Settings row and button MUST be readable and reachable in every theme and interface size, on the screen sizes
   spec 009 checked. This includes the overflow spec 009 found (its research R7).
 
 ### Key Entities
 
-- **Glide**: how the shown speed of a hit changes from the bat to rest. One for everybody, picked by the owner.
+- **Glide**: how the shown speed of a hit changes from the bat to rest.
+- **Ball flight**: which glide a player sees. A saved setting: Natural by default, Quick or Turbo.
 - **View after a hit**: the follow camera or the side view. A saved setting, the follow camera by default.
 - **Pause record**: how long the game stopped, and what was happening at the time.
 
@@ -220,7 +228,7 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 ### Measurable Outcomes
 
 - **SC-001**: In a playtest, the owner says hits no longer look like pinball and do not feel slow.
-- **SC-002**: A typical home run takes between 1.4 and 2.1 seconds to clear the fence on the screen (1.0 today), and no hit takes
+- **SC-002**: At Natural and Quick, a typical home run takes between 1.4 and 2.1 seconds to clear the fence on the screen (1.0 today), and no hit takes
   more than 4.5 seconds to reach the ground.
 - **SC-003**: In its first twentieth of a second after the bat, every hit covers at least 90% of the distance on the screen that it
   covers today.
@@ -232,11 +240,15 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 - **SC-006a**: In the test browser without the graphics card, the longest pause around the first hit is no more than 50 milliseconds
   longer than around the second (about 310 longer today). The same holds for the first change of camera view (about 320 longer today).
 - **SC-007**: On the owner's PC, the time from opening the game to a title that responds is at most a quarter of a second longer
-  than today, with graphics data saved or not.
+  than today, with graphics data saved or not. **Not met yet**: about 0.7 and 0.4 seconds longer, one run each (research R8, T019).
 - **SC-008**: With the side view chosen, every hit of a sample covering all hit types and directions is in view from contact
   until it ends, and the camera is behind the plate before every windup.
 - **SC-009**: Every Settings row and button fits on every screen size spec 009 checked, in every theme and interface size.
 - **SC-010**: The game keeps the frame rate and download budget its plan sets, on a computer and a phone.
+- **SC-011**: In the test browser, with its disk cache, a first visit asks the server for the game file once. With the server then off, the
+  title shows and a round starts.
+- **SC-012**: Before a release, the loading screen and every new Settings row have been used by hand in Chrome, Firefox and Edge, and in
+  Safari on the owner's iPhone, and the results are recorded.
 
 ## Assumptions
 
@@ -256,7 +268,8 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 ## Out of Scope
 
 - Any change to where hits go, how far, the fence, the score, the load or the swing timing.
-- A new collision or flight model (the shelved physics trial), and a player setting for the replay speed.
+- A new collision or flight model (the shelved physics trial). A setting for the replay speed was out of scope too, until
+  the owner asked for one (FR-007).
 - Left-handed batters and pitchers, bats of different materials, new models, the field's scale, and fielders. Each is a
   candidate for its own spec.
 - The PC's freeze of about 7 seconds on a first visit. It is recorded above, and may improve if the iPhone's fix happens to help.

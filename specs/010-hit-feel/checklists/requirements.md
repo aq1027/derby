@@ -46,3 +46,6 @@
 - Planning (2026-12-16): measuring corrected four statements. A home run's "landing" is where it clears the fence; the result text and
   distance appear at the contact; the first change of camera view also pauses; and the flight times now come from 12,400 hits (200 seeds,
   with and without a load). 16/16 items still pass.
+- speckit-analyze (2026-12-17), run late, after stories 1 and 2 were built: 11 findings and one more found while fixing them (T031 pointed at
+  release gates the quickstart did not have). All are written into the documents. FR-020, SC-011, SC-012 and T034 to T036 are new; T009,
+  T018 and T019 are open again. 16/16 items still pass.
