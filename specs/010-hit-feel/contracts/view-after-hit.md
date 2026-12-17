@@ -55,7 +55,7 @@ Under 600 high the rows sit closer together. At 600 and above, only the new rows
 - With Side view chosen: every hit of the sample is in view at 16:9, 4:3 and the phone sizes, from contact until it ends, and the plate
   view is back before every windup (SC-008).
 - C and H during a hit, before the cut, after it, and after C has dropped it. The saved settings change only where the text above says.
-- With Side view chosen and while the game prepares, the view being prepared is the one shown.
+- With Side view chosen, both views are still drawn while the game prepares, so the first cut does not pause.
 - Follow camera chosen: every pose is the same as without the setting.
 - Side view used for everything: both choices give the same view.
 - The storage table, and that a v0.3.0 save keeps every choice.

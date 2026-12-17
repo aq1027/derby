@@ -42,7 +42,7 @@ at most 50 ms slower than the second.
 
 **Constraints**:
 - `.wasm` growth ≤ 188,452 bytes (2% of 9,422,633). The trial grew 7,504.
-- Opening the game on the owner's PC takes at most 0.25 s longer. Not met yet (T019).
+- Opening the game on the owner's PC takes at most 0.25 s longer.
 - No new image, font or sound assets.
 - No edits in `src/game/`. Recorded pitches, hits, flights and sample rounds are not touched.
 - The game's look does not change.

@@ -136,9 +136,9 @@ It does not explain a freeze on the first hit there. Safari may differ, and the 
 
 **Decision**:
 1. While the sounds and fonts load, and before the game leaves `Loading`, it draws every mesh that starts hidden once, in front of
-   the camera and very small, first in the plate view and then in the side view. The swing's streak has no shape until a swing, so
-   a small strip stands in for it. The stand-ins are then removed.
-2. It is done when the renderer has no graphics program waiting and a few more frames have been drawn. After 10 seconds it goes on
+   the camera and very small, in the plate view and the side view at once (one after the other at first, see `Opening time` below). The
+   swing's streak has no shape until a swing, so a small strip stands in for it. The stand-ins are then removed.
+2. It is done when the renderer has no graphics program waiting after a frame with everything in it. After 10 seconds it goes on
    anyway, so a problem here can never block the game.
 3. The page's loading screen covers the canvas until the game says it is ready, which is a few frames after the title or the load
    failure screen is drawn. Today it disappears as soon as the canvas exists.
@@ -167,14 +167,20 @@ The offline copy now starts when the game is up, and hashed files come from the 
 copy, and the game then started with the server off. Windows Chrome's pause of 144 and 148 ms at the first change of view is gone, and
 its first-visit freeze of about 7 s is behind the loading screen. Safari was not tested.
 
-**Opening time on the owner's PC misses SC-007** (Windows Chrome, one run each, seconds until the title responds):
+**Opening time on the owner's PC** (SC-007), 2026-12-17, Windows Chrome with the graphics card, seconds until the title responds, builds
+alternating, medians:
 
-| | v0.3.0 | New | Longer | Allowed |
-|---|---|---|---|---|
-| First visit | 7.5 | 8.2 | 0.7 | 0.25 |
-| Graphics data saved | 1.2 | 1.6 | 0.4 | 0.25 |
+| | v0.3.0 | Views one after the other | Both at once | Longer | Allowed |
+|---|---|---|---|---|---|
+| First visit | 8.12 (20 runs) | 8.59 (5) | 8.32 (20) | 0.20 | 0.25 |
+| Graphics data saved | 1.42 (8) | 1.92 (5) | 1.63 (8) | 0.21 | 0.25 |
 
-One run each is too few to judge by: the first visit alone varied by 1.8 s between runs in R7. T019 stays open for it.
+The first build waited 4 frames in each view and missed the limit by 0.25 s on later visits. Fewer frames alone saved about 0.1 s. Now a
+second camera, whose picture is thrown away, draws the other view in the same frames, and one frame with nothing left to build is
+enough: all 10 graphics programs exist by the title, and none is built later. What is left is building the side view's two programs,
+about 0.15 s, and cannot be avoided without the pause coming back. First visits vary by up to 2 s between runs, so only medians of
+many runs say anything. The pauses stay gone, in the test browser and in Windows Chrome, and the title differs from v0.3.0's in 5 color
+values out of 1.3 million, by at most 2 of 255.
 
 ## R9. The side view after a hit (FR-015 to FR-018, SC-008)
 

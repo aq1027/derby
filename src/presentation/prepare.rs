@@ -4,45 +4,41 @@
 //! A browser finishes building a graphics program when it is first used, which can hold the game up:
 //! the first hit brings the streak, the flash and the landing marker, and the side view draws
 //! everything another way. While the game loads, small stand-ins for whatever is hidden are drawn in
-//! front of the camera, in the plate view and then in the side view, and removed again.
+//! front of the camera, and a second camera draws the view the player does not use. Both views are
+//! drawn in the same frames, since every frame spent here opens the game later (SC-007).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::{CameraOutputMode, MsaaWriteback};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
 use crate::app::{Initialization, track_game_asset_loading};
 use crate::game::state::RoundState;
-use crate::platform::{page, persistence::CameraView};
-use crate::presentation::camera::GameplayCamera;
+use crate::platform::page;
+use crate::platform::persistence::PlayerSettings;
+use crate::presentation::camera::{GameplayCamera, resting_view};
 use crate::presentation::figures::strip_mesh;
 
 /// The longest preparing may take, in seconds; then the game goes on without it.
 const PREPARE_LIMIT_SECONDS: f32 = 10.0;
-/// Frames in a row a view is drawn with nothing left to build before it counts as prepared.
-const SETTLED_FRAMES: u32 = 4;
+/// Frames in a row drawn with everything up and nothing left to build before it counts as prepared.
+/// One is enough: what a frame draws is built by the end of it.
+const SETTLED_FRAMES: u32 = 1;
 /// Frames drawn of the title, or of the load failure, before the page shows the game.
-const READY_FRAMES: u32 = 3;
+const READY_FRAMES: u32 = 2;
 /// How far in front of the camera the stand-ins are, how far apart, and their size, in scene units.
 const STAND_IN_DISTANCE: f32 = 8.0;
 const STAND_IN_SPACING: f32 = 0.02;
 const STAND_IN_SCALE: f32 = 0.02;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Stage {
-    #[default]
-    Plate,
-    Side,
-    Done,
-}
-
 /// How far preparing has come. The game leaves `Loading` only once it is done.
 #[derive(Resource, Debug, Default)]
 pub struct Preparing {
-    stage: Stage,
+    done: bool,
     /// Frames since the start; the stand-ins are put up on the second, when what is hidden is known.
     frames: u32,
     /// Frames in a row with nothing left to build.
@@ -52,16 +48,7 @@ pub struct Preparing {
 
 impl Preparing {
     pub fn is_done(&self) -> bool {
-        self.stage == Stage::Done
-    }
-
-    /// The view to draw whatever the settings say, while preparing.
-    pub fn view(&self) -> Option<CameraView> {
-        match self.stage {
-            Stage::Plate => Some(CameraView::Plate),
-            Stage::Side => Some(CameraView::Side),
-            Stage::Done => None,
-        }
+        self.done
     }
 }
 
@@ -72,6 +59,10 @@ struct RendererIdle(Arc<AtomicBool>);
 /// Drawn in place of something hidden.
 #[derive(Component, Debug)]
 struct StandIn;
+
+/// Draws the view the player does not use.
+#[derive(Component, Debug)]
+struct OtherViewCamera;
 
 pub struct PreparePlugin;
 
@@ -107,17 +98,20 @@ type Hideable<'w, 's> = Query<
     Without<StandIn>,
 >;
 
+type PutUp = Or<(With<StandIn>, With<OtherViewCamera>)>;
+
 #[allow(clippy::too_many_arguments)]
 fn prepare(
     mut commands: Commands,
     mut preparing: ResMut<Preparing>,
     time: Res<Time<Real>>,
+    settings: Res<PlayerSettings>,
     idle: Res<RendererIdle>,
     cameras: Query<Entity, With<GameplayCamera>>,
     drawn: Hideable,
     visibility: Query<&Visibility>,
     parents: Query<&ChildOf>,
-    stand_ins: Query<Entity, With<StandIn>>,
+    put_up: Query<Entity, PutUp>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     if preparing.is_done() {
@@ -125,6 +119,21 @@ fn prepare(
     }
     preparing.frames += 1;
     preparing.seconds += time.delta_secs();
+    if preparing.frames == 1 {
+        commands.spawn((
+            OtherViewCamera,
+            Camera3d::default(),
+            // After the gameplay camera, and never shown.
+            Camera {
+                order: 1,
+                output_mode: CameraOutputMode::Skip,
+                msaa_writeback: MsaaWriteback::Off,
+                ..default()
+            },
+            resting_view(settings.camera_view.next(), settings.camera_height),
+        ));
+        return;
+    }
     if preparing.frames == 2
         && let Ok(camera) = cameras.single()
     {
@@ -166,20 +175,16 @@ fn prepare(
     } else {
         preparing.settled = 0;
     }
-    if preparing.seconds >= PREPARE_LIMIT_SECONDS {
-        warn!("Preparing took too long; the game goes on without it");
-        preparing.stage = Stage::Done;
-    } else if preparing.settled > SETTLED_FRAMES {
-        preparing.settled = 0;
-        preparing.stage = match preparing.stage {
-            Stage::Plate => Stage::Side,
-            Stage::Side | Stage::Done => Stage::Done,
-        };
+    let too_long = preparing.seconds >= PREPARE_LIMIT_SECONDS;
+    if preparing.settled < SETTLED_FRAMES && !too_long {
+        return;
     }
-    if preparing.is_done() {
-        for stand_in in &stand_ins {
-            commands.entity(stand_in).despawn();
-        }
+    if preparing.settled < SETTLED_FRAMES {
+        warn!("Preparing took too long; the game goes on without it");
+    }
+    preparing.done = true;
+    for entity in &put_up {
+        commands.entity(entity).despawn();
     }
 }
 
@@ -210,7 +215,8 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
 
     use super::{
-        PREPARE_LIMIT_SECONDS, PreparePlugin, Preparing, RendererIdle, SETTLED_FRAMES, StandIn,
+        OtherViewCamera, PREPARE_LIMIT_SECONDS, PreparePlugin, Preparing, RendererIdle,
+        SETTLED_FRAMES, StandIn,
     };
     use crate::app::{PresentationSnapshot, RuleClock, build_app};
     use crate::platform::persistence::{CameraView, PlayerSettings};
@@ -323,36 +329,45 @@ mod tests {
     }
 
     #[test]
-    fn it_shows_both_views_then_leaves_nothing_behind_and_changes_nothing() {
-        let mut app = loading_app(true);
-        app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Side;
-        let settings = *app.world().resource::<PlayerSettings>();
-        let snapshot = app.world().resource::<PresentationSnapshot>().clone();
-        let mut views = Vec::new();
-        for _ in 0..100 {
-            app.update();
-            if done(&app) {
-                break;
+    fn it_draws_both_views_at_once_then_leaves_nothing_behind_and_changes_nothing() {
+        for view in [CameraView::Plate, CameraView::Side] {
+            let mut app = loading_app(true);
+            app.world_mut().resource_mut::<PlayerSettings>().camera_view = view;
+            let settings = *app.world().resource::<PlayerSettings>();
+            let snapshot = app.world().resource::<PresentationSnapshot>().clone();
+            let mut drawn = 0;
+            for _ in 0..100 {
+                app.update();
+                if done(&app) {
+                    break;
+                }
+                let world = app.world_mut();
+                let is_perspective =
+                    |projection: &Projection| matches!(projection, Projection::Perspective(_));
+                let shown = world
+                    .query_filtered::<&Projection, With<GameplayCamera>>()
+                    .single(world)
+                    .map(is_perspective)
+                    .unwrap();
+                let other = world
+                    .query_filtered::<&Projection, With<OtherViewCamera>>()
+                    .single(world)
+                    .map(is_perspective)
+                    .unwrap();
+                assert_eq!(shown, view == CameraView::Plate, "the player's own view");
+                assert_eq!(other, !shown, "and the other one");
+                drawn += u32::from(count::<StandIn>(&mut app) > 0);
             }
-            let world = app.world_mut();
-            let projection = world
-                .query_filtered::<&Projection, With<GameplayCamera>>()
-                .single(world)
-                .unwrap();
-            views.push(matches!(projection, Projection::Perspective(_)));
-        }
-        assert!(done(&app), "in a few frames");
-        let plate = views.iter().filter(|plate| **plate).count();
-        assert!(plate as u32 > SETTLED_FRAMES, "{views:?}");
-        assert!((views.len() - plate) as u32 > SETTLED_FRAMES, "{views:?}");
-        assert!(views.is_sorted_by(|first, then| first >= then), "{views:?}");
+            assert!(done(&app), "in a few frames");
+            assert!(drawn >= SETTLED_FRAMES, "{drawn} frames with everything up");
 
-        app.update();
-        assert_eq!(count::<StandIn>(&mut app), 0);
-        assert_eq!(app.world().resource::<Preparing>().view(), None);
-        assert_eq!(*app.world().resource::<PlayerSettings>(), settings);
-        assert_eq!(*app.world().resource::<PresentationSnapshot>(), snapshot);
-        assert_eq!(app.world().resource::<RuleClock>().step(), 0);
+            app.update();
+            assert_eq!(count::<StandIn>(&mut app), 0);
+            assert_eq!(count::<Camera>(&mut app), 1, "the gameplay camera");
+            assert_eq!(*app.world().resource::<PlayerSettings>(), settings);
+            assert_eq!(*app.world().resource::<PresentationSnapshot>(), snapshot);
+            assert_eq!(app.world().resource::<RuleClock>().step(), 0);
+        }
     }
 
     #[test]
