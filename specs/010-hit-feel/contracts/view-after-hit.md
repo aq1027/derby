@@ -1,0 +1,58 @@
+# Contract: View After a Hit, and Room in Settings
+
+Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/camera-setting.md), spec 009's
+[camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md) and spec 006's
+[touch-ui.md](../../006-touch-mobile-controls/contracts/touch-ui.md) `Compact layout`. Numbers in [data-model.md](../data-model.md).
+
+## The setting
+
+- Row "After a hit": `Follow camera` or `Side view`, after Camera. It steps both ways and wraps, by keyboard, mouse and touch.
+- Follow camera by default and after Restore defaults.
+- It can be changed while the side view is used for everything. It then shows its value and does nothing until the plate view is back.
+- Settings are saved as version 7, which already has `ball_flight`: add `"hit_view": "follow" | "side"`. If version 7 has been released
+  by then, this becomes version 8.
+
+| Stored value | Result |
+|--------------|--------|
+| Versions 1 to 6 | Every field as that version reads today; `follow`, even if a stray `hit_view` is present |
+| Version 7 | Each field; an invalid one falls back to its own default |
+| Version 0 or above 7, or not readable | All defaults |
+
+## The view, with Side view chosen and the plate view used
+
+| Moment | Shown |
+|--------|-------|
+| Windup, pitch, swing | Behind the plate, at the chosen height |
+| Contact, and 0.15 s after | Behind the plate: the follow camera as it is today |
+| Then, until the next pitch's pause begins | The side view, following the ball as it does today |
+| The next pitch's pause, 0.25 s before the windup | Behind the plate |
+| A miss, or a pitch let go | Behind the plate throughout |
+
+- It cuts. It never sweeps.
+- Everything drawn differently in the two views changes with the cut: the ball's size, the contact flash, the catcher, the strike zone box.
+- With reduced motion the cut comes as soon as the contact hold ends, in place of the still shot.
+- Shake follows the shown view.
+- C flips the camera setting and H steps the height, as today, also during a hit. Neither changes "After a hit". After either, the next
+  pitch is seen in the view the settings say.
+- Pause during a hit keeps the shown view. Restart and the title go back to the settings' view at once.
+- After the last swing the hit is shown the same way, then the results.
+
+## Settings on a short screen
+
+Under 540 high:
+- The heading is at the left of the top line, with Back and Restore defaults at its right.
+- The panel takes the full width. No volume bar, no preview.
+- Rows in two columns, five then four. Focus goes down the left column, down the right, then Back, then Restore defaults.
+
+Under 600 high the rows sit closer together. At 600 and above, only the new row is different.
+
+## Rules the tests enforce
+
+- The table above, as a pure function, for each combination of settings, reduced motion and moment.
+- With Side view chosen: every hit of the sample is in view at 16:9, 4:3 and the phone sizes, from contact until it ends, and the plate
+  view is back before every windup (SC-008).
+- Follow camera chosen: every pose is the same as without the setting.
+- Side view used for everything: both choices give the same view.
+- The storage table, and that a v0.3.0 save keeps every choice.
+- Settings fits: four screens, four themes, three sizes, with every value of every row. Nothing leaves the panel or overlaps, and
+  touch buttons are at least 44 pixels (SC-009).
