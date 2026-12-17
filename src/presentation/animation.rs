@@ -57,7 +57,7 @@ pub struct BallVisual;
 struct BallShadow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
-struct ContactFlash;
+pub(crate) struct ContactFlash;
 
 /// Flat mark on the field where the last hit landed (contracts/hit-readout.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
@@ -1101,14 +1101,14 @@ mod tests {
 
     #[test]
     fn the_replay_has_landed_once_it_reaches_the_landing_index() {
-        let replay = |index, landing_index| FlightReplay {
-            index,
+        let replay = |position, landing_index| FlightReplay {
+            position,
             landing_index,
         };
-        assert!(!replay(30, Some(31)).has_landed());
-        assert!(replay(31, Some(31)).has_landed());
-        assert!(replay(33, Some(31)).has_landed());
-        assert!(!replay(500, None).has_landed(), "no hit, no landing");
+        assert!(!replay(30.9, Some(31)).has_landed());
+        assert!(replay(31.0, Some(31)).has_landed());
+        assert!(replay(33.0, Some(31)).has_landed());
+        assert!(!replay(500.0, None).has_landed(), "no hit, no landing");
     }
 
     #[test]

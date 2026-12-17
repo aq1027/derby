@@ -10,6 +10,7 @@ use crate::presentation::animation::ball_scene_position;
 use crate::presentation::plate_view::{
     PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
 };
+use crate::presentation::prepare::Preparing;
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
@@ -76,6 +77,7 @@ fn update_gameplay_camera(
     clock: Res<RuleClock>,
     cues: Res<FigureCues>,
     hit: Option<Res<HitFlightCue>>,
+    preparing: Option<Res<Preparing>>,
     mut shake: ResMut<CameraShake>,
     mut camera_query: Query<(&mut Transform, &mut Projection, &Camera), With<GameplayCamera>>,
 ) {
@@ -91,8 +93,8 @@ fn update_gameplay_camera(
     let aspect = viewport.map_or(REFERENCE_ASPECT, |viewport| viewport.x / viewport.y);
     let shake_offset = camera_shake_offset(shake.remaining, shake.intensity, shake_disabled);
     // The plate view's pose is worked out from the rule step and the app's cues alone (R2), so a
-    // paused game's camera holds still. The replay index comes from the cue's start step and the
-    // rule clock, the same index `FlightReplay` publishes.
+    // paused game's camera holds still. The replay's position comes from the cue's start step and the
+    // rule clock, the same position `FlightReplay` publishes.
     let plate = PlateViewInputs {
         step: clock.step(),
         meet_step: cues
@@ -103,7 +105,10 @@ fn update_gameplay_camera(
         reduced_motion: settings.effective_reduced_motion(system_preference.prefers_reduced_motion),
         height: settings.camera_height,
     };
-    let view = gameplay_view(settings.camera_view, *ball, plate, aspect, shake_offset);
+    let shown = preparing
+        .and_then(|preparing| preparing.view())
+        .unwrap_or(settings.camera_view);
+    let view = gameplay_view(shown, *ball, plate, aspect, shake_offset);
     if *transform != view.transform {
         *transform = view.transform;
     }
@@ -257,9 +262,10 @@ mod tests {
     };
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
+    use crate::game::hitting::HitType;
     use crate::game::swing::SwingResult;
     use crate::platform::persistence::{
-        CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
+        BallFlight, CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
     };
     use crate::presentation::animation::{flight_scene_position, landing_marker_position};
     use crate::presentation::figures::{FigureKind, figure_points};
@@ -642,13 +648,22 @@ mod tests {
 
     #[test]
     fn the_plate_view_follows_the_hit_from_the_rule_clock_and_the_cues() {
-        use crate::app::{ContactCue, ContactKind, FlightDisplay, HitFlightCue};
+        use crate::app::{ContactCue, ContactKind, FlightDisplay, HitFlightCue, ReplayPace};
         use crate::presentation::plate_view::FOLLOW_HOLD_STEPS;
 
         let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
         let path = simulate_flight(&hit.launch()).unwrap().path;
         let display = FlightDisplay::new(PITCH_CONTACT_POSITION, &path, hit.landing());
-        let cue = HitFlightCue::new(&display, &path, 500);
+        let cue = HitFlightCue::new(
+            &display,
+            &path,
+            500,
+            ReplayPace::new(
+                BallFlight::default(),
+                HitType::from_launch_deg(hit.launch().launch_deg()),
+                &path,
+            ),
+        );
         let contact = ContactCue {
             step: 500,
             meet_step: 500,
@@ -753,7 +768,7 @@ mod tests {
     /// view, and the side view's pose is the pre-feature one (its fixed pose plus tracking).
     #[test]
     fn switching_views_mid_follow_gives_each_views_pose_with_the_ball_in_view() {
-        use crate::app::{FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP};
+        use crate::app::{FlightDisplay, HitFlightCue, PITCH_IDEAL_CONTACT_STEP, ReplayPace};
         use crate::presentation::plate_view::test_view::ScreenView;
 
         // A home run, a pulled fly ball, and a sliced line drive.
@@ -766,16 +781,25 @@ mod tests {
         for hit in hits {
             let path = simulate_flight(&hit.launch()).unwrap().path;
             let display = FlightDisplay::new(PITCH_CONTACT_POSITION, &path, hit.landing());
-            let cue = HitFlightCue::new(&display, &path, meet);
+            let cue = HitFlightCue::new(
+                &display,
+                &path,
+                meet,
+                ReplayPace::new(
+                    BallFlight::default(),
+                    HitType::from_launch_deg(hit.launch().launch_deg()),
+                    &path,
+                ),
+            );
             for step in meet..=cue.replay_end_step() {
-                let index = cue.index_at(step);
-                let offset_feet = display.shown(&path, index) - CONTACT_ORIGIN_FEET;
+                let position = cue.position_at(step);
+                let offset_feet = display.shown(&path, position) - CONTACT_ORIGIN_FEET;
                 let ball = BallPresentation::Flight {
                     offset_feet,
                     spin: Quat::IDENTITY,
                 };
                 let ball_point = flight_scene_position(offset_feet);
-                assert_eq!(ball_point, cue.shown_at(index));
+                assert!(ball_point.distance(cue.shown_at(position)) < 1e-4);
                 let inputs = PlateViewInputs {
                     step,
                     meet_step: Some(meet),

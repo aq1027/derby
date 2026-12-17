@@ -5,12 +5,20 @@ export default function derbyInitializer() {
 
   return {
     onStart() {
-      document.body.classList.remove("failed");
+      document.body.classList.remove("failed", "starting");
     },
     onProgress({ current, total }) {
       const bar = progress();
       if (bar && total > 0) {
         bar.value = Math.min(current / total, 1);
+      }
+      if (total > 0 && current >= total && !document.body.classList.contains("starting")) {
+        // Downloaded. The game starts behind the loading screen until it marks the page ready.
+        document.body.classList.add("starting");
+        const text = message();
+        if (text) {
+          text.textContent = "Getting the field ready...";
+        }
       }
     },
     onSuccess() {

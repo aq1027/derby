@@ -230,10 +230,14 @@
         /* Touches are the game's: no scroll, pinch or double-tap zoom. */
         touch-action: none;
       }
+      /* Over the canvas until the game has drawn its title (`data-ready`, src/platform/page.rs). */
       #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
         display: grid;
         place-content: center;
-        height: 100%;
+        background: var(--page-background);
       }
       #loading-panel {
         display: grid;
@@ -266,6 +270,39 @@
         width: min(16rem, 70vw);
         accent-color: var(--accent);
       }
+      /* Moves by transform alone, which browsers keep going while the page itself is busy. */
+      #starting-bar {
+        display: none;
+        width: min(16rem, 70vw);
+        height: 8px;
+        overflow: hidden;
+        background: var(--surface);
+        border-radius: var(--radius);
+      }
+      #starting-bar div {
+        width: 40%;
+        height: 100%;
+        background: var(--accent);
+        border-radius: var(--radius);
+        animation: starting 1.2s ease-in-out infinite alternate;
+        will-change: transform;
+      }
+      @keyframes starting {
+        from {
+          transform: translateX(0);
+        }
+        to {
+          transform: translateX(150%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #starting-bar div {
+          animation: none;
+        }
+      }
+      body.starting:not(.failed) #starting-bar {
+        display: block;
+      }
       #retry {
         font: inherit;
         padding: 8px 20px;
@@ -279,7 +316,8 @@
         outline: 3px solid var(--focus-ring);
         outline-offset: 2px;
       }
-      body:has(canvas) #loading,
+      [data-ready] #loading,
+      body.starting #loading-progress,
       body.failed canvas,
       body.failed #loading-progress {
         display: none;
@@ -301,6 +339,7 @@
         <h1 id="loading-heading">Home Run Derby</h1>
         <p id="loading-message">Loading...</p>
         <progress id="loading-progress" max="1" value="0"></progress>
+        <div id="starting-bar" aria-hidden="true"><div></div></div>
         <button id="retry" type="button" hidden>Retry</button>
       </div>
     </main>
@@ -316,11 +355,19 @@
       });
       // Offline caching is optional: only register where service workers are allowed.
       if ("serviceWorker" in navigator && window.isSecureContext) {
-        window.addEventListener("load", () => {
+        // Only once the game is up: the worker keeps a copy of every file, and asking for them
+        // while they are still on their way downloads the whole game twice.
+        const root = document.documentElement;
+        const watcher = new MutationObserver(() => {
+          if (!root.hasAttribute("data-ready")) {
+            return;
+          }
+          watcher.disconnect();
           navigator.serviceWorker.register("service-worker.js").catch((error) => {
             console.warn("Offline support unavailable", error);
           });
         });
+        watcher.observe(root, { attributeFilter: ["data-ready"] });
       }
     </script>
   </body>

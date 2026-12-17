@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::pitching::Difficulty;
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 6;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -185,6 +185,46 @@ impl CameraHeight {
     }
 }
 
+/// How fast a hit is shown flying (spec 010); serialized as lowercase strings. Only for watching: the
+/// hit, its distance and its points are the same. The speeds are in `app.rs`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BallFlight {
+    /// Off the bat fast, then a long glide.
+    #[default]
+    Natural,
+    /// A shorter glide.
+    Quick,
+    /// No glide: the speed of v0.3.0 all the way.
+    Turbo,
+}
+
+impl BallFlight {
+    /// Stepper order, slowest first; Left/Right wrap around.
+    pub const ALL: [BallFlight; 3] = [BallFlight::Natural, BallFlight::Quick, BallFlight::Turbo];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            BallFlight::Natural => "Natural",
+            BallFlight::Quick => "Quick",
+            BallFlight::Turbo => "Turbo",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "natural" => Some(BallFlight::Natural),
+            "quick" => Some(BallFlight::Quick),
+            "turbo" => Some(BallFlight::Turbo),
+            _ => None,
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+}
+
 /// Which half of the screen loads on a touch screen (spec 006); the other half swings.
 /// Serialized as `"left_loads"` or `"right_loads"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -231,9 +271,10 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 6 (spec 002's `contracts/settings-storage.md`, extended by
+/// Player settings, schema version 7 (spec 002's `contracts/settings-storage.md`, extended by
 /// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md`, spec 008's
-/// `contracts/round-and-modes.md` and spec 009's `contracts/camera-height.md`).
+/// `contracts/round-and-modes.md`, spec 009's `contracts/camera-height.md` and spec 010's
+/// `contracts/glide.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -253,6 +294,8 @@ pub struct PlayerSettings {
     pub camera_view: CameraView,
     /// How high the plate view sits, kept while the side view is on; versions 1 to 5 load as Middle.
     pub camera_height: CameraHeight,
+    /// How fast a hit is shown flying; versions 1 to 6 load as Natural.
+    pub ball_flight: BallFlight,
     /// Which half loads on a touch screen; versions 1 to 3 load as left loads.
     pub touch_zones: TouchZones,
     /// The mode the next round is played in, picked on the title; versions 1 to 4 load as Starter.
@@ -273,6 +316,7 @@ impl Default for PlayerSettings {
             timing_meter: true,
             camera_view: CameraView::Plate,
             camera_height: CameraHeight::Middle,
+            ball_flight: BallFlight::Natural,
             touch_zones: TouchZones::LeftLoads,
             difficulty: Difficulty::Starter,
         }
@@ -280,7 +324,7 @@ impl Default for PlayerSettings {
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 6; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 7; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -294,7 +338,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=6)) {
+        if !matches!(version, Some(1..=7)) {
             return defaults;
         }
 
@@ -312,7 +356,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=6)) {
+        if matches!(version, Some(2..=7)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -326,25 +370,30 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3..=6)) {
+        if matches!(version, Some(3..=7)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if matches!(version, Some(4..=6)) {
+        if matches!(version, Some(4..=7)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
         }
-        if matches!(version, Some(5 | 6)) {
+        if matches!(version, Some(5..=7)) {
             settings.difficulty = text_field("difficulty")
                 .and_then(difficulty_from_storage_name)
                 .unwrap_or(defaults.difficulty);
         }
-        if version == Some(6) {
+        if matches!(version, Some(6 | 7)) {
             settings.camera_height = text_field("camera_height")
                 .and_then(CameraHeight::from_storage_name)
                 .unwrap_or(defaults.camera_height);
+        }
+        if version == Some(7) {
+            settings.ball_flight = text_field("ball_flight")
+                .and_then(BallFlight::from_storage_name)
+                .unwrap_or(defaults.ball_flight);
         }
         settings
     }
@@ -687,8 +736,9 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::{
-        CameraHeight, CameraView, LocalBest, LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION,
-        SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key, records_to_save,
+        BallFlight, CameraHeight, CameraView, LocalBest, LocalRecord, PlayerSettings,
+        RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key,
+        records_to_save,
     };
     use crate::game::pitching::Difficulty;
 
@@ -781,6 +831,7 @@ mod tests {
             timing_meter: false,
             camera_view: CameraView::Side,
             camera_height: CameraHeight::Low,
+            ball_flight: BallFlight::Turbo,
             touch_zones: TouchZones::RightLoads,
             difficulty: Difficulty::Medium,
         };
@@ -823,13 +874,13 @@ mod tests {
     }
 
     #[test]
-    fn version_six_is_written_with_every_field() {
+    fn version_seven_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 6,
+                "schema_version": 7,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -839,6 +890,7 @@ mod tests {
                 "timing_meter": true,
                 "camera_view": "plate",
                 "camera_height": "middle",
+                "ball_flight": "natural",
                 "touch_zones": "left_loads",
                 "difficulty": "starter"
             })
@@ -867,7 +919,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 6, "always held and written as 6");
+        assert_eq!(migrated.schema_version, 7, "always held and written as 7");
     }
 
     #[test]
@@ -982,7 +1034,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 6, "always held and written as 6");
+            assert_eq!(migrated.schema_version, 7, "always held and written as 7");
         }
     }
 
@@ -1092,7 +1144,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 6,
+                schema_version: 7,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1102,6 +1154,7 @@ mod tests {
                 timing_meter: false,
                 camera_view: CameraView::Side,
                 camera_height: CameraHeight::Middle,
+                ball_flight: BallFlight::Natural,
                 touch_zones: TouchZones::RightLoads,
                 difficulty: Difficulty::Hard,
             }
@@ -1139,7 +1192,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 6, "always held and written as 6");
+        assert_eq!(migrated.schema_version, 7, "always held and written as 7");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -1194,6 +1247,70 @@ mod tests {
         }
     }
 
+    // --- Spec 010: the ball flight ---
+
+    #[test]
+    fn version_seven_reads_the_ball_flight_and_falls_back_on_its_own() {
+        let stored = |fields: &str| {
+            let raw = format!(r#"{{"schema_version":7,{fields}}}"#);
+            PlayerSettings::from_storage_value(Some(&raw))
+        };
+        for flight in BallFlight::ALL {
+            let name = flight.display_name().to_lowercase();
+            let settings = stored(&format!(r#""ball_flight":"{name}""#));
+            assert_eq!(settings.ball_flight, flight);
+            let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
+            assert_eq!(restored, settings);
+        }
+        let others = r#""theme":"minimal","camera_height":"low","difficulty":"hard""#;
+        let kept = PlayerSettings {
+            theme: ThemeId::Minimal,
+            camera_height: CameraHeight::Low,
+            difficulty: Difficulty::Hard,
+            ..PlayerSettings::default()
+        };
+        assert_eq!(kept.ball_flight, BallFlight::Natural);
+        for invalid in [r#""fast""#, r#""TURBO""#, "3", "null", "{}"] {
+            let settings = stored(&format!(r#"{others},"ball_flight":{invalid}"#));
+            assert_eq!(settings, kept, "{invalid}");
+        }
+        assert_eq!(stored(others), kept, "missing");
+    }
+
+    /// What v0.3.0 saved, field for field: everything is kept, and hits are shown at Natural.
+    #[test]
+    fn settings_saved_by_v0_3_0_keep_every_field_and_start_at_natural() {
+        let saved = r#"{"schema_version":6,"sound_enabled":false,"reduced_motion":true,"theme":"arcade","volume_percent":70,"ui_size":"large","camera_shake":false,"timing_meter":false,"camera_view":"side","camera_height":"low","touch_zones":"right_loads","difficulty":"hard"}"#;
+        assert_eq!(
+            PlayerSettings::from_storage_value(Some(saved)),
+            PlayerSettings {
+                schema_version: 7,
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                theme: ThemeId::Arcade,
+                volume_percent: 70,
+                ui_size: UiSize::Large,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Side,
+                camera_height: CameraHeight::Low,
+                ball_flight: BallFlight::Natural,
+                touch_zones: TouchZones::RightLoads,
+                difficulty: Difficulty::Hard,
+            }
+        );
+        for version in 1..=6 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"ball_flight":"turbo"}}"#
+            )));
+            assert_eq!(
+                settings,
+                PlayerSettings::default(),
+                "{version}: a stray one"
+            );
+        }
+    }
+
     #[test]
     fn future_zero_missing_or_malformed_versions_use_defaults() {
         for raw in [
@@ -1202,7 +1319,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":7,"sound_enabled":false,"camera_height":"low"}"#),
+            Some(r#"{"schema_version":8,"sound_enabled":false,"ball_flight":"quick"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -1248,7 +1365,7 @@ mod tests {
             )));
             assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
             assert!(!settings.sound_enabled, "{version}");
-            assert_eq!(settings.schema_version, 6, "{version}");
+            assert_eq!(settings.schema_version, 7, "{version}");
         }
         let v4 = stored_v4(
             r#""theme":"arcade","volume_percent":20,"camera_view":"side",
@@ -1419,6 +1536,7 @@ mod tests {
             timing_meter: false,
             camera_view: CameraView::Side,
             camera_height: CameraHeight::High,
+            ball_flight: BallFlight::Quick,
             touch_zones: TouchZones::RightLoads,
             ..PlayerSettings::default()
         };

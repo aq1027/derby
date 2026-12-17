@@ -9,6 +9,9 @@ const TOUCH_PRIMARY = "(hover: none) and (pointer: coarse)";
 /** A screenshot normally takes under a second; a stalled GPU page (fixtures.js) fails fast and retries. */
 const SHOT = { timeout: 15_000 };
 
+/** A test that plays a whole round: its loop may take 150 seconds, with hits shown at Natural. */
+const FULL_ROUND = 240_000;
+
 /** Fails the test on any page error or console error; returns the list to check at the end. */
 function watchProblems(page) {
   const problems = [];
@@ -168,6 +171,7 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
   page,
 }, testInfo) => {
   test.skip(!testInfo.project.metadata.touch, "touch projects only");
+  test.setTimeout(FULL_ROUND);
   const problems = await openGame(page);
   const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   // Right half swings by default (Touch zones: Left loads); stay clear of the top-right pause control.
@@ -256,16 +260,17 @@ test("Medium, picked before: the title's picker, the strike zone box, and the re
 }, testInfo) => {
   const before = { ...SAVED_BY_V0_2_0, difficulty: "medium" };
   const problems = await letPitchesGo(page, testInfo, before, "medium");
-  await expectSettingsKept(page, before, { schema_version: 6, camera_height: "middle" });
+  await expectSettingsKept(page, before, { schema_version: 7, camera_height: "middle", ball_flight: "natural" });
   expect(problems).toEqual([]);
 });
 
 test("Hard, picked before: pitches let go, then ten swings to the results and Hard's own best", async ({
   page,
 }, testInfo) => {
+  test.setTimeout(FULL_ROUND);
   const before = { ...SAVED_BY_V0_2_0, difficulty: "hard" };
   const problems = await letPitchesGo(page, testInfo, before, "hard");
-  await expectSettingsKept(page, before, { schema_version: 6, camera_height: "middle" });
+  await expectSettingsKept(page, before, { schema_version: 7, camera_height: "middle", ball_flight: "natural" });
   const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   const deadline = Date.now() + 150_000;
   let swings = 0;
@@ -290,7 +295,104 @@ for (const height of ["high", "middle", "low"]) {
   test(`the camera height ${height}, saved before: pitches let go`, async ({ page }, testInfo) => {
     const before = { ...SAVED_BY_V0_2_0, schema_version: 6, difficulty: "medium", camera_height: height };
     const problems = await letPitchesGo(page, testInfo, before, `height-${height}`);
-    await expectSettingsKept(page, before, {});
+    await expectSettingsKept(page, before, { schema_version: 7, ball_flight: "natural" });
     expect(problems).toEqual([]);
   });
 }
+
+// Spec 010: loading and pauses (contracts/loading-and-pauses.md).
+
+/** Notes, in the page, what the loading screen does, from before the game's own code runs. */
+async function watchLoading(page) {
+  await page.addInitScript(() => {
+    window.loadingSeen = { coveredCanvas: false, message: "", frames: [] };
+    const look = (now) => {
+      const loading = document.getElementById("loading");
+      const shown = loading && getComputedStyle(loading).display !== "none";
+      if (shown && document.querySelector("canvas")) {
+        const on = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+        window.loadingSeen.coveredCanvas = loading.contains(on);
+        window.loadingSeen.message = document.getElementById("loading-message").textContent;
+      }
+      window.loadingSeen.frames.push(now);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+}
+
+test("the loading screen covers the game until a Start works", async ({ page }, testInfo) => {
+  const problems = watchProblems(page);
+  await watchLoading(page);
+  await page.goto("/");
+  await expect(page.locator("html[data-ready]")).toBeAttached({ timeout: 60_000 });
+  // At once, with no wait for the title to settle.
+  if (testInfo.project.metadata.touch) await tapPrimaryButton(page);
+  else await page.keyboard.press("Enter");
+  await expect(page.locator("#loading")).toBeHidden();
+  const seen = await page.evaluate(() => window.loadingSeen);
+  expect(seen.coveredCanvas).toBe(true);
+  expect(seen.message).toBe("Getting the field ready...");
+  await expect.poll(() => findPrimaryButton(page), "the title's Start button goes").toBeNull();
+  expect(problems).toEqual([]);
+});
+
+test("the first swing and the first change of camera are as smooth as the second", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await watchLoading(page);
+  const problems = await openGame(page);
+  /** The longest time between two frames in the moments after pressing `key`. */
+  const longestAfter = async (key) => {
+    const from = await page.evaluate(() => performance.now());
+    await page.keyboard.press(key);
+    await page.waitForTimeout(1_200);
+    return page.evaluate((from) => {
+      const frames = window.loadingSeen.frames.filter((at) => at >= from - 100);
+      return Math.max(...frames.slice(1).map((at, index) => at - frames[index]));
+    }, from);
+  };
+  const cameras = [await longestAfter("c"), await longestAfter("c")];
+  await page.keyboard.press("Enter");
+  // Swings as the first two pitches cross the plate: about 1.8 seconds after Start, then after the
+  // first one's result.
+  await page.waitForTimeout(1_810);
+  const swings = [await longestAfter("Space")];
+  await page.waitForTimeout(3_500);
+  swings.push(await longestAfter("Space"));
+  console.log(`longest frame: cameras ${cameras.map(Math.round)}, swings ${swings.map(Math.round)}`);
+  expect(cameras[0]).toBeLessThanOrEqual(cameras[1] + 50);
+  expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
+  expect(problems).toEqual([]);
+});
+
+test("a sound that does not load shows the game's own failure screen", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await page.route("**/contact.wav", (route) => route.abort());
+  await page.goto("/");
+  await expect(page.locator("html[data-ready]")).toBeAttached({ timeout: 60_000 });
+  await expect(page.locator("#loading")).toBeHidden();
+  await waitForSettledCanvas(page);
+  await shot(page, testInfo, "load-failure");
+  expect(await findPrimaryButton(page), "a Retry button").not.toBeNull();
+  // The retry works once the sound is there.
+  await page.unroute("**/contact.wav");
+  const retry = await findPrimaryButton(page);
+  await page.mouse.click(retry.x, retry.y);
+  await page.waitForTimeout(2_000);
+  await shot(page, testInfo, "load-failure-retried");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => findPrimaryButton(page), "the round starts").toBeNull();
+});
+
+test("a game that does not download shows the page's failure message", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await page.route("**/*.wasm", (route) => route.abort());
+  await page.goto("/");
+  await expect(page.locator("#retry")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#loading-heading")).toHaveText("Couldn't load the game");
+  await expect(page.locator("#starting-bar")).toBeHidden();
+  await shot(page, testInfo, "download-failure");
+  await page.unroute("**/*.wasm");
+  await page.locator("#retry").click();
+  await expect(page.locator("html[data-ready]")).toBeAttached({ timeout: 60_000 });
+});
