@@ -971,3 +971,20 @@ The screenshots of every step were looked at and agree with the numbers. The own
 before, in Chrome on the PC and in Safari on the iPhone and iPad (T009). Asked whether these runs should count for the pass by
 hand, since nothing changed that a player would see apart from the loading screen and offline play, the owner answered
 "Yes, count them". Safari by touch stays with T020, on the published site.
+
+## Release v0.4.0 (spec 010 User Stories 1 and 2) - checks passed, run by Claude
+
+Recorded 2026-12-18 on `010-hit-feel` at `6504cd1` plus the version change to 0.4.0. No real phone was used.
+
+- [x] The CI checks: format, lints, `cargo test` (574 and 25 passed, 1 ignored) and the wasm check.
+- [x] The release build with the deploy workflow's version and cache stamps. `.wasm` 9,437,313 bytes: 14,680 more than
+      v0.3.0, within spec 010's 188,452.
+- [x] Playwright on that stamped build: 30 passed, 9 skipped (the touch rounds on desktop and the phone-only tests, as
+      expected), no retries. The freeze test's first swing hit (no MISS), longest frames 67 and 50 ms at the camera changes.
+- [x] Updating from v0.3.0 (desktop Chromium, both release builds on one local address): the first visit loads v0.4.0 and
+      removes the old offline cache. The settings (Arcade, Hard, 40% volume, no camera shake, low camera height) and the Hard
+      best are kept, and Ball flight starts at Natural. The title screen then loads with the server stopped. No console errors.
+- [x] Windows Chrome, Edge and Firefox by script (T035 above), counted by the owner. Firefox's 16 s opening accepted.
+- Not checked, known before release: the iPhone freeze (SC-006, T013 and T020), which only the published site can settle,
+  and the frame rate on a real phone. The glide's wait after a landing and the "HOME RUN" text at the contact were not
+  answered (T009).
