@@ -938,15 +938,36 @@ Recorded 2026-12-16 on `009-plate-view-clarity` at `d1410ec` plus the version ch
 ## Spec 010 glide (T009) - the owner picked medium, and asked for a setting
 
 Recorded 2026-12-16. The trial build offered light, medium, strong and v0.3.0's speed. The owner did not say which ones they
-played, or on what.
+played.
 
 - "it was a pick of light and medium, but I think we can choose medium".
 - Asked for a speed-up setting: medium as the default, light one step faster, and v0.3.0's speed the fastest, with better names.
   Built as Ball flight: Natural, Quick, Turbo. Then: "also the ball flight is good".
-- **Missing**: browser, device, viewport and input, which the constitution asks for. T009 stays open until the owner says.
+- Played on (owner, 2026-12-18): "I would have used chrome on my pc and safari on my iphone and ipad". The input and the
+  window size were not said.
 - Not answered, so not claimed: the wait after a landing, and whether "HOME RUN" at the contact spoils the flight.
 
 ## Spec 010 iPhone freeze (T013) - not reproduced over the home network
 
 Recorded 2026-12-16, v0.3.0 from the PC: "with my phone I could not reproduce the issue, maybe its something with first loading
 the stuff from github pages?" No report was sent. Not yet tried again on the published site. See research R7.
+
+## Spec 010 every browser (T035) - scripted runs, counted by the owner in place of the pass by hand
+
+Recorded 2026-12-18. **Checked by Claude only**, 2026-12-17, on the owner's PC (Windows 10, GTX 980), in headless Chrome 159,
+Edge 159 and Firefox 161/162 (Firefox updated itself between visits), at commit `ebb86c4` with the build the Playwright run used.
+Window 1280x720: viewport 1280x635 in Firefox, about 1260x625 in Chrome and Edge (from the screenshots). Input: keyboard only,
+sent by a script. No mouse, and nobody looked at it live.
+
+| Step of `Every browser, by hand` | Chrome 159 | Edge 159 | Firefox 161/162 |
+|---|---|---|---|
+| 1. Loading screen covers the canvas until the title works; Start at once starts a round | Pass | Pass | Pass, 16.0 s to the title (accepted, spec.md SC-007) |
+| 2. First hit, longest frame | 17 ms, line drive | 17 ms, fly ball (second run; the first missed by script timing) | 25 ms, fly ball |
+| 2. First camera change, longest frame | 31 ms | 29 ms | 34 ms |
+| 3. Ball flight steps both ways by keyboard and is kept after a reload | Pass | Pass | Pass |
+| 4. Server off: the title shows and a round starts | Pass | Pass | Pass |
+
+The screenshots of every step were looked at and agree with the numbers. The owner played the glide and the Ball flight setting
+before, in Chrome on the PC and in Safari on the iPhone and iPad (T009). Asked whether these runs should count for the pass by
+hand, since nothing changed that a player would see apart from the loading screen and offline play, the owner answered
+"Yes, count them". Safari by touch stays with T020, on the published site.

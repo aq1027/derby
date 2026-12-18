@@ -302,6 +302,34 @@ for (const height of ["high", "middle", "low"]) {
 
 // Spec 010: loading and pauses (contracts/loading-and-pauses.md).
 
+/** The MISS callout's color in the default theme (`TimingColors::miss` in src/presentation/theme.rs). */
+const MISS_COLOR = [255, 128, 140];
+/** More pixels of it than this at the top of the screen is the MISS callout: about 1,900 at 1280x720. */
+const MISS_PIXELS = 200;
+
+/** How many pixels in the top quarter of the screen, where the callout is, have the MISS color. */
+async function pixelsOfMiss(page) {
+  const png = (await page.screenshot({ ...SHOT, scale: "css" })).toString("base64");
+  return page.evaluate(
+    async ({ data, color }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      const { data: pixels } = context.getImageData(0, 0, image.width, Math.ceil(image.height / 4));
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const near = [0, 1, 2].every((channel) => Math.abs(pixels[i + channel] - color[channel]) <= 12);
+        if (near) count++;
+      }
+      return count;
+    },
+    { data: png, color: MISS_COLOR },
+  );
+}
+
 /** Notes, in the page, what the loading screen does, from before the game's own code runs. */
 async function watchLoading(page) {
   await page.addInitScript(() => {
@@ -357,9 +385,15 @@ test("the first swing and the first change of camera are as smooth as the second
   // first one's result.
   await page.waitForTimeout(1_810);
   const swings = [await longestAfter("Space")];
+  const missed = [await pixelsOfMiss(page)];
   await page.waitForTimeout(3_500);
   swings.push(await longestAfter("Space"));
-  console.log(`longest frame: cameras ${cameras.map(Math.round)}, swings ${swings.map(Math.round)}`);
+  missed.push(await pixelsOfMiss(page));
+  console.log(
+    `longest frame: cameras ${cameras.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
+  );
+  // A miss brings none of what a hit shows for the first time, so it would prove nothing.
+  expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
   expect(cameras[0]).toBeLessThanOrEqual(cameras[1] + 50);
   expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
   expect(problems).toEqual([]);
@@ -395,4 +429,160 @@ test("a game that does not download shows the page's failure message", async ({ 
   await page.unroute("**/*.wasm");
   await page.locator("#retry").click();
   await expect(page.locator("html[data-ready]")).toBeAttached({ timeout: 60_000 });
+});
+
+// Spec 010: one download, offline play and updates (FR-020, SC-011). The test has its own server, so
+// it can count what is asked of it, go off and publish a newer build, and its browser keeps a profile
+// on disk, as a visitor's does. DERBY_DIST serves other files, e.g. v0.3.0's, which must fail.
+
+/** Where the built game is. */
+const DIST = process.env.DERBY_DIST ?? path.join(__dirname, "../../target/e2e-dist");
+/** Trunk's hashed names: `derby-<hash>.js`, `derby-<hash>_bg.wasm`, `initializer-<hash>.js`. */
+const HASHED = /-([0-9a-f]{16})(?=(?:_bg)?\.(?:js|wasm)\b)/g;
+const TYPES = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json",
+  ".png": "image/png",
+  ".wav": "audio/wav",
+  ".ttf": "font/ttf",
+};
+
+/** A hashed name as the newer build has it. */
+const renamed = (name) => name.replace(HASHED, (_, hash) => `-${[...hash].reverse().join("")}`);
+
+/**
+ * Serves `DIST` as GitHub Pages does (cached for ten minutes) and lists every path asked for. Build 2
+ * is a newer deploy: the same files under new hashed names, the old names gone, and its own cache name
+ * stamped in the offline worker, as the deploy workflow stamps each release's.
+ */
+async function startGameServer() {
+  const http = require("http");
+  const fs = require("fs");
+  const state = { up: true, build: 1, asked: [] };
+  const server = http.createServer((request, response) => {
+    if (!state.up) return request.socket.destroy();
+    let name = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+    if (name.endsWith("/")) name += "index.html";
+    state.asked.push(name);
+    // Renaming twice gives the name back: a new name is the old file, and an old name is not found.
+    const file = state.build === 2 ? renamed(name) : name;
+    const full = path.join(DIST, file);
+    if (!full.startsWith(DIST) || !fs.existsSync(full) || fs.statSync(full).isDirectory()) {
+      response.writeHead(404);
+      return response.end();
+    }
+    let body = fs.readFileSync(full);
+    if (file.endsWith("index.html") && state.build === 2) {
+      body = renamed(body.toString());
+    }
+    if (file.endsWith("service-worker.js")) {
+      body = body.toString().replace(/const CACHE_VERSION = "[^"]*";/, `const CACHE_VERSION = "build${state.build}";`);
+    }
+    response.writeHead(200, {
+      "content-type": TYPES[path.extname(file)] ?? "application/octet-stream",
+      "cache-control": "max-age=600",
+    });
+    response.end(body);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  state.url = `http://127.0.0.1:${server.address().port}/`;
+  state.close = () => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  };
+  return state;
+}
+
+/** The offline copies the page's browser holds: cache name to the paths in it. */
+function offlineCopies(page) {
+  return page.evaluate(async () => {
+    const copies = {};
+    for (const name of await caches.keys()) {
+      const requests = await (await caches.open(name)).keys();
+      copies[name] = requests.map((request) => new URL(request.url).pathname);
+    }
+    return copies;
+  });
+}
+
+/** The `.wasm` the page runs, by the name it was asked for. */
+function wasmInUse(page) {
+  return page.evaluate(() =>
+    performance
+      .getEntriesByType("resource")
+      .map((entry) => new URL(entry.name).pathname)
+      .filter((name) => name.endsWith(".wasm")),
+  );
+}
+
+/** Opens the game (whichever loading screen it has), checks the title is up, and starts a round. */
+async function openAndStart(page) {
+  await page.goto("/");
+  await expect(page.locator("canvas")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator("#loading")).toBeHidden({ timeout: 60_000 });
+  await waitForSettledCanvas(page);
+  expect(await findPrimaryButton(page), "the title's Start button").not.toBeNull();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => findPrimaryButton(page), "the round starts").toBeNull();
+}
+
+test("a first visit downloads the game once, it then plays offline, and a newer build replaces it", async ({
+  playwright,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  test.setTimeout(FULL_ROUND);
+  const server = await startGameServer();
+  // No `page` from fixtures.js, so this is the only browser open (playwright.config.js).
+  const options = testInfo.project.use;
+  const browser = await playwright.chromium.launchPersistentContext(testInfo.outputPath("profile"), {
+    ...options.launchOptions,
+    baseURL: server.url,
+    viewport: options.viewport,
+    serviceWorkers: "allow",
+  });
+  try {
+    const page = browser.pages()[0] ?? (await browser.newPage());
+    const problems = watchProblems(page);
+    const wasmAsked = () => server.asked.filter((name) => name.endsWith(".wasm"));
+    /** Waits until the offline copy is one cache, of `build`, holding `wasm`. */
+    const copied = async (build, wasm) => {
+      await expect
+        .poll(async () => Object.keys(await offlineCopies(page)), { timeout: 60_000, message: "the offline copy" })
+        .toEqual([`derby-build${build}`]);
+      await expect.poll(async () => (await offlineCopies(page))[`derby-build${build}`]).toContain(wasm);
+    };
+
+    // First visit.
+    await openAndStart(page);
+    const [firstWasm] = await wasmInUse(page);
+    await copied(1, firstWasm);
+    expect(wasmAsked(), "a first visit asks for the game once").toEqual([firstWasm]);
+
+    // Offline.
+    server.up = false;
+    await openAndStart(page);
+    expect(await wasmInUse(page)).toEqual([firstWasm]);
+
+    // A newer build. The browser may show the page it has for ten minutes, as from GitHub Pages, but
+    // the offline worker is checked on every visit: it fetches the newer build and drops the old one.
+    server.up = true;
+    server.build = 2;
+    server.asked = [];
+    await openAndStart(page);
+    const secondWasm = renamed(firstWasm);
+    await copied(2, secondWasm);
+    expect((await offlineCopies(page))["derby-build2"]).not.toContain(firstWasm);
+    expect(wasmAsked(), "an update asks for the game once").toEqual([secondWasm]);
+
+    // Offline again: the newer build is played.
+    server.up = false;
+    await openAndStart(page);
+    expect(await wasmInUse(page)).toEqual([secondWasm]);
+    expect(problems).toEqual([]);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
 });
