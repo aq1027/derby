@@ -240,7 +240,9 @@ side, and each pitch from behind the plate. Turn it off: the follow camera is ba
 - **SC-006a**: In the test browser without the graphics card, the longest pause around the first hit is no more than 50 milliseconds
   longer than around the second (about 310 longer today). The same holds for the first change of camera view (about 320 longer today).
 - **SC-007**: On the owner's PC, the time from opening the game to a title that responds is at most a quarter of a second longer
-  than today, with graphics data saved or not. Met 2026-12-17: 0.20 and 0.21 seconds longer (research R8).
+  than today, with graphics data saved or not. Met 2026-12-17: 0.20 and 0.21 seconds longer (research R8), in Chrome. Accepted
+  exception, the owner's decision of 2026-12-17: in Firefox, which keeps no graphics programs between visits, every visit takes
+  16.0 s against v0.3.0's 8.4 s, and the 7.8 s freeze v0.3.0 had at the first camera change is gone (tasks.md T035).
 - **SC-008**: With the side view chosen, every hit of a sample covering all hit types and directions is in view from contact
   until it ends, and the camera is behind the plate before every windup.
 - **SC-009**: Every Settings row and button fits on every screen size spec 009 checked, in every theme and interface size.
