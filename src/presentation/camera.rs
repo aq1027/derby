@@ -6,10 +6,12 @@ use crate::app::{
     BallPresentation, ContactKind, FigureCues, GameRulesSet, HitFlightCue, Outcome,
     PresentationSnapshot, RuleClock,
 };
+use crate::game::pitching::Hand;
 use crate::platform::persistence::{
     CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
 use crate::presentation::animation::ball_scene_position;
+use crate::presentation::figures::reflected;
 use crate::presentation::plate_view::{
     PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
 };
@@ -41,6 +43,7 @@ impl Plugin for GameplayCameraPlugin {
         app.init_resource::<SystemMotionPreference>();
         app.init_resource::<RuleClock>();
         app.init_resource::<FigureCues>();
+        app.init_resource::<PresentationSnapshot>();
         app.add_systems(Startup, spawn_gameplay_camera);
         app.add_systems(
             Update,
@@ -78,6 +81,7 @@ fn update_gameplay_camera(
     ball: Res<BallPresentation>,
     clock: Res<RuleClock>,
     cues: Res<FigureCues>,
+    snapshot: Option<Res<PresentationSnapshot>>,
     hit: Option<Res<HitFlightCue>>,
     mut shake: ResMut<CameraShake>,
     mut camera_query: Query<(&mut Transform, &mut Projection, &Camera), With<GameplayCamera>>,
@@ -106,7 +110,14 @@ fn update_gameplay_camera(
         reduced_motion: settings.effective_reduced_motion(system_preference.prefers_reduced_motion),
         height: settings.camera_height,
     };
-    let view = gameplay_view(settings.camera_view, *ball, plate, aspect, shake_offset);
+    let view = gameplay_view_for(
+        settings.camera_view,
+        *ball,
+        plate,
+        aspect,
+        shake_offset,
+        snapshot.map_or(Hand::Right, |snapshot| snapshot.match_up.batter),
+    );
     if *transform != view.transform {
         *transform = view.transform;
     }
@@ -148,10 +159,8 @@ struct GameplayView {
     plate_pose: Option<PlateViewPose>,
 }
 
-/// Picks the chosen view's pose (spec 005 research R1). The side view is exactly as in spec 004:
-/// its fixed pose, its tracking pan, and the shake offset in world axes. The plate view takes its
-/// shot from `plate` (the pitch shot, the follow, the return, or the reduced-motion still) and
-/// applies the shake along its own right and up axes, scaled by `PLATE_VIEW_SHAKE_SCALE` (R8).
+/// A right-handed batter's view; see `gameplay_view_for`.
+#[cfg(test)]
 fn gameplay_view(
     view: CameraView,
     ball: BallPresentation,
@@ -159,10 +168,28 @@ fn gameplay_view(
     aspect: f32,
     shake_offset: Vec3,
 ) -> GameplayView {
+    gameplay_view_for(view, ball, plate, aspect, shake_offset, Hand::Right)
+}
+
+/// Picks the chosen view's pose (spec 005 research R1). The side view is exactly as in spec 004:
+/// its fixed pose, its tracking pan, and the shake offset in world axes, all mirrored for a
+/// left-handed `batter` so it faces the batter's front (spec 011 research R3). The plate view takes
+/// its shot from `plate` (the pitch shot, the follow, the return, or the reduced-motion still) and
+/// applies the shake along its own right and up axes, scaled by `PLATE_VIEW_SHAKE_SCALE` (R8); it is
+/// on the pitch line, the same for either hand.
+fn gameplay_view_for(
+    view: CameraView,
+    ball: BallPresentation,
+    plate: PlateViewInputs,
+    aspect: f32,
+    shake_offset: Vec3,
+    batter: Hand,
+) -> GameplayView {
     match view {
         CameraView::Side => {
-            let mut transform = gameplay_camera_transform();
-            transform.translation += camera_tracking_offset(ball) + shake_offset;
+            let mut transform = side_view_transform(batter);
+            transform.translation +=
+                camera_tracking_offset_for(ball, batter) + batter.point(shake_offset);
             GameplayView {
                 transform,
                 plate_pose: None,
@@ -182,13 +209,19 @@ fn gameplay_view(
     }
 }
 
+#[cfg(test)]
 fn camera_tracking_offset(ball: BallPresentation) -> Vec3 {
+    camera_tracking_offset_for(ball, Hand::Right)
+}
+
+/// How far the side view pans to keep a hit in view, from its spot for `batter`.
+fn camera_tracking_offset_for(ball: BallPresentation, batter: Hand) -> Vec3 {
     if !matches!(ball, BallPresentation::Flight { .. }) {
         return Vec3::ZERO;
     }
 
-    let rotation = gameplay_camera_transform().rotation;
-    let position = rotation.inverse() * (ball_scene_position(ball) - CAMERA_LOOK_AT);
+    let rotation = side_view_transform(batter).rotation;
+    let position = rotation.inverse() * (ball_scene_position(ball) - batter.point(CAMERA_LOOK_AT));
     // Let contact play out in the infield before panning to keep the hit below the HUD. The
     // lower limit leaves room for the landing marker, which sits on the grass below the ball.
     let framed_position = position.truncate().clamp(
@@ -212,6 +245,15 @@ pub fn camera_shake_offset(remaining: f32, intensity: f32, disabled: bool) -> Ve
 
 pub fn gameplay_camera_transform() -> Transform {
     Transform::from_translation(CAMERA_POSITION).looking_at(CAMERA_LOOK_AT, Vec3::Y)
+}
+
+/// The side view's resting pose for `batter`: today's on the first-base side for a right-hander,
+/// its reflection on the third-base side for a left-hander, so it always faces the batter's front.
+pub fn side_view_transform(batter: Hand) -> Transform {
+    match batter {
+        Hand::Right => gameplay_camera_transform(),
+        Hand::Left => reflected(gameplay_camera_transform()),
+    }
 }
 
 /// A view with no ball in play, to draw it once while loading (`prepare.rs`).
@@ -1155,5 +1197,160 @@ mod tests {
                 assert!(moved < 1e-3, "{camera_view:?}: moved {moved}");
             }
         }
+    }
+
+    // --- Spec 011 T008: the views for a left-handed batter (contracts/mirror-figures.md) ---
+
+    use super::gameplay_view_for;
+    use crate::game::pitching::{Hand, mirror_point};
+    use crate::presentation::figures::{FigurePose, Joint, batter_stance};
+
+    #[test]
+    fn the_side_view_faces_the_batters_front_for_both_hands() {
+        let side = |hand| {
+            let ball = BallPresentation::Waiting;
+            let inputs = PlateViewInputs::default();
+            gameplay_view_for(
+                CameraView::Side,
+                ball,
+                inputs,
+                REFERENCE_ASPECT,
+                Vec3::ZERO,
+                hand,
+            )
+            .transform
+        };
+        assert_eq!(side(Hand::Right), gameplay_camera_transform(), "today's");
+        let (right, left) = (side(Hand::Right), side(Hand::Left));
+        assert_eq!(
+            left.translation,
+            mirror_point(right.translation),
+            "the mirror of its spot"
+        );
+        assert!(left.forward().distance(mirror_point(*right.forward())) < 1e-5);
+        assert!(left.up().y > 0.5, "upright");
+        let mut facing = Vec::new();
+        for (hand, camera) in [(Hand::Right, right), (Hand::Left, left)] {
+            let batter = FigurePose {
+                anchor: FigureKind::Batter.anchor(),
+                pose: batter_stance(),
+                hand,
+            };
+            let spine = batter.joints()[Joint::Spine.index()];
+            let chest = spine.rotation * Vec3::Z;
+            let toward_camera = (camera.translation - spine.translation).normalize();
+            let seen = chest.dot(toward_camera);
+            assert!(
+                seen > 0.3,
+                "{hand:?}: the chest is turned {seen} toward the camera"
+            );
+            facing.push(seen);
+        }
+        assert!((facing[0] - facing[1]).abs() < 1e-4, "{facing:?}");
+    }
+
+    #[test]
+    fn the_side_view_follows_a_hit_as_the_mirror_for_a_left_handed_batter() {
+        let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
+        let path = simulate_flight(&hit.launch()).unwrap().path;
+        for &point in &path {
+            let offset_feet = point - CONTACT_ORIGIN_FEET;
+            let ball = |offset_feet| BallPresentation::Flight {
+                offset_feet,
+                spin: Quat::IDENTITY,
+            };
+            let view = |ball, hand| {
+                let inputs = PlateViewInputs::default();
+                let shake = Vec3::new(0.1, -0.05, 0.0);
+                gameplay_view_for(
+                    CameraView::Side,
+                    ball,
+                    inputs,
+                    REFERENCE_ASPECT,
+                    shake,
+                    hand,
+                )
+                .transform
+            };
+            let right = view(ball(offset_feet), Hand::Right);
+            let left = view(ball(mirror_point(offset_feet)), Hand::Left);
+            assert!(
+                left.translation.distance(mirror_point(right.translation)) < 1e-3,
+                "{offset_feet}: {} vs {}",
+                left.translation,
+                right.translation
+            );
+        }
+    }
+
+    #[test]
+    fn the_plate_follow_and_still_views_are_the_same_for_both_hands() {
+        for height in CameraHeight::ALL {
+            for reduced_motion in [false, true] {
+                for step in [0, 150, 222, 400] {
+                    let inputs = PlateViewInputs {
+                        step,
+                        meet_step: Some(222),
+                        reduced_motion,
+                        height,
+                        ..PlateViewInputs::default()
+                    };
+                    let view = |hand| {
+                        let ball = BallPresentation::Waiting;
+                        let shake = Vec3::new(0.2, 0.1, 0.0);
+                        gameplay_view_for(
+                            CameraView::Plate,
+                            ball,
+                            inputs,
+                            REFERENCE_ASPECT,
+                            shake,
+                            hand,
+                        )
+                    };
+                    assert_eq!(view(Hand::Left), view(Hand::Right), "{height:?} {step}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_drawn_side_view_takes_the_rounds_batter() {
+        use crate::app::{AssetsReady, build_app};
+        use crate::game::{PauseRequested, ReturnToTitle, StartRound};
+        let mut app = build_app();
+        app.add_plugins(super::GameplayCameraPlugin);
+        app.insert_resource(PlayerSettings {
+            camera_view: CameraView::Side,
+            camera_shake: false,
+            batter_hand: Hand::Left,
+            ..PlayerSettings::default()
+        });
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        let x = |app: &mut App| drawn_camera(app).0.translation.x;
+        assert_eq!(
+            x(&mut app),
+            -CAMERA_POSITION.x,
+            "the title shows the batter to come"
+        );
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_eq!(
+            x(&mut app),
+            -CAMERA_POSITION.x,
+            "a left-handed batter's round"
+        );
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().resource_mut::<PlayerSettings>().batter_hand = Hand::Right;
+        app.update();
+        assert_eq!(
+            x(&mut app),
+            -CAMERA_POSITION.x,
+            "the round keeps its batter"
+        );
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        assert_eq!(x(&mut app), CAMERA_POSITION.x, "the next round's batter");
     }
 }

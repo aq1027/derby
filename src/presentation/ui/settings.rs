@@ -13,7 +13,7 @@ use super::input_map::UiAction;
 use super::roles::{FaceRole, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
 use super::screens::{action_row, menu_frame};
 use super::widgets::{self, SettingValue};
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, UiSize};
 use crate::presentation::theme::{TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
 
@@ -35,6 +35,8 @@ pub enum SettingRow {
     Camera,
     /// How fast a hit is shown flying (spec 010).
     BallFlight,
+    /// The batter's hand, from the next round (spec 011).
+    Batter,
     CameraShake,
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
@@ -46,13 +48,14 @@ pub enum SettingRow {
 
 impl SettingRow {
     /// The panel's rows, in focus order.
-    pub const ALL: [SettingRow; 9] = [
+    pub const ALL: [SettingRow; 10] = [
         SettingRow::Theme,
         SettingRow::Volume,
         SettingRow::InterfaceSize,
         SettingRow::ReducedMotion,
         SettingRow::Camera,
         SettingRow::BallFlight,
+        SettingRow::Batter,
         SettingRow::CameraShake,
         SettingRow::TimingMeter,
         SettingRow::TouchZones,
@@ -101,6 +104,7 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         SettingRow::ReducedMotion => settings.step_reduced_motion(direction),
         SettingRow::Camera => settings.step_camera(direction),
         SettingRow::BallFlight => settings.ball_flight = settings.ball_flight.stepped(direction),
+        SettingRow::Batter => settings.batter_hand = settings.batter_hand.stepped(direction),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -118,6 +122,7 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::ReducedMotion
         | SettingRow::Camera
         | SettingRow::BallFlight
+        | SettingRow::Batter
         | SettingRow::TouchZones
         | SettingRow::Difficulty => {}
     }
@@ -132,6 +137,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::ReducedMotion => "Reduced motion",
         SettingRow::Camera => "Camera",
         SettingRow::BallFlight => "Ball flight",
+        SettingRow::Batter => "Batter",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
@@ -165,6 +171,7 @@ pub fn row_value(
         },
         SettingRow::Camera => settings.camera_name().to_owned(),
         SettingRow::BallFlight => settings.ball_flight.display_name().to_owned(),
+        SettingRow::Batter => settings.batter_hand.name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -656,7 +663,8 @@ pub fn apply_compact_settings(
 const TOP_LINE_PX: f32 = 50.0;
 /// How far the buttons sit from the panel's corner there.
 const CORNER_PX: f32 = 4.0;
-/// Below this window height the rows sit closer together, so nine fit the smallest desktop window.
+/// Below this window height the rows sit closer together, so nine fit the smallest desktop window;
+/// at the Large size closer still, so the handedness rows fit too (spec 011 research R5).
 const CLOSE_ROWS_BELOW_HEIGHT: f32 = 600.0;
 
 type FrameQuery<'w, 's> = Query<'w, 's, (&'static mut Node, Option<&'static mut SpacingRole>)>;
@@ -665,9 +673,11 @@ type FrameQuery<'w, 's> = Query<'w, 's, (&'static mut Node, Option<&'static mut 
 /// share the heading's line, and the volume bar goes (spec 010 research R10). Every arrangement is
 /// written out both ways, since a window can be resized. All sizes are logical pixels, so they are
 /// divided by the scale that `Val::Px` is multiplied by.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_compact_settings_frame(
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
+    settings: Option<Res<PlayerSettings>>,
     actions: Query<(Entity, &ChildOf), With<SettingsActions>>,
     grids: Query<Entity, With<SettingsGrid>>,
     bars: Query<Entity, With<VolumeBar>>,
@@ -720,10 +730,11 @@ pub fn apply_compact_settings_frame(
             node.right = Val::Auto;
         }
     });
-    let rows = if window.height() < CLOSE_ROWS_BELOW_HEIGHT {
-        SpaceSize::Sm
-    } else {
-        SpaceSize::Md
+    let large = settings.is_some_and(|settings| settings.ui_size == UiSize::Large);
+    let rows = match (window.height() < CLOSE_ROWS_BELOW_HEIGHT, large) {
+        (true, true) => SpaceSize::Xs,
+        (true, false) => SpaceSize::Sm,
+        (false, _) => SpaceSize::Md,
     };
     if let Ok(grid) = grids.single() {
         arrange(grid, SpacingRole::gap(rows), &|_| {});
@@ -1033,6 +1044,7 @@ mod tests {
                 SettingRow::ReducedMotion,
                 SettingRow::Camera,
                 SettingRow::BallFlight,
+                SettingRow::Batter,
                 SettingRow::CameraShake,
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
@@ -1242,7 +1254,7 @@ mod tests {
         app.update();
         assert!(app.world().resource::<SettingsOverlay>().open);
 
-        // Spec 005's Settings focus order and spec 010's Ball flight, written out so a new stop fails this guard.
+        // Spec 005's Settings focus order, spec 010's Ball flight and spec 011's Batter, written out so a new stop fails this guard.
         let expected = [
             UiAction::StepSetting(SettingRow::Theme, Step::Next),
             UiAction::StepSetting(SettingRow::Volume, Step::Next),
@@ -1250,6 +1262,7 @@ mod tests {
             UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
             UiAction::StepSetting(SettingRow::Camera, Step::Next),
             UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
+            UiAction::StepSetting(SettingRow::Batter, Step::Next),
             UiAction::ToggleSetting(SettingRow::CameraShake),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::CloseSettings,
@@ -1353,6 +1366,7 @@ mod tests {
             UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
             UiAction::StepSetting(SettingRow::Camera, Step::Next),
             UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
+            UiAction::StepSetting(SettingRow::Batter, Step::Next),
             UiAction::ToggleSetting(SettingRow::CameraShake),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::StepSetting(SettingRow::TouchZones, Step::Next),
@@ -1670,6 +1684,73 @@ mod tests {
         assert_eq!(step(Step::Previous), "Ball flight: Turbo");
         settings.restore_defaults();
         assert_eq!(settings, PlayerSettings::default());
+    }
+
+    // --- Spec 011 T012: the Batter row ---
+
+    use crate::game::pitching::Hand;
+
+    #[test]
+    fn the_batter_row_steps_both_ways_and_restore_defaults_puts_it_back() {
+        assert!(SettingRow::Batter.is_stepper());
+        assert_eq!(
+            row_text(SettingRow::Batter, &PlayerSettings::default(), false),
+            "Batter: Right"
+        );
+        for first in [Step::Next, Step::Previous] {
+            let mut settings = PlayerSettings::default();
+            let mut step = |step| {
+                apply_step(&mut settings, SettingRow::Batter, step, false);
+                row_text(SettingRow::Batter, &settings, false)
+            };
+            assert_eq!(step(first), "Batter: Left", "{first:?}");
+            assert_eq!(step(first), "Batter: Right", "{first:?}: two values wrap");
+            assert_eq!(step(first), "Batter: Left", "{first:?}");
+            let mut toggled = settings;
+            apply_toggle(&mut toggled, SettingRow::Batter);
+            assert_eq!(toggled, settings, "a stepper, not a toggle");
+            settings.restore_defaults();
+            assert_eq!(settings.batter_hand, Hand::Right);
+        }
+    }
+
+    #[test]
+    fn the_batter_row_changes_by_key_and_by_its_arrows_and_saves_at_once() {
+        // By its arrows: a click and a tap both send the row's step.
+        for mut app in [desktop_ui_app(1280, 720), touch_ui_app(1280, 720)] {
+            open_settings(&mut app);
+            act(
+                &mut app,
+                UiAction::StepSetting(SettingRow::Batter, Step::Previous),
+            );
+            assert_eq!(
+                app.world().resource::<PlayerSettings>().batter_hand,
+                Hand::Left,
+                "changed (and so saved) on the same frame"
+            );
+            assert!(shown_texts(&mut app).iter().any(|text| text == "Left"));
+            act(&mut app, UiAction::RestoreDefaults);
+            assert_eq!(
+                app.world().resource::<PlayerSettings>().batter_hand,
+                Hand::Right
+            );
+        }
+        // By key: Tab to the row, then Right and Left.
+        let mut app = desktop_ui_app(1280, 720);
+        open_settings(&mut app);
+        while focused_action(&mut app) != UiAction::StepSetting(SettingRow::Batter, Step::Next) {
+            press(&mut app, KeyCode::Tab);
+        }
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().batter_hand,
+            Hand::Left
+        );
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().batter_hand,
+            Hand::Right
+        );
     }
 
     #[test]

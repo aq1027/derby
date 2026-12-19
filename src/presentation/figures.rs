@@ -9,6 +9,10 @@
 //! can be unit tested without rendering. Nothing here changes a rule result.
 //!
 //! Figure-local frame: +Y up, +Z the way the figure faces, +X its left side.
+//!
+//! Every figure is posed in right-handed terms. A left-handed one is drawn as its reflection across
+//! the pitch line: its anchor and each joint's transform reflected, with the same meshes (spec 011
+//! research R2).
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -24,7 +28,7 @@ use crate::app::{
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::{LoadParts, LoadState};
 use crate::game::pitch::Pitch;
-use crate::game::pitching::Difficulty;
+use crate::game::pitching::{Difficulty, Hand, MatchUp, mirror_point};
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
 use crate::presentation::input::LoadControl;
@@ -243,7 +247,10 @@ const _: () = assert!(
 /// The batter's feet: in the +X box, the spine level with the ideal contact point.
 pub const BATTER_ANCHOR: Vec3 =
     Vec3::new(BATTER_SPINE_OFF_PITCH_LINE, 0.13, PITCH_CONTACT_POSITION.z);
-const _: () = assert!(BATTER_ANCHOR.x > 0.0, "the batter is right-handed (+X box)");
+const _: () = assert!(
+    BATTER_ANCHOR.x > 0.0,
+    "the batter is posed in right-handed terms (+X box); a left-hander is drawn reflected"
+);
 
 // --- Joints and poses (data-model.md `Joint`, `Pose`) ---
 
@@ -1834,11 +1841,50 @@ pub(crate) fn batter_part_corners(pose: &Pose) -> Vec<[Vec3; 8]> {
         .collect()
 }
 
-/// A figure's anchor and pose for the current frame.
+/// A transform reflected across the pitch line, x = 0: the translation mirrored, and the rotation
+/// turned the other way, so it stays a proper rotation (spec 011 data-model.md `Figure poses`).
+pub fn reflected(transform: Transform) -> Transform {
+    let rotation = transform.rotation;
+    Transform {
+        translation: mirror_point(transform.translation),
+        rotation: Quat::from_xyzw(rotation.x, -rotation.y, -rotation.z, rotation.w),
+        scale: transform.scale,
+    }
+}
+
+/// A figure's anchor and pose for the current frame, in right-handed terms, and the hand it is
+/// drawn with: a left-handed figure is their reflection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FigurePose {
     pub anchor: Transform,
     pub pose: Pose,
+    pub hand: Hand,
+}
+
+impl FigurePose {
+    fn reflected_for_hand(&self, transform: Transform) -> Transform {
+        match self.hand {
+            Hand::Right => transform,
+            Hand::Left => reflected(transform),
+        }
+    }
+
+    /// Where the figure stands and which way it faces, as drawn.
+    pub fn drawn_anchor(&self) -> Transform {
+        self.reflected_for_hand(self.anchor)
+    }
+
+    /// `joint`'s transform in its parent's frame, as drawn.
+    pub fn drawn_local(&self, joint: Joint) -> Transform {
+        let local = Transform::from_translation(local_translation(joint, &self.pose))
+            .with_rotation(self.pose.rotation(joint));
+        self.reflected_for_hand(local)
+    }
+
+    /// Every joint in the world, as drawn: a reflected chain is the reflection of the chain.
+    pub fn joints(&self) -> [Transform; Joint::COUNT] {
+        forward_kinematics(self.anchor, &self.pose).map(|joint| self.reflected_for_hand(joint))
+    }
 }
 
 /// The batter's current swing (data-model.md `BatterState` Swing and Finish).
@@ -1852,21 +1898,31 @@ pub struct BatterSwing {
     pub since_press: u64,
     /// Rule steps since the bat met the ball; the contact pose holds until then.
     pub since: u64,
+    /// The batter's hand; `contact` is in right-handed terms.
+    pub hand: Hand,
 }
 
 impl BatterSwing {
-    /// The swing for a published cue at rule step `step`.
+    /// A right-handed batter's swing for a published cue at rule step `step`.
     pub fn new(cue: ContactCue, step: u64) -> Self {
+        Self::for_hand(cue, step, Hand::Right)
+    }
+
+    /// `hand`'s swing for a published cue at rule step `step`: the ball it meets is taken into
+    /// right-handed terms, where the swing is posed.
+    pub fn for_hand(cue: ContactCue, step: u64, hand: Hand) -> Self {
+        let point = hand.point(cue.point);
         let contact = match cue.kind {
-            ContactKind::Contact => batter_contact_pose(cue.point),
+            ContactKind::Contact => batter_contact_pose(point),
             ContactKind::Miss => batter_miss_pose(),
-            ContactKind::MissedChase => batter_chase_pose(cue.point),
+            ContactKind::MissedChase => batter_chase_pose(point),
         };
         Self {
             cue,
             contact,
             since_press: step.saturating_sub(cue.step),
             since: step.saturating_sub(cue.meet_step),
+            hand,
         }
     }
 
@@ -1893,6 +1949,7 @@ impl Default for FigurePoses {
         let figures = FigureKind::ALL.map(|kind| FigurePose {
             anchor: kind.anchor(),
             pose: kind.starting_pose(),
+            hand: Hand::Right,
         });
         let pitcher = figures[FigureKind::Pitcher.index()];
         let catcher = figures[FigureKind::Catcher.index()];
@@ -1918,6 +1975,8 @@ pub struct FigureInputs {
     pub hit_landing: Option<Vec3>,
     /// Reduced motion is in effect: no idle bob and no reactions (FR-014).
     pub reduced_motion: bool,
+    /// The round's batter and pitcher (spec 011).
+    pub match_up: MatchUp,
 }
 
 /// Every figure's pose for this frame: a pure function of the cues, the inputs, and the swing
@@ -1939,13 +1998,14 @@ pub fn pose_figures(
     // An accepted swing shows from the first frame drawn after the press: the rules resolve it
     // earlier in the same frame and publish the cue (FR-009). It holds until the cue clears at
     // the next pre-pitch pause.
+    let batter_hand = inputs.match_up.batter;
     next.swing = cues.contact.map(|cue| match previous.swing {
-        Some(swing) if swing.cue == cue => BatterSwing {
+        Some(swing) if swing.cue == cue && swing.hand == batter_hand => BatterSwing {
             since_press: step.saturating_sub(cue.step),
             since: step.saturating_sub(cue.meet_step),
             ..swing
         },
-        _ => BatterSwing::new(cue, step),
+        _ => BatterSwing::for_hand(cue, step, batter_hand),
     });
     // Reactions start when the bat meets a hit ball: where it comes down, and steps since.
     let reaction = inputs
@@ -1970,10 +2030,15 @@ pub fn pose_figures(
         anchor = turned_toward(anchor, &pose, landing, MAX_REACTION_TURN, react_share(0.0));
     }
     next.pitcher_ball = pitcher_ball_position(anchor, &pose, pause);
-    next.figures[FigureKind::Pitcher.index()] = FigurePose { anchor, pose };
+    next.figures[FigureKind::Pitcher.index()] = FigurePose {
+        anchor,
+        pose,
+        hand: Hand::Right,
+    };
 
     let load_parts = inputs.difficulty.load_parts();
     // The batter: the stance and the load, or the swing; watches a hit after the follow-through.
+    // Posed in right-handed terms, so the hit it watches is taken into them.
     let anchor = FigureKind::Batter.anchor();
     let pose = match next.swing {
         Some(swing) => {
@@ -1983,6 +2048,7 @@ pub fn pose_figures(
             if lively && finished >= 0.0 {
                 pose = bobbed(pose, idle_bob(finished));
                 if let Some((landing, _)) = reaction {
+                    let landing = batter_hand.point(landing);
                     watch_ball(&mut pose, anchor, landing, react_share(finish));
                 }
             }
@@ -1993,7 +2059,11 @@ pub fn pose_figures(
         }
         None => batter_pose(inputs.load, load_parts),
     };
-    next.figures[FigureKind::Batter.index()] = FigurePose { anchor, pose };
+    next.figures[FigureKind::Batter.index()] = FigurePose {
+        anchor,
+        pose,
+        hand: batter_hand,
+    };
 
     // The catcher: crouched with the glove in the middle until the ball is past the plate, then
     // moving it to the catch; rises and turns to watch a hit.
@@ -2012,7 +2082,12 @@ pub fn pose_figures(
         anchor = turned_toward(anchor, &pose, landing, MAX_REACTION_TURN, rise);
     }
     next.catcher_ball = mitt_pocket(&forward_kinematics(anchor, &pose));
-    next.figures[FigureKind::Catcher.index()] = FigurePose { anchor, pose };
+    // Always from the ball where it really is: its mitt reaches for the real pitch.
+    next.figures[FigureKind::Catcher.index()] = FigurePose {
+        anchor,
+        pose,
+        hand: Hand::Right,
+    };
 
     next
 }
@@ -2295,6 +2370,7 @@ fn update_figure_poses(
         difficulty: snapshot.difficulty,
         hit_landing: hit_landing(&cues, &snapshot),
         reduced_motion: settings.effective_reduced_motion(system_motion.prefers_reduced_motion),
+        match_up: snapshot.match_up,
     };
     let next = pose_figures(&poses, &cues, &inputs);
     poses.set_if_neq(next);
@@ -2322,13 +2398,10 @@ fn apply_figure_poses(
         return;
     }
     for (figure, mut transform) in &mut figures {
-        transform.set_if_neq(poses.get(figure.0).anchor);
+        transform.set_if_neq(poses.get(figure.0).drawn_anchor());
     }
     for (joint, mut transform) in &mut joints {
-        let pose = &poses.get(joint.figure).pose;
-        let posed = Transform::from_translation(local_translation(joint.joint, pose))
-            .with_rotation(pose.rotation(joint.joint));
-        transform.set_if_neq(posed);
+        transform.set_if_neq(poses.get(joint.figure).drawn_local(joint.joint));
     }
 }
 
@@ -2359,15 +2432,20 @@ fn show_catcher_for_view(
 /// swing.
 fn update_swing_streak(
     poses: Res<FigurePoses>,
-    mut built_for: Local<Option<ContactCue>>,
+    mut built_for: Local<Option<(ContactCue, Hand)>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut streaks: Query<
-        (&Mesh3d, &MeshMaterial3d<StandardMaterial>, &mut Visibility),
+        (
+            &Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+            &mut Transform,
+        ),
         With<SwingStreak>,
     >,
 ) {
-    let Ok((mesh, material, mut visibility)) = streaks.single_mut() else {
+    let Ok((mesh, material, mut visibility, mut transform)) = streaks.single_mut() else {
         return;
     };
     let Some(swing) = poses
@@ -2377,11 +2455,19 @@ fn update_swing_streak(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    if *built_for != Some(swing.cue) {
-        *built_for = Some(swing.cue);
+    if *built_for != Some((swing.cue, swing.hand)) {
+        *built_for = Some((swing.cue, swing.hand));
+        // Figure-local, so a left-hander's is reflected with the batter's anchor.
+        let mut streak = swing_streak(&swing.contact);
+        if swing.hand == Hand::Left {
+            for pair in &mut streak {
+                *pair = pair.map(mirror_point);
+            }
+        }
         // The handle is live (the streak holds it), so the insert cannot fail.
-        let _ = meshes.insert(mesh.id(), strip_mesh(&swing_streak(&swing.contact)));
+        let _ = meshes.insert(mesh.id(), strip_mesh(&streak));
     }
+    transform.set_if_neq(poses.get(FigureKind::Batter).drawn_anchor());
     let alpha = streak_alpha(swing.since_press);
     if let Some(current) = materials.get(&material.0)
         && current.base_color.alpha() != alpha
@@ -3928,6 +4014,7 @@ mod tests {
             difficulty: Difficulty::Starter,
             hit_landing,
             reduced_motion: true,
+            ..default()
         };
         let lively = |inputs: FigureInputs| FigureInputs {
             reduced_motion: false,
@@ -4083,5 +4170,525 @@ mod tests {
         assert_eq!(shown(&mut app), all(true), "drawn at once in the side view");
         app.world_mut().resource_mut::<PlayerSettings>().camera_view = CameraView::Plate;
         assert_eq!(shown(&mut app), all(false), "hidden at once again");
+    }
+
+    // --- Spec 011 T007: the left-handed batter (contracts/mirror-figures.md) ---
+
+    use crate::game::pitching::{Hand, MatchUp, mirror_point};
+
+    /// The batter's joints in the world for `hand`, posed in right-handed terms.
+    fn batter_joints(hand: Hand, pose: &Pose) -> [Transform; Joint::COUNT] {
+        FigurePose {
+            anchor: FigureKind::Batter.anchor(),
+            pose: *pose,
+            hand,
+        }
+        .joints()
+    }
+
+    /// Whether `left` is `right` reflected across the pitch line.
+    fn assert_reflected(left: Transform, right: Transform, context: &str) {
+        let mirror = reflected(right);
+        assert!(
+            near(left.translation, mirror.translation, 1e-4),
+            "{context}: at {} not {}",
+            left.translation,
+            mirror.translation
+        );
+        assert_same_turn(left.rotation, mirror.rotation, context);
+    }
+
+    /// Whether two rotations turn each axis to within 1e-4 of the same place. Not `angle_between`,
+    /// whose `acos` of a dot product near 1 reads float noise as a thousandth of a radian.
+    fn assert_same_turn(a: Quat, b: Quat, context: &str) {
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let apart = (a * axis).distance(b * axis);
+            assert!(apart < 1e-4, "{context}: {axis} turned {apart} apart");
+        }
+    }
+
+    /// A left-handed batter against Starter's pitches and every type in Hard over the zone, each
+    /// the mirror of `strikes()`, from a right-handed pitcher.
+    fn strikes_to_a_lefty() -> impl Iterator<Item = Pitch> {
+        let match_up = MatchUp {
+            batter: Hand::Left,
+            pitcher: Hand::Right,
+        };
+        strikes().map(move |pitch| {
+            let plan = PitchPlan {
+                location: pitch.plan().location.mirrored(),
+                ..pitch.plan()
+            };
+            Pitch::for_match_up(1, pitch_difficulty(&pitch), plan, match_up)
+        })
+    }
+
+    /// The mode a pitch in `strikes()` or `chased_pitches()` was thrown in, by its speed.
+    fn pitch_difficulty(pitch: &Pitch) -> Difficulty {
+        Difficulty::ALL
+            .into_iter()
+            .find(|&difficulty| {
+                Pitch::new(1, difficulty, pitch.plan()).plate_step() == pitch.plate_step()
+            })
+            .expect("a mode")
+    }
+
+    fn chases_to_a_lefty() -> impl Iterator<Item = Pitch> {
+        let match_up = MatchUp {
+            batter: Hand::Left,
+            pitcher: Hand::Right,
+        };
+        chased_pitches().map(move |pitch| {
+            let plan = PitchPlan {
+                location: pitch.plan().location.mirrored(),
+                ..pitch.plan()
+            };
+            Pitch::for_match_up(1, Difficulty::Hard, plan, match_up)
+        })
+    }
+
+    /// Both feet inside the left-handed batter's box, the mirror of the right-hander's.
+    fn assert_feet_in_the_first_base_box(pose: &Pose, context: &str) {
+        use crate::presentation::stadium::{BATTERS_BOX_CENTER, BATTERS_BOX_SIZE};
+        let center = mirror_point(BATTERS_BOX_CENTER);
+        let batters_box = Rect::from_center_size(center.xz(), BATTERS_BOX_SIZE);
+        let joints = batter_joints(Hand::Left, pose);
+        for side in Side::BOTH {
+            let shin = joints[side.knee().index()];
+            let middle = Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05);
+            for corner in 0..8 {
+                let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
+                let offset = FOOT_SIZE * Vec3::new(sign(0), sign(1), sign(2));
+                let at = shin.transform_point(middle + offset);
+                assert!(
+                    batters_box.contains(at.xz()),
+                    "{context}: {side:?} foot out of the first-base box at {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_reflection_mirrors_points_and_keeps_turns_proper() {
+        let transform = Transform::from_translation(Vec3::new(1.2, 0.4, -0.3))
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.7, -0.3, 0.2));
+        let mirror = reflected(transform);
+        assert_eq!(reflected(mirror), transform, "a mirror twice is no change");
+        for point in [Vec3::ZERO, Vec3::X, Vec3::new(0.3, -0.8, 0.5)] {
+            let expected = mirror_point(transform.transform_point(mirror_point(point)));
+            assert!(
+                near(mirror.transform_point(point), expected, 1e-5),
+                "{point}"
+            );
+        }
+        assert!(mirror.rotation.is_normalized());
+        let right = FigurePose {
+            anchor: FigureKind::Batter.anchor(),
+            pose: batter_stance(),
+            hand: Hand::Right,
+        };
+        assert_eq!(
+            right.joints(),
+            forward_kinematics(right.anchor, &right.pose)
+        );
+        assert_eq!(
+            right.drawn_anchor(),
+            right.anchor,
+            "a right hand is drawn as posed"
+        );
+    }
+
+    #[test]
+    fn a_left_handed_batter_is_the_reflection_of_a_right_hander_to_the_last_joint() {
+        let lefty = MatchUp {
+            batter: Hand::Left,
+            pitcher: Hand::Right,
+        };
+        let compare = |right: &FigurePoses, left: &FigurePoses, context: &str| {
+            let (right, left) = (right.get(FigureKind::Batter), left.get(FigureKind::Batter));
+            assert_eq!(
+                (right.hand, left.hand),
+                (Hand::Right, Hand::Left),
+                "{context}"
+            );
+            assert_reflected(left.drawn_anchor(), right.drawn_anchor(), context);
+            for (joint, (l, r)) in Joint::ALL
+                .iter()
+                .zip(left.joints().iter().zip(right.joints()))
+            {
+                assert_reflected(*l, r, &format!("{context}: {joint:?}"));
+            }
+        };
+        // Waiting and loading.
+        let cues = FigureCues {
+            pause_started_step: Some(0),
+            release_step: Some(RELEASE_STEP),
+            contact: None,
+            passed: None,
+        };
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            for load in [0, 20, parts.perfect_from(), parts.over_from() + 5]
+                .map(|held| BatterLoad::Held { held })
+                .into_iter()
+                .chain([BatterLoad::Stance])
+            {
+                for reduced_motion in [false, true] {
+                    let inputs = FigureInputs {
+                        step: 97,
+                        load,
+                        difficulty,
+                        reduced_motion,
+                        ..default()
+                    };
+                    let left_inputs = FigureInputs {
+                        match_up: lefty,
+                        ..inputs
+                    };
+                    let right = pose_figures(&FigurePoses::default(), &cues, &inputs);
+                    let left = pose_figures(&FigurePoses::default(), &cues, &left_inputs);
+                    compare(&right, &left, &format!("{difficulty:?} {load:?}"));
+                }
+            }
+        }
+        // A hit, from the press through the follow-through to watching it come down, a miss and a
+        // missed chase.
+        let press = RELEASE_STEP + PITCH_IDEAL_CONTACT_STEP;
+        for (contact_step, kind) in [
+            (PITCH_WINDOW_START, ContactKind::Contact),
+            (PITCH_IDEAL_CONTACT_STEP - 4, ContactKind::Contact),
+            (PITCH_IDEAL_CONTACT_STEP, ContactKind::Contact),
+            (PITCH_WINDOW_END, ContactKind::Contact),
+            (20, ContactKind::Miss),
+            (PITCH_IDEAL_CONTACT_STEP, ContactKind::MissedChase),
+        ] {
+            let right_cues = FigureCues {
+                contact: Some(ContactCue {
+                    step: press,
+                    meet_step: press,
+                    point: met_ball(contact_step),
+                    kind,
+                    load_held: 0,
+                }),
+                ..hit_cues(press)
+            };
+            let mut left_cues = right_cues;
+            if let Some(cue) = left_cues.contact.as_mut() {
+                cue.point = mirror_point(cue.point);
+            }
+            let landing = landing_at(25.0, 330.0);
+            for since in [
+                0,
+                3,
+                BATTER_FOLLOW_THROUGH_STEPS,
+                BATTER_FOLLOW_THROUGH_STEPS + 40,
+            ] {
+                let inputs = FigureInputs {
+                    step: press + since,
+                    hit_landing: (kind == ContactKind::Contact).then_some(landing),
+                    ..default()
+                };
+                let left_inputs = FigureInputs {
+                    match_up: lefty,
+                    hit_landing: inputs.hit_landing.map(mirror_point),
+                    ..inputs
+                };
+                let right = posed_through(&right_cues, inputs, press);
+                let left = posed_through(&left_cues, left_inputs, press);
+                compare(
+                    &right,
+                    &left,
+                    &format!("{kind:?} at {contact_step}, {since} on"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_left_handed_batters_bat_meets_every_pitch_it_hits() {
+        for pitch in strikes_to_a_lefty() {
+            for step in pitch.valid_window() {
+                let offset = step as i64 - pitch.ideal_contact_step() as i64;
+                let context = format!("{:?} offset {offset}", pitch.location());
+                let ball = met_point(&pitch, meet_contact_step(&pitch, step));
+                let contact = batter_contact_pose(Hand::Left.point(ball));
+                assert_limbs_reach(FigureKind::Batter, &contact.pose, &context);
+                let joints = batter_joints(Hand::Left, &contact.pose);
+                let gap = bat_point_nearest(&joints, ball).distance(ball);
+                let most = if offset.abs() <= IDEAL_BAND_STEPS {
+                    0.05
+                } else {
+                    0.1
+                };
+                assert!(gap <= most, "{context}: the bat is {gap} off");
+                if step <= pitch.ideal_contact_step() {
+                    assert_feet_in_the_first_base_box(&contact.pose, &context);
+                }
+            }
+        }
+        for pitch in chases_to_a_lefty() {
+            for step in pitch.valid_window() {
+                let offset = step as i64 - pitch.ideal_contact_step() as i64;
+                let context = format!("{:?} offset {offset}", pitch.location());
+                let ball = met_point(&pitch, meet_contact_step(&pitch, step));
+                let contact = batter_contact_pose(Hand::Left.point(ball));
+                let joints = batter_joints(Hand::Left, &contact.pose);
+                let gap = bat_point_nearest(&joints, ball).distance(ball);
+                assert!(gap <= 0.25, "{context}: the bat is {gap} off");
+                if offset <= 0 {
+                    assert_feet_in_the_first_base_box(&contact.pose, &context);
+                }
+            }
+        }
+    }
+
+    /// FR-003: the batter's reach decides when an early hit meets the ball, and a left-hander
+    /// reaches as far as a right-hander. A right-handed pitcher's straight pitch to the mirrored
+    /// spot is the mirror pitch; a breaking one is not until the pitcher is left-handed too (US2).
+    #[test]
+    fn an_early_hit_meets_the_ball_at_the_same_step_for_both_hands() {
+        let lefties = strikes_to_a_lefty().chain(chases_to_a_lefty());
+        let righties = strikes().chain(chased_pitches());
+        let straight = |(_, right): &(Pitch, Pitch)| right.plan().kind == PitchType::FourSeam;
+        let mut waited = 0;
+        for (left, right) in lefties.zip(righties).filter(straight) {
+            assert_eq!(left.valid_window(), right.valid_window());
+            for step in right.valid_window() {
+                let meet = meet_contact_step(&right, step);
+                assert_eq!(
+                    meet_contact_step(&left, step),
+                    meet,
+                    "{:?} at {step}",
+                    right.plan()
+                );
+                waited += usize::from(meet > step);
+            }
+        }
+        assert!(waited > 100, "early hits that wait for the ball: {waited}");
+    }
+
+    #[test]
+    fn a_left_handed_miss_and_missed_chase_swing_clear_of_the_ball() {
+        let square = batter_joints(Hand::Left, &batter_miss_pose().pose);
+        for pitch in strikes_to_a_lefty().chain(chases_to_a_lefty()) {
+            let window = pitch.valid_window();
+            for step in (0..*window.start()).chain(window.end() + 1..=pitch.let_go_step()) {
+                let ball = crate::app::carried_pitch_position(&pitch, step);
+                let gap = bat_point_nearest(&square, ball).distance(ball);
+                assert!(gap >= 1.0, "a miss passes {gap} from the ball at {step}");
+            }
+        }
+        for pitch in chases_to_a_lefty() {
+            for step in pitch.valid_window() {
+                let cue = ContactCue {
+                    step,
+                    meet_step: step,
+                    point: crate::app::carried_pitch_position(&pitch, step),
+                    kind: ContactKind::MissedChase,
+                    load_held: 0,
+                };
+                for since in 0..=12 {
+                    let pose = BatterSwing::for_hand(cue, step + since, Hand::Left).pose();
+                    let joints = batter_joints(Hand::Left, &pose);
+                    let ball = crate::app::carried_pitch_position(&pitch, step + since);
+                    let gap = bat_point_nearest(&joints, ball).distance(ball);
+                    let context = format!("{:?} at {step}, {since} on", pitch.location());
+                    assert!(
+                        gap >= MISS_CLEARANCE - 1e-3,
+                        "{context}: {gap} from the ball"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_left_handed_batter_waits_in_the_first_base_box() {
+        assert_feet_in_the_first_base_box(&batter_stance(), "stance");
+        for difficulty in Difficulty::ALL {
+            let parts = difficulty.load_parts();
+            for held in 0..=parts.over_from() + 12 {
+                let context = format!("{difficulty:?} load {held}");
+                assert_feet_in_the_first_base_box(&batter_load_pose(held, parts), &context);
+            }
+        }
+        // Facing the plate, at the mirror of a right-hander's spot.
+        let anchor = FigurePose {
+            anchor: FigureKind::Batter.anchor(),
+            pose: batter_stance(),
+            hand: Hand::Left,
+        }
+        .drawn_anchor();
+        assert!(near(
+            anchor.translation,
+            mirror_point(BATTER_ANCHOR),
+            EPSILON
+        ));
+        assert!(
+            (anchor.rotation * Vec3::Z).distance(Vec3::X) < EPSILON,
+            "faces the plate"
+        );
+    }
+
+    /// The headless app with the figures, a round started with `batter` at the plate.
+    fn app_with_batter(batter: Hand, script: Option<Vec<PitchPlan>>) -> App {
+        use crate::app::{AssetsReady, PitchScript, build_app};
+        use crate::game::StartRound;
+        let mut app = build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin);
+        app.world_mut().resource_mut::<PlayerSettings>().batter_hand = batter;
+        if let Some(script) = script {
+            app.insert_resource(PitchScript(script));
+        }
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn a_left_handed_batter_shows_nothing_of_the_location_before_the_bat_meets_the_ball() {
+        use crate::app::READY_DWELL_STEPS;
+        let mut apps = [0.5, -0.5].map(|u| {
+            let plan = PitchPlan {
+                kind: PitchType::FourSeam,
+                location: Location::new(u, 0.0).expect("finite"),
+            };
+            app_with_batter(Hand::Left, Some(vec![plan]))
+        });
+        for step in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+            for app in &mut apps {
+                step_and_draw(app, 1);
+            }
+            let [inner, outer] = [0, 1].map(|app: usize| {
+                *apps[app]
+                    .world()
+                    .resource::<FigurePoses>()
+                    .get(FigureKind::Batter)
+            });
+            assert_eq!(inner.hand, Hand::Left, "step {step}");
+            assert_eq!(inner, outer, "step {step}");
+        }
+    }
+
+    /// The drawn figure's joints in the world, from the transforms the drawing holds.
+    fn drawn_world_joints(app: &mut App, figure: FigureKind) -> [Transform; Joint::COUNT] {
+        let mut roots = app.world_mut().query::<(&Figure, &Transform)>();
+        let root = *roots
+            .iter(app.world())
+            .find(|(candidate, _)| candidate.0 == figure)
+            .expect("the figure is spawned")
+            .1;
+        let mut world = [root; Joint::COUNT];
+        for joint in Joint::ALL {
+            let parent = joint.parent().map_or(root, |parent| world[parent.index()]);
+            world[joint.index()] = parent * drawn_joint(app, figure, joint);
+        }
+        world
+    }
+
+    #[test]
+    fn the_drawn_left_handed_batter_and_its_streak_are_the_reflection() {
+        for hand in Hand::ALL {
+            let mut app = app_with_batter(hand, None);
+            step_and_draw(&mut app, 1);
+            let posed = *app
+                .world()
+                .resource::<FigurePoses>()
+                .get(FigureKind::Batter);
+            assert_eq!(posed.hand, hand);
+            let drawn = drawn_world_joints(&mut app, FigureKind::Batter);
+            for (joint, (drawn, posed)) in Joint::ALL.iter().zip(drawn.iter().zip(posed.joints())) {
+                assert!(
+                    near(drawn.translation, posed.translation, 1e-4),
+                    "{hand:?} {joint:?}"
+                );
+                assert_same_turn(
+                    drawn.rotation,
+                    posed.rotation,
+                    &format!("{hand:?} {joint:?}"),
+                );
+            }
+
+            swing_in(&mut app, PITCH_IDEAL_CONTACT_STEP);
+            assert!(streak_shown(&mut app));
+            let world = app.world_mut();
+            let mut streaks = world.query_filtered::<(&Transform, &Mesh3d), With<SwingStreak>>();
+            let (at, mesh) = streaks.single(world).expect("one streak");
+            assert_eq!(
+                *at,
+                posed.drawn_anchor(),
+                "{hand:?}: the streak sits on the batter"
+            );
+            let swing = world.resource::<FigurePoses>().swing.expect("a swing");
+            let mesh = world.resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+            let drawn: Vec<Vec3> = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|&vertex| at.transform_point(vertex.into()))
+                .collect();
+            let anchor = FigureKind::Batter.anchor();
+            let expected: Vec<Vec3> = swing_streak(&swing.contact)
+                .into_iter()
+                .flatten()
+                .map(|point| hand.point(anchor.transform_point(point)))
+                .collect();
+            assert_eq!(drawn.len(), expected.len());
+            for (drawn, expected) in drawn.iter().zip(&expected) {
+                assert!(
+                    near(*drawn, *expected, 1e-4),
+                    "{hand:?}: {drawn} vs {expected}"
+                );
+            }
+        }
+    }
+
+    /// Every part is a box centered on its joint's line, so a reflected figure is drawn by the same
+    /// meshes: nothing new to get ready (research R2).
+    #[test]
+    fn every_figure_part_is_a_box_its_own_mirror() {
+        let mut app = app_with_figures();
+        let world = app.world_mut();
+        let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let mut counted = 0;
+        for (mesh, at, parent) in parts.iter(world) {
+            if world.get::<FigureJoint>(parent.parent()).is_none() {
+                continue;
+            }
+            counted += 1;
+            assert_eq!(at.translation.x, 0.0, "on the joint's line: {at:?}");
+            assert_eq!(at.rotation, Quat::IDENTITY);
+            let mesh = meshes.get(&mesh.0).unwrap();
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            assert_eq!(positions.len(), 24, "a box's 24 vertices");
+            let half = positions
+                .iter()
+                .fold(Vec3::ZERO, |most, &p| most.max(Vec3::from(p).abs()));
+            for &position in positions {
+                let position = Vec3::from(position);
+                assert!(
+                    near(position.abs(), half, 1e-6),
+                    "a box's corner: {position}"
+                );
+                let mirror = mirror_point(position);
+                assert!(
+                    positions
+                        .iter()
+                        .any(|&other| near(Vec3::from(other), mirror, 1e-6))
+                );
+            }
+        }
+        assert!(counted >= 3 * 16, "{counted} parts");
     }
 }

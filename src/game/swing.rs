@@ -6,7 +6,7 @@ use super::Feet;
 use super::ball_flight::{Flight, simulate_flight};
 use super::hitting::{self, Contact, FieldZone, HitRng, HitType, Launch, LoadState, LoadTiming};
 use super::pitch::Pitch;
-use super::pitching::{Location, spot_rng};
+use super::pitching::{Hand, Location, spot_rng};
 use super::scoring::calculate_points;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +111,7 @@ impl SwingResult {
             pitch.ideal_contact_step(),
             pitch.valid_window(),
             pitch.batter_location(),
+            pitch.match_up().batter,
             seed,
         )
     }
@@ -150,10 +151,14 @@ impl SwingResult {
             ideal_contact_step,
             valid_window,
             Location::MIDDLE,
+            Hand::Right,
             seed,
         )
     }
 
+    /// `location` is in the batter's terms; the launch is worked out in them and mirrored into the
+    /// world for a left-handed `batter` (spec 011 research R1).
+    #[allow(clippy::too_many_arguments)]
     fn resolve_at(
         swing_number: u64,
         contact_step: u64,
@@ -161,6 +166,7 @@ impl SwingResult {
         ideal_contact_step: u64,
         valid_window: RangeInclusive<u64>,
         location: Location,
+        batter: Hand,
         seed: u64,
     ) -> Self {
         // The chase roll comes first on every swing, so a location never moves a later draw.
@@ -198,6 +204,10 @@ impl SwingResult {
 
         let mut rng = HitRng::for_pitch(seed, swing_number);
         let launch = hitting::launch(&contact, load, location, &mut rng, &mut spot_rng);
+        let launch = match batter {
+            Hand::Right => launch,
+            Hand::Left => launch.mirrored(),
+        };
         let Some(flight) = simulate_flight(&launch) else {
             return Self::new(timing_class, contact_offset, launch, Feet::ZERO, false, 0)
                 .with_load_timing(load.timing());
@@ -438,5 +448,193 @@ mod tests {
         assert_eq!(foul.zone(), None);
         assert!(!foul.is_home_run());
         assert!(spray_deg_of(foul.landing().unwrap()) < -45.0);
+    }
+
+    // --- Spec 011 T006: a left-handed batter's hit is the mirror (contracts/mirror-rules.md) ---
+
+    use crate::game::hitting::LoadState;
+    use crate::game::pitch::Pitch;
+    use crate::game::pitching::{Difficulty, Hand, Location, MatchUp, PitchPlan, PitchType};
+    use bevy::math::Vec3;
+
+    /// The zone in fair territory across center field from `zone`.
+    fn mirrored_zone(zone: FieldZone) -> FieldZone {
+        match zone {
+            FieldZone::LeftLine => FieldZone::RightLine,
+            FieldZone::LeftCenter => FieldZone::RightCenter,
+            FieldZone::Center => FieldZone::Center,
+            FieldZone::RightCenter => FieldZone::LeftCenter,
+            FieldZone::RightLine => FieldZone::LeftLine,
+        }
+    }
+
+    /// Places every difficulty chooses: Starter's three spots, Medium's and Hard's zone in quarters
+    /// of a half zone, and where Hard misses it.
+    fn every_location() -> Vec<Location> {
+        let quarters = (-4..=4).flat_map(|u| {
+            (-4..=4).map(move |v| Location::new(u as f32 / 4.0, v as f32 / 4.0).expect("finite"))
+        });
+        let misses = [
+            (1.3, 0.0),
+            (1.3, 0.9),
+            (-1.5, 0.0),
+            (-1.7, -0.5),
+            (0.5, -1.5),
+            (0.0, 1.5),
+        ]
+        .map(|(u, v)| Location::new(u, v).expect("finite"));
+        quarters.chain(misses).collect()
+    }
+
+    /// A right-handed batter's result against `location`, and a left-handed batter's against the
+    /// same pitch mirrored, from each pitcher's hand that throws it there.
+    fn mirrored_swings(
+        location: Location,
+        step: u64,
+        load: LoadState,
+        seed: u64,
+    ) -> Vec<(SwingResult, SwingResult, String)> {
+        let kind = PitchType::FourSeam;
+        let right = Pitch::new(1, Difficulty::Hard, PitchPlan { kind, location });
+        let lefties = [
+            // A right-handed pitcher throws it to the mirrored spot.
+            (Hand::Right, location.mirrored()),
+            // A left-handed pitcher's plan stays in his terms; the pitch itself is mirrored.
+            (Hand::Left, location),
+        ];
+        let swing_number = 1 + seed % 10;
+        let resolve =
+            |pitch: &Pitch| SwingResult::resolve_pitch(swing_number, step, load, pitch, seed);
+        lefties
+            .into_iter()
+            .map(|(pitcher, planned)| {
+                let match_up = MatchUp {
+                    batter: Hand::Left,
+                    pitcher,
+                };
+                let plan = PitchPlan {
+                    kind,
+                    location: planned,
+                };
+                let left = Pitch::for_match_up(1, Difficulty::Hard, plan, match_up);
+                assert_eq!(left.ideal_contact_step(), right.ideal_contact_step());
+                assert_eq!(left.valid_window(), right.valid_window());
+                let context = format!("{location:?} step {step} {load:?} seed {seed} {pitcher:?}");
+                (resolve(&right), resolve(&left), context)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_left_handed_batters_hit_is_the_mirror_of_a_right_handers() {
+        let parts = Difficulty::Hard.load_parts();
+        let loads = [
+            LoadState::None,
+            LoadState::from_held(parts.perfect_from() / 2, parts),
+            LoadState::from_held(parts.perfect_from(), parts),
+            LoadState::from_held(parts.over_from(), parts),
+        ];
+        let (mut hits, mut pulled_right) = (0, 0);
+        for location in every_location() {
+            let window = Pitch::new(
+                1,
+                Difficulty::Hard,
+                PitchPlan {
+                    kind: PitchType::FourSeam,
+                    location,
+                },
+            )
+            .valid_window();
+            for step in *window.start() - 1..=*window.end() + 1 {
+                for load in loads {
+                    for seed in (0..50).filter(|seed| (seed + step) % 5 == 0 || location.u() == 0.0)
+                    {
+                        for (right, left, context) in mirrored_swings(location, step, load, seed) {
+                            assert_eq!(left.timing_class(), right.timing_class(), "{context}");
+                            assert_eq!(left.contact_offset(), right.contact_offset(), "{context}");
+                            assert_eq!(left.points(), right.points(), "{context}");
+                            assert_eq!(left.fair(), right.fair(), "{context}");
+                            assert_eq!(left.is_home_run(), right.is_home_run(), "{context}");
+                            assert_eq!(left.hit_type(), right.hit_type(), "{context}");
+                            assert_eq!(left.load_timing(), right.load_timing(), "{context}");
+                            let feet = (left.distance().value() - right.distance().value()).abs();
+                            assert!(feet <= 1.0, "{context}: {feet} feet apart");
+                            assert_eq!(left.zone(), right.zone().map(mirrored_zone), "{context}");
+                            match (right.landing(), left.landing()) {
+                                (Some(right), Some(left)) => {
+                                    let mirror = Vec3::new(-right.x, right.y, right.z);
+                                    let apart = left.distance(mirror);
+                                    assert!(apart <= 1.0, "{context}: lands {apart} feet off");
+                                    hits += 1;
+                                    pulled_right += usize::from(left.x < 0.0 && right.x > 0.0);
+                                }
+                                (None, None) => {}
+                                other => panic!("{context}: {other:?}"),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hits > 10_000, "{hits} hits compared");
+        assert!(
+            pulled_right > hits / 5,
+            "{pulled_right} of {hits} pulled to right field"
+        );
+    }
+
+    #[test]
+    fn inside_is_the_batters_side_of_the_plate() {
+        // On time, an inside pitch is pulled: to left field by a right-hander, to right field by a
+        // left-hander, and the inside is on the first-base side (-X) for a left-hander.
+        let at = |u| Location::new(u, 0.0).expect("finite");
+        let pitch = |batter, u| {
+            let match_up = MatchUp {
+                batter,
+                pitcher: Hand::Right,
+            };
+            let plan = PitchPlan {
+                kind: PitchType::FourSeam,
+                location: at(u),
+            };
+            Pitch::for_match_up(1, Difficulty::Starter, plan, match_up)
+        };
+        let landing_spray = |pitch: &Pitch, seed| {
+            let result = SwingResult::resolve_pitch(
+                1,
+                pitch.ideal_contact_step(),
+                LoadState::None,
+                pitch,
+                seed,
+            );
+            spray_deg_of(result.landing().expect("an on-time swing lands"))
+        };
+        let righty_inside = pitch(Hand::Right, 1.0);
+        let lefty_inside = pitch(Hand::Left, -1.0);
+        assert!(lefty_inside.ideal_contact_step() < pitch(Hand::Left, 0.0).ideal_contact_step());
+        assert!(lefty_inside.ideal_contact_step() < pitch(Hand::Left, 1.0).ideal_contact_step());
+        assert_eq!(
+            lefty_inside.ideal_contact_step(),
+            righty_inside.ideal_contact_step()
+        );
+        let (mut righty_pull, mut lefty_pull) = (0.0, 0.0);
+        for seed in 0..50 {
+            let middle = landing_spray(&pitch(Hand::Right, 0.0), seed);
+            righty_pull += landing_spray(&righty_inside, seed) - middle;
+            let middle = landing_spray(&pitch(Hand::Left, 0.0), seed);
+            lefty_pull += landing_spray(&lefty_inside, seed) - middle;
+        }
+        assert!(
+            righty_pull > 50.0,
+            "a right-hander pulls an inside pitch to left: {righty_pull}"
+        );
+        assert!(
+            lefty_pull < -50.0,
+            "a left-hander pulls it to right: {lefty_pull}"
+        );
+        assert!(
+            (righty_pull + lefty_pull).abs() < 1.0,
+            "{righty_pull} and {lefty_pull}"
+        );
     }
 }
