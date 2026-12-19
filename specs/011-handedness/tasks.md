@@ -1,0 +1,206 @@
+---
+
+description: "Task list for spec 011, handedness"
+---
+
+# Tasks: Handedness
+
+**Input**: Design documents from `/specs/011-handedness/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/, quickstart.md
+
+**Tests**: Included. The success criteria are mirror properties and layouts, and the `Rules the tests enforce` lists in
+[contracts/](contracts/) hold them. Where a story has its own test tasks, write them first and confirm they fail. Elsewhere a
+task writes its tests before its code.
+
+**Organization**: Grouped by user story. US1 (left-handed batter) plays against today's pitcher on its own. US2 adds the pitcher and
+the Settings close-up that eleven rows need. US3 makes the choice wait for the next round and checks the save in a browser.
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: Can run in parallel (different files, no dependency on an incomplete task)
+- **[Story]**: User story label (US1–US3) for story-phase tasks
+- Every task names its exact file path
+- Every task leaves the project compiling and its tests passing, apart from tests written first and still waiting for their
+  story. A task that changes a shared type or function updates every caller and test it breaks in the same task, even in files
+  it does not name
+- **With both hands right, no recorded pitch, hit, flight, sample round or camera hash changes, and no existing test's numbers are
+  edited** (FR-002, SC-001). A test may be edited only to name the right-against-right match-up it already used, or to list the new
+  rows in the focus order
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: Confirm the starting point.
+
+- [ ] T001 Run `cargo test`, fmt, clippy and the wasm check on the unchanged code, `tests/round_flow.rs` included, and build the release `.wasm`. Compare with the baseline in `specs/011-handedness/quickstart.md` and correct the table if they differ
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: The match-up exists in the rules, the save and the round, always right against right, and changes nothing.
+
+- [ ] T002 [P] In `src/game/pitching.rs`, add `Hand` and `MatchUp` (data-model.md `Hand`, `Hand.sign`, `MatchUp.batter`, `MatchUp.pitcher`), and the two mirrors of contracts/mirror-rules.md `Terms`: a point across the pitch line and a turning axis. Tests first: the defaults are right, a mirror twice is no change, and `sign` is +1 and −1
+- [ ] T003 [P] In `src/platform/persistence.rs`, add `batter_hand` and `pitcher_hand` to `PlayerSettings` as settings version 8 (data-model.md `Player settings.batter_hand`, `Player settings.pitcher_hand`; contracts/settings-rows.md `Storage`). Tests first: versions 1 to 7, a v0.4.0 save of version 7 among them, read with both hands right and every other field kept; an unknown or missing hand reads as right; Restore defaults gives right; best scores untouched (FR-010, FR-013)
+- [ ] T004 In `src/game/pitch.rs`, add `Pitch::for_match_up` and keep `Pitch::new` as right against right. The pitch keeps its match-up and gives its location in the world and in the batter's terms (data-model.md `Pitch.location (world)`, `Pitch.location (batter's terms)`, `Pitch.plan`; contracts/mirror-rules.md `The pitch`). In `src/game/swing.rs`, make `SwingResult::resolve_pitch` take the location in the batter's terms. The path itself is not mirrored yet (T017). Every existing test passes unedited
+- [ ] T005 In `src/app.rs`, take the match-up from `PlayerSettings` at the start of every round with the difficulty (`GameplaySession::begin_round`), build pitches with `Pitch::for_match_up`, and publish the match-up in `PresentationSnapshot`: the round's during a round, the settings' otherwise (contracts/settings-rows.md `The round's match-up`; FR-009). Test first: a round started right against right keeps it after the settings change mid-round, and the next round takes the new one
+
+**Checkpoint**: nothing has changed on the screen or in any recorded value, and every part of the game can read the match-up.
+
+---
+
+## Phase 3: User Story 1 - Bat left-handed (Priority: P1) 🎯 MVP
+
+**Goal**: A left-handed batter stands in the first-base box, swings as the mirror of today, pulls to right field, and is seen from
+the front in the side view.
+
+**Independent Test**: Choose Batter: Left, play a round in each camera view, and swing early, on time and late. Early goes to right
+field, late to left field, and the batter's front is seen in the side view.
+
+### Tests for User Story 1 ⚠️
+
+> Write these first and confirm they fail.
+
+- [ ] T006 [P] [US1] In `src/game/swing.rs`, test the hit mirror and "inside is the batter's" of contracts/mirror-rules.md `Rules the tests enforce`: every contact step of the window, loaded and not, every location, 50 seeds; landing mirrored within 1 foot, distance within 1 foot, same points, mirrored field zone (SC-002, FR-004, FR-005, FR-008)
+- [ ] T007 [P] [US1] In `src/presentation/figures.rs`, test the batter for both hands (contracts/mirror-figures.md `Rules the tests enforce`): the left-hander's pose is the reflection of the right-hander's to the last joint; the bat meets the ball at every contact step; a miss and a missed chase swing clear; nothing of the location shows before the bat meets the ball; the batter stays in the box's checked window; every figure part is a box mesh
+- [ ] T008 [P] [US1] In `src/presentation/camera.rs`, test that the side view faces the batter's front for both hands, and that the plate, follow and reduced-motion views are the same for both (contracts/mirror-figures.md `The views`)
+
+### Implementation for User Story 1
+
+- [ ] T009 [US1] In `src/game/hitting.rs`, add `Launch::mirrored` (data-model.md `Launch.mirrored`), and in `src/game/swing.rs` mirror the launch for a left-handed batter before the flight (research R1). T006's hit tests pass
+- [ ] T010 [US1] In `src/presentation/figures.rs`, pose the batter in right-handed terms from mirrored inputs and reflect the anchor, every joint, and the swing streak when the batter is left-handed (data-model.md `Figure poses`; contracts/mirror-figures.md `Posing`; research R2). Restate the compile-time check on `BATTER_ANCHOR` as being in right-handed terms. In `src/app.rs`, `meet_contact_step` asks how far out front the batter reaches with the ball mirrored into the batter's terms (contracts/mirror-figures.md `Posing`). T007 passes, with a test that an early hit meets the ball at the same step for both hands (FR-003)
+- [ ] T011 [US1] In `src/presentation/camera.rs`, move the side view to the mirror of its spot for a left-handed batter (research R3). T008 passes (FR-007)
+- [ ] T012 [US1] In `src/presentation/ui/settings.rs`, add the Batter row after Ball flight, by keyboard, mouse and touch, saved at once (data-model.md `Settings rows.Batter`; contracts/settings-rows.md `The rows`; FR-001). List it in the focus-order tests. Spec 010's fit test must pass on every screen, theme and size with ten rows; if it does not, bring T020's closer rows forward into this task (research R5 measured eleven rows only)
+- [ ] T013 [US1] Run the gates: fmt, clippy, `cargo test`, the wasm check and Playwright. Take screenshots of a left-handed batter's stance, load, contact and follow-through in the plate view at each height and in the side view, and of an early and a late hit's flight, with reduced motion off and on, and look at them: mirror of a right-hander's, bat on the ball, early to right field
+- [ ] T014 [US1] Owner playtest, `Left-handed batter` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result
+
+**Checkpoint**: a left-handed batter plays against today's pitcher. Releasable.
+
+---
+
+## Phase 4: User Story 2 - Face a left-handed pitcher (Priority: P2)
+
+**Goal**: A left-handed pitcher throws with the left arm, and every pitch breaks the mirror way.
+
+**Independent Test**: Choose Pitcher: Left and watch each kind of pitch with each batter. The pitcher throws left-handed and each pitch
+breaks the mirror way of a right-hander's.
+
+### Tests for User Story 2 ⚠️
+
+> Write these first and confirm they fail.
+
+- [ ] T015 [P] [US2] In `src/game/pitch.rs` and `src/game/pitching.rs`, test the pitch mirror and Hard of contracts/mirror-rules.md `Rules the tests enforce`: every kind, every location each difficulty chooses, every step from release to the glove, mirrored within 1 inch with the same speed, plate step and window (SC-003); over 2,000 Hard pitches, the same kinds for every match-up and each miss on the side its break suits (FR-014, acceptance 2.3)
+- [ ] T016 [P] [US2] In `src/presentation/figures.rs`, test the pitcher for both hands: the pose is the reflection of the right-hander's; the ball is in the hand at the release and leaves it on the path; with the hands different, each figure follows its own hand; for every match-up the catcher's mitt meets an unhit pitch where it really is (contracts/mirror-figures.md)
+
+### Implementation for User Story 2
+
+- [ ] T017 [US2] In `src/game/pitch.rs`, mirror the target and the break across the pitch line for a left-handed pitcher (data-model.md `Pitch.target`, `Pitch.break`; contracts/mirror-rules.md `The pitch`; FR-006). T015 passes; right against right unchanged
+- [ ] T018 [US2] In `src/presentation/figures.rs`, pose the pitcher in right-handed terms and reflect it, with the ball it holds, when the pitcher is left-handed; pose the figures in two passes when the hands differ, and always pose the catcher from the ball where it really is (contracts/mirror-figures.md `Posing`). T016 passes
+- [ ] T019 [P] [US2] In `src/app.rs`, mirror the drawn spin axis for a left-handed pitcher (research R4), and take `PitchReview`'s location from the pitch's world location (data-model.md `Pitch.location (world)`; spec acceptance 2.4). Test both
+- [ ] T020 [US2] In `src/presentation/ui/settings.rs`, add the Pitcher row after Batter (data-model.md `Settings rows.Pitcher`), and close the rows up at the Large size under 600 high so eleven rows fit with touch buttons of at least 44 px (contracts/settings-rows.md `The rows`; research R5; FR-012). List it in the focus-order tests. Spec 010's fit test must pass on all 48 layouts (SC-007)
+- [ ] T021 [US2] Run the gates as in T013. Take screenshots of each kind of pitch from each pitcher, in the plate and side views, and of the four match-ups' stances, with reduced motion off and on, and look at them: mirror breaks, glove on the right hand for a left-hander, ball from the left hand
+- [ ] T022 [US2] Owner playtest, `All four match-ups` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result (SC-008)
+
+**Checkpoint**: all four match-ups play. Releasable with US3's checks.
+
+---
+
+## Phase 5: User Story 3 - The choice is kept (Priority: P3)
+
+**Goal**: The choice is saved, waits for the next round when made mid-round, and a v0.4.0 player sees no change.
+
+**Independent Test**: Choose Left for both, reload, start a round: both are left-handed. Update from a v0.4.0 save: both are right and
+every other setting is kept.
+
+### Tests for User Story 3 ⚠️
+
+> Write these first and confirm they fail.
+
+- [ ] T023 [P] [US3] In `tests/e2e/smoke.spec.js`, test the rows by key, click and tap, kept after a reload; a real v0.4.0 save (version 7) opening right against right with every setting and best score kept; and pausing mid-round, changing the batter, and seeing the round keep its batter to the last pitch and the next round take the new one (contracts/settings-rows.md `Rules the tests enforce`)
+- [ ] T024 [P] [US3] In `tests/e2e/smoke.spec.js`, add to spec 010's freeze test a round started after switching both hands to Left in Settings: its first pitch at most 50 ms slower than its second, and the first swing a hit (SC-004, FR-011)
+
+### Implementation for User Story 3
+
+- [ ] T025 [US3] In `src/presentation/ui/settings.rs`, show "Left, next round" or "Right, next round" while a round is paused and the row differs from the round's match-up (contracts/settings-rows.md `The round's match-up`; FR-009). Test first, and check the longest value still fits on all 48 layouts. T023 passes
+- [ ] T026 [US3] Run the gates as in T013, with T023 and T024 passing
+- [ ] T027 [US3] Owner playtest, `The setting` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result
+
+**Checkpoint**: the whole spec works and is saved.
+
+---
+
+## Phase 6: Polish & Cross-Cutting Concerns
+
+- [ ] T028 [P] Add short "changed by spec 011" notes, pointing to `specs/011-handedness/contracts/`, in `specs/009-plate-view-clarity/contracts/batter-and-boxes.md`, `specs/004-player-models/contracts/figure-timeline.md`, `specs/010-hit-feel/contracts/view-after-hit.md` and `specs/010-hit-feel/tasks.md` (US3's settings version is now 9)
+- [ ] T029 The `Every browser, by hand` steps of `specs/011-handedness/quickstart.md` in Chrome, Firefox and Edge with keyboard and mouse, and Safari on the owner's iPhone by touch, recorded in `tests/browser-smoke.md` with browser, viewport, input and result (constitution: input validated on the target browsers)
+- [ ] T030 Run the `Release gates` in `specs/011-handedness/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, opening time on the owner's PC against v0.4.0 (SC-005), and `.wasm` growth against the baseline (SC-006). Record them in `tests/browser-smoke.md`
+- [ ] T031 Set the status in `specs/011-handedness/spec.md` to Complete, with any accepted exceptions, and tick every finished task in this file. No release while T029 or T030 is open
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup (Phase 1)**: none.
+- **Foundational (Phase 2)**: after Phase 1. Every story needs it.
+- **US1 (Phase 3)**: after Phase 2.
+- **US2 (Phase 4)**: after Phase 2 in code; T018's two passes and T020's row order build on T010 and T012, so after US1 in practice.
+- **US3 (Phase 5)**: after US2, since its tests use both rows.
+- **Polish (Phase 6)**: after the stories you ship.
+
+### Within Each User Story
+
+- Foundational: T002 and T003 → T004 → T005.
+- US1: T006, T007 and T008 → T009 → T010 → T011 → T012 → T013 → T014 (owner).
+- US2: T015 and T016 → T017 → T018 → T019 → T020 → T021 → T022 (owner).
+- US3: T023 and T024 → T025 → T026 → T027 (owner).
+
+### Parallel Opportunities
+
+- T002 and T003.
+- T006, T007 and T008. T015 and T016. T023 and T024.
+- T019 beside T018.
+- T028 beside T029 and T030.
+
+---
+
+## Parallel Example: User Story 1
+
+```text
+Task: "Hit mirror tests in src/game/swing.rs" (T006)
+Task: "Batter reflection tests in src/presentation/figures.rs" (T007)
+Task: "Side view tests in src/presentation/camera.rs" (T008)
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First (User Story 1)
+
+1. Phases 1 and 2: the match-up everywhere, nothing changed.
+2. Phase 3: the left-handed batter, with its row.
+3. **Stop and validate**: the owner plays it. Releasable on its own.
+
+### Incremental Delivery
+
+1. US1 → playtest → release if wanted.
+2. US2 → playtest of all four match-ups → release if wanted.
+3. US3 → playtest → release.
+
+### Where the work waits for the owner
+
+T014 (left-handed batter), T022 (four match-ups), T027 (the setting), and the iPhone part of T029.
+
+---
+
+## Notes
+
+- Commit only when the owner asks.
+- A playtest records what the owner said, not what was expected.
+- Throwaway builds use their own folder outside the repository, never the project's `target`.
+- Run speckit analyze before building (owner's rule since spec 010). Run 2026-12-18; its fixes are applied: the reach check of an early
+  hit and the catcher (T010, T016, T018), field citations, reduced motion in the screenshots, and wording in the spec and plan.
