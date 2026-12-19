@@ -1027,3 +1027,29 @@ Before that, on the PC (T013, 2026-12-18): format, lints, `cargo test` (602 and 
 and Playwright (30 passed, 9 skipped). The release `.wasm` was 9,439,323 bytes. Claude looked at frames of the
 stance, load, contact and follow-through at each height and in the side view, with reduced motion off and on, at
 1280x720 in headless Chromium with the keyboard.
+
+## Spec 011 User Story 2: all four match-ups (T022) - accepted by the owner on the PC, phone checked by Claude
+
+Recorded 2026-12-19 on `011-handedness` at `0fce499`. Steps from `All four match-ups (after US2)` in
+`specs/011-handedness/quickstart.md`.
+
+**Owner playtest (PC)**: the owner played the four match-ups on the PC and said "works good on pc". The answer
+covered everything at once, not each step. The browser, the window size and the input were not given. As for T014,
+the owner plays on the PC only, and Claude played the phone part as a second opinion.
+
+**Phone, checked by Claude only, emulated, no real phone.** Headless Chromium 159 (Playwright 1.65.2), launched as
+`tests/e2e/playwright.config.js` does, on a Pixel 7 held sideways at 863x360 and 2.625x, with scripted touches.
+Built from the same code as `0fce499` (the release build in `target/e2e-dist`). There were no page or console errors.
+
+- [x] Setting by touch (step 1): Settings opens in two columns, with Batter and Pitcher at the top of the right
+      column. A tap on Pitcher's ▶ shows Left and saves `pitcher_hand: "left"` at once, with `batter_hand` still
+      `"right"`. Back, then Start: the round has the left-hander on the mound, throwing from his left hand.
+- [x] Pitches (step 2): a run of Starter four-seam fastballs with no swing; each was thrown, crossed and was caught.
+- Not judged on the phone: Hard rounds of each match-up (step 3), how it feels, and the frame rate on a real device.
+
+Before that, on the PC (T021, 2026-12-19): format, lints, `cargo test` (614 and 25 passed, 1 ignored), the wasm check,
+and Playwright (30 passed, 9 skipped). The release `.wasm` was 9,439,449 bytes. Claude looked at frames from a
+throwaway build that throws each kind in turn, at 1280x720 in headless Chromium with the keyboard: every kind from each
+pitcher in the plate and side views (mirrored paths and crossings), reduced motion on, the four match-ups' stances,
+and zoomed windups (the left-hander lifts his right leg, holds the ball in the glove on his right hand and throws with
+his left).
