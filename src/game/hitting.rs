@@ -512,6 +512,16 @@ impl Launch {
         }
     }
 
+    /// The same launch across center field: spray and sidespin negated; the speed, launch angle,
+    /// backspin, sweet spot and crush kept (spec 011 data-model.md `Launch.mirrored`).
+    pub fn mirrored(self) -> Self {
+        Self {
+            spray_deg: -self.spray_deg,
+            sidespin_rpm: -self.sidespin_rpm,
+            ..self
+        }
+    }
+
     /// A spinless launch along `direction` (spec 001 launches).
     pub fn from_direction(exit_speed: f32, direction: NormalizedDirection) -> Self {
         let vector = direction.value();

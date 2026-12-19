@@ -288,8 +288,9 @@ pub struct ContactCue {
 /// the pitch comes on along its path to the bat (research R5).
 pub fn meet_contact_step(pitch: &Pitch, contact_step: u64) -> u64 {
     use crate::presentation::figures::{BATTER_ANCHOR, batter_reach_ahead};
+    // The batter's reach is in right-handed terms, so the ball is taken into them (spec 011).
     let out_of_reach = |step| {
-        let ball = pitch.position_at(step);
+        let ball = pitch.match_up().batter.point(pitch.position_at(step));
         ball.z > BATTER_ANCHOR.z + batter_reach_ahead(ball)
     };
     let mut step = contact_step;

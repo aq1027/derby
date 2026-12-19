@@ -13,13 +13,13 @@ use crate::app::{
     PitchReview, PresentationSnapshot, RuleClock,
 };
 use crate::game::pitch::Pitch;
-use crate::game::pitching::{ZONE_HALF_HEIGHT, ZONE_HALF_WIDTH};
+use crate::game::pitching::{Hand, ZONE_HALF_HEIGHT, ZONE_HALF_WIDTH};
 use crate::game::state::RoundState;
 use crate::platform::persistence::{
     CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
 use crate::presentation::animation::{BALL_RADIUS, BallVisual};
-use crate::presentation::camera::gameplay_camera_transform;
+use crate::presentation::camera::side_view_transform;
 use crate::presentation::figures::{WINDUP_START_STEP, strip_mesh};
 use crate::presentation::plate_view::{PLATE_VIEW_BALL_RADIUS, pitch_eye};
 
@@ -163,16 +163,16 @@ fn turn_laces(ball: Res<BallPresentation>, mut laces: Query<&mut Transform, With
     }
 }
 
-/// The direction from `point` to the eye in `view`, the plate view's at `height`, and how wide the
-/// path line is there.
-fn line_of_sight(view: CameraView, height: CameraHeight, point: Vec3) -> (Vec3, f32) {
+/// The direction from `point` to the eye in `view`, the plate view's at `height` or the side view's
+/// for `batter`, and how wide the path line is there.
+fn line_of_sight(view: CameraView, height: CameraHeight, batter: Hand, point: Vec3) -> (Vec3, f32) {
     match view {
         CameraView::Plate => {
             let to_eye = pitch_eye(height) - point;
             (to_eye.normalize(), to_eye.length() * PATH_LINE_WIDTH)
         }
         // The side view has no perspective.
-        CameraView::Side => (*gameplay_camera_transform().back(), SIDE_PATH_LINE_WIDTH),
+        CameraView::Side => (*side_view_transform(batter).back(), SIDE_PATH_LINE_WIDTH),
     }
 }
 
@@ -188,7 +188,8 @@ fn path_edges(pitch: &Pitch, view: CameraView, height: CameraHeight) -> Vec<[Vec
     (0..points.len())
         .map(|index| {
             let along = points[(index + 1).min(points.len() - 1)] - points[index.saturating_sub(1)];
-            let (to_eye, width) = line_of_sight(view, height, points[index]);
+            let batter = pitch.match_up().batter;
+            let (to_eye, width) = line_of_sight(view, height, batter, points[index]);
             // Square to both the path and the line of sight, and kept from flipping over where the
             // ball comes nearly straight at the eye.
             let across = along.cross(to_eye).normalize_or(side);
@@ -863,7 +864,8 @@ mod tests {
                     assert!(last.distance(pitch.crossing()) < 1e-4, "{context}");
                     let mut previous = edges[0][1] - edges[0][0];
                     for pair in &edges {
-                        let (to_eye, wanted) = line_of_sight(view, height, middle(pair));
+                        let (to_eye, wanted) =
+                            line_of_sight(view, height, Hand::Right, middle(pair));
                         let width = pair[1] - pair[0];
                         let seen = width.reject_from(to_eye).length();
                         assert!((seen / wanted - 1.0).abs() < 0.02, "{context}: {seen}");
