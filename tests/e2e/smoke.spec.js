@@ -260,7 +260,7 @@ test("Medium, picked before: the title's picker, the strike zone box, and the re
 }, testInfo) => {
   const before = { ...SAVED_BY_V0_2_0, difficulty: "medium" };
   const problems = await letPitchesGo(page, testInfo, before, "medium");
-  await expectSettingsKept(page, before, { schema_version: 7, camera_height: "middle", ball_flight: "natural" });
+  await expectSettingsKept(page, before, { schema_version: 8, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
   expect(problems).toEqual([]);
 });
 
@@ -270,7 +270,7 @@ test("Hard, picked before: pitches let go, then ten swings to the results and Ha
   test.setTimeout(FULL_ROUND);
   const before = { ...SAVED_BY_V0_2_0, difficulty: "hard" };
   const problems = await letPitchesGo(page, testInfo, before, "hard");
-  await expectSettingsKept(page, before, { schema_version: 7, camera_height: "middle", ball_flight: "natural" });
+  await expectSettingsKept(page, before, { schema_version: 8, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
   const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   const deadline = Date.now() + 150_000;
   let swings = 0;
@@ -295,7 +295,7 @@ for (const height of ["high", "middle", "low"]) {
   test(`the camera height ${height}, saved before: pitches let go`, async ({ page }, testInfo) => {
     const before = { ...SAVED_BY_V0_2_0, schema_version: 6, difficulty: "medium", camera_height: height };
     const problems = await letPitchesGo(page, testInfo, before, `height-${height}`);
-    await expectSettingsKept(page, before, { schema_version: 7, ball_flight: "natural" });
+    await expectSettingsKept(page, before, { schema_version: 8, ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
     expect(problems).toEqual([]);
   });
 }
