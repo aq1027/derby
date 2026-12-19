@@ -101,7 +101,7 @@ breaks the mirror way of a right-hander's.
 - [X] T019 [P] [US2] In `src/app.rs`, mirror the drawn spin axis for a left-handed pitcher (research R4), and take `PitchReview`'s location from the pitch's world location (data-model.md `Pitch.location (world)`; spec acceptance 2.4). Test both
 - [X] T020 [US2] In `src/presentation/ui/settings.rs`, add the Pitcher row after Batter (data-model.md `Settings rows.Pitcher`), and close the rows up at the Large size under 600 high so eleven rows fit with touch buttons of at least 44 px (contracts/settings-rows.md `The rows`; research R5; FR-012). List it in the focus-order tests. Spec 010's fit test must pass on all 48 layouts (SC-007)
 - [X] T021 [US2] Run the gates as in T013. Take screenshots of each kind of pitch from each pitcher, in the plate and side views, and of the four match-ups' stances, with reduced motion off and on, and look at them: mirror breaks, glove on the right hand for a left-hander, ball from the left hand
-- [ ] T022 [US2] Owner playtest, `All four match-ups` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result (SC-008)
+- [X] T022 [US2] Owner playtest, `All four match-ups` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result (SC-008)
 
 **Checkpoint**: all four match-ups play. Releasable with US3's checks.
 
