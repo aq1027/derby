@@ -34,7 +34,7 @@ the Settings close-up that eleven rows need. US3 makes the choice wait for the n
 
 **Purpose**: Confirm the starting point.
 
-- [ ] T001 Run `cargo test`, fmt, clippy and the wasm check on the unchanged code, `tests/round_flow.rs` included, and build the release `.wasm`. Compare with the baseline in `specs/011-handedness/quickstart.md` and correct the table if they differ
+- [X] T001 Run `cargo test`, fmt, clippy and the wasm check on the unchanged code, `tests/round_flow.rs` included, and build the release `.wasm`. Compare with the baseline in `specs/011-handedness/quickstart.md` and correct the table if they differ
 
 ---
 
@@ -42,10 +42,10 @@ the Settings close-up that eleven rows need. US3 makes the choice wait for the n
 
 **Purpose**: The match-up exists in the rules, the save and the round, always right against right, and changes nothing.
 
-- [ ] T002 [P] In `src/game/pitching.rs`, add `Hand` and `MatchUp` (data-model.md `Hand`, `Hand.sign`, `MatchUp.batter`, `MatchUp.pitcher`), and the two mirrors of contracts/mirror-rules.md `Terms`: a point across the pitch line and a turning axis. Tests first: the defaults are right, a mirror twice is no change, and `sign` is +1 and −1
-- [ ] T003 [P] In `src/platform/persistence.rs`, add `batter_hand` and `pitcher_hand` to `PlayerSettings` as settings version 8 (data-model.md `Player settings.batter_hand`, `Player settings.pitcher_hand`; contracts/settings-rows.md `Storage`). Tests first: versions 1 to 7, a v0.4.0 save of version 7 among them, read with both hands right and every other field kept; an unknown or missing hand reads as right; Restore defaults gives right; best scores untouched (FR-010, FR-013)
-- [ ] T004 In `src/game/pitch.rs`, add `Pitch::for_match_up` and keep `Pitch::new` as right against right. The pitch keeps its match-up and gives its location in the world and in the batter's terms (data-model.md `Pitch.location (world)`, `Pitch.location (batter's terms)`, `Pitch.plan`; contracts/mirror-rules.md `The pitch`). In `src/game/swing.rs`, make `SwingResult::resolve_pitch` take the location in the batter's terms. The path itself is not mirrored yet (T017). Every existing test passes unedited
-- [ ] T005 In `src/app.rs`, take the match-up from `PlayerSettings` at the start of every round with the difficulty (`GameplaySession::begin_round`), build pitches with `Pitch::for_match_up`, and publish the match-up in `PresentationSnapshot`: the round's during a round, the settings' otherwise (contracts/settings-rows.md `The round's match-up`; FR-009). Test first: a round started right against right keeps it after the settings change mid-round, and the next round takes the new one
+- [X] T002 [P] In `src/game/pitching.rs`, add `Hand` and `MatchUp` (data-model.md `Hand`, `Hand.sign`, `MatchUp.batter`, `MatchUp.pitcher`), and the two mirrors of contracts/mirror-rules.md `Terms`: a point across the pitch line and a turning axis. Tests first: the defaults are right, a mirror twice is no change, and `sign` is +1 and −1
+- [X] T003 [P] In `src/platform/persistence.rs`, add `batter_hand` and `pitcher_hand` to `PlayerSettings` as settings version 8 (data-model.md `Player settings.batter_hand`, `Player settings.pitcher_hand`; contracts/settings-rows.md `Storage`). Tests first: versions 1 to 7, a v0.4.0 save of version 7 among them, read with both hands right and every other field kept; an unknown or missing hand reads as right; Restore defaults gives right; best scores untouched (FR-010, FR-013)
+- [X] T004 In `src/game/pitch.rs`, add `Pitch::for_match_up` and keep `Pitch::new` as right against right. The pitch keeps its match-up and gives its location in the world and in the batter's terms (data-model.md `Pitch.location (world)`, `Pitch.location (batter's terms)`, `Pitch.plan`; contracts/mirror-rules.md `The pitch`). In `src/game/swing.rs`, make `SwingResult::resolve_pitch` take the location in the batter's terms. The path itself is not mirrored yet (T017). Every existing test passes unedited
+- [X] T005 In `src/app.rs`, take the match-up from `PlayerSettings` at the start of every round with the difficulty (`GameplaySession::begin_round`), build pitches with `Pitch::for_match_up`, and publish the match-up in `PresentationSnapshot`: the round's during a round, the settings' otherwise (contracts/settings-rows.md `The round's match-up`; FR-009). Test first: a round started right against right keeps it after the settings change mid-round, and the next round takes the new one
 
 **Checkpoint**: nothing has changed on the screen or in any recorded value, and every part of the game can read the match-up.
 

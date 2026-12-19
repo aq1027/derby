@@ -239,6 +239,14 @@ impl Location {
         -(LOCATION_SHIFT_STEPS * self.u.clamp(-1.0, 1.0)).round() as i64
     }
 
+    /// The same place across the pitch line: inside and outside swap, the height stays (spec 011).
+    pub fn mirrored(self) -> Self {
+        Self {
+            u: -self.u,
+            v: self.v,
+        }
+    }
+
     /// How close the pitch is to a corner of the zone: 0 within `CORNER_FROM` of the middle, rising
     /// smoothly to 1 at a corner and past it (spec 008 research R5).
     pub fn corner(self) -> f32 {
@@ -246,6 +254,98 @@ impl Location {
         let t = (from_middle - CORNER_FROM) / (std::f32::consts::SQRT_2 - CORNER_FROM);
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// A point mirrored across the pitch line, x = 0 (spec 011 contracts/mirror-rules.md `Terms`).
+pub fn mirror_point(point: Vec3) -> Vec3 {
+    Vec3::new(-point.x, point.y, point.z)
+}
+
+/// A turning axis mirrored across the pitch line: a mirror turns things the other way, so the
+/// components in the mirror's plane flip and the one across it stays.
+pub fn mirror_axis(axis: Vec3) -> Vec3 {
+    Vec3::new(axis.x, -axis.y, -axis.z)
+}
+
+/// The hand a batter bats or a pitcher throws with (spec 011 data-model.md `Hand`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Hand {
+    #[default]
+    Right,
+    Left,
+}
+
+impl Hand {
+    /// The Settings row's order; Left/Right wrap around.
+    pub const ALL: [Self; 2] = [Self::Right, Self::Left];
+
+    /// The factor on x that takes right-handed terms to this hand's: +1 for right, -1 for left.
+    pub const fn sign(self) -> f32 {
+        match self {
+            Hand::Right => 1.0,
+            Hand::Left => -1.0,
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        let count = Self::ALL.len() as i32;
+        Self::ALL[(self as i32 + direction.signum()).rem_euclid(count) as usize]
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Hand::Right => "Right",
+            Hand::Left => "Left",
+        }
+    }
+
+    /// `point` taken between right-handed terms and this hand's: untouched for a right hand, bit for
+    /// bit, and mirrored for a left one. The mirror is its own inverse, so this goes both ways.
+    pub fn point(self, point: Vec3) -> Vec3 {
+        match self {
+            Hand::Right => point,
+            Hand::Left => mirror_point(point),
+        }
+    }
+
+    /// A turning axis taken between right-handed terms and this hand's, as `point` is.
+    pub fn axis(self, axis: Vec3) -> Vec3 {
+        match self {
+            Hand::Right => axis,
+            Hand::Left => mirror_axis(axis),
+        }
+    }
+
+    /// A location taken between right-handed terms and this hand's, as `point` is.
+    pub fn location(self, location: Location) -> Location {
+        match self {
+            Hand::Right => location,
+            Hand::Left => location.mirrored(),
+        }
+    }
+}
+
+/// The two hands of a round, fixed from its start to its end (spec 011 data-model.md `Match-up`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MatchUp {
+    /// Where the batter stands, the pull side, and which side of the plate is inside.
+    pub batter: Hand,
+    /// The throwing arm, and which way each pitch breaks.
+    pub pitcher: Hand,
+}
+
+impl MatchUp {
+    /// Every round before spec 011.
+    pub const RIGHT_AGAINST_RIGHT: Self = Self {
+        batter: Hand::Right,
+        pitcher: Hand::Right,
+    };
+
+    /// Whether both bat and throw with the same hand. A pitch's side as the batter sees it flips
+    /// when they differ.
+    pub fn same_hands(self) -> bool {
+        self.batter == self.pitcher
     }
 }
 
@@ -860,5 +960,80 @@ mod tests {
                 .collect::<Vec<_>>(),
             "other swings"
         );
+    }
+
+    // --- Spec 011 T002: the hands and the mirror (data-model.md, contracts/mirror-rules.md) ---
+
+    use super::{Hand, MatchUp, mirror_axis, mirror_point};
+
+    #[test]
+    fn both_hands_are_right_by_default() {
+        assert_eq!(Hand::default(), Hand::Right);
+        assert_eq!(
+            MatchUp::default(),
+            MatchUp {
+                batter: Hand::Right,
+                pitcher: Hand::Right,
+            }
+        );
+        assert_eq!(MatchUp::RIGHT_AGAINST_RIGHT, MatchUp::default());
+        assert!(MatchUp::default().same_hands());
+        let crossed = MatchUp {
+            batter: Hand::Left,
+            pitcher: Hand::Right,
+        };
+        assert!(!crossed.same_hands());
+    }
+
+    #[test]
+    fn a_hands_sign_is_plus_one_for_right_and_minus_one_for_left() {
+        assert_eq!(Hand::Right.sign(), 1.0);
+        assert_eq!(Hand::Left.sign(), -1.0);
+        for hand in Hand::ALL {
+            assert_eq!(hand.stepped(1).stepped(-1), hand, "{hand:?}");
+            assert_ne!(
+                hand.stepped(1),
+                hand,
+                "{hand:?}: two values, so a step changes it"
+            );
+        }
+        assert_eq!(Hand::Right.name(), "Right");
+        assert_eq!(Hand::Left.name(), "Left");
+    }
+
+    #[test]
+    fn a_mirror_twice_is_no_change() {
+        let points = [
+            Vec3::new(0.3, 1.1, -0.2),
+            Vec3::new(-28.0, 4.5, 3.0),
+            Vec3::new(0.0, 2.0, 22.5),
+            Vec3::new(-0.0, 0.12, -2.75),
+        ];
+        for point in points {
+            let mirrored = mirror_point(point);
+            assert_eq!(mirrored, Vec3::new(-point.x, point.y, point.z), "{point}");
+            assert_eq!(mirror_point(mirrored), point, "{point}");
+            let axis = mirror_axis(point);
+            assert_eq!(axis, Vec3::new(point.x, -point.y, -point.z), "{point}");
+            assert_eq!(mirror_axis(axis), point, "{point}");
+            // A right hand leaves both untouched, bit for bit.
+            assert_eq!(Hand::Right.point(point), point, "{point}");
+            assert_eq!(Hand::Right.axis(point), point, "{point}");
+            assert_eq!(Hand::Left.point(point), mirrored, "{point}");
+            assert_eq!(Hand::Left.axis(point), axis, "{point}");
+        }
+        for (u, v) in [(1.0, 0.0), (-0.5, 0.25), (1.3, -1.7), (0.0, 0.0)] {
+            let location = at(u, v);
+            let mirrored = location.mirrored();
+            assert_eq!((mirrored.u(), mirrored.v()), (-u, v), "({u}, {v})");
+            assert_eq!(mirrored.mirrored(), location, "({u}, {v})");
+            assert_eq!(Hand::Right.location(location), location, "({u}, {v})");
+            assert_eq!(Hand::Left.location(location), mirrored, "({u}, {v})");
+            assert_eq!(
+                mirrored.target(),
+                mirror_point(location.target()),
+                "({u}, {v}): the pitch line is x = 0"
+            );
+        }
     }
 }

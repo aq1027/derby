@@ -94,7 +94,7 @@ impl SwingResult {
     }
 
     /// Resolves a swing at `pitch` `contact_step` steps after its release: the pitch gives the
-    /// ideal moment, the window and the location. `swing_number` (1 to 10 within the round) and
+    /// ideal moment, the window and the location in the batter's terms (spec 011). `swing_number` (1 to 10 within the round) and
     /// the round `seed` choose the swing's random stream, so the same inputs always give the same
     /// result, however many pitches were let go before it.
     pub fn resolve_pitch(
@@ -110,7 +110,7 @@ impl SwingResult {
             load,
             pitch.ideal_contact_step(),
             pitch.valid_window(),
-            pitch.plan().location,
+            pitch.batter_location(),
             seed,
         )
     }

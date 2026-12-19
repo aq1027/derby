@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 use bevy::math::Vec3;
 
 use super::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
-use super::pitching::{Difficulty, PitchPlan};
+use super::pitching::{Difficulty, Location, MatchUp, PitchPlan};
 
 /// One scale for regulation field dimensions and rule-owned flight distances.
 pub const SCENE_UNITS_PER_FOOT: f32 = 50.0 / DEFAULT_FENCE_DISTANCE_FEET;
@@ -39,7 +39,10 @@ const STEPS_PER_SECOND: f32 = 120.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pitch {
     id: u64,
+    /// What the pitcher chose, in the pitcher's terms: as if right-handed (spec 011).
     plan: PitchPlan,
+    /// The round's batter and pitcher.
+    match_up: MatchUp,
     mph: u32,
     /// The ball's path without its bend: the whole path of a pitch that does not break.
     velocity: Vec3,
@@ -55,14 +58,28 @@ pub struct Pitch {
 }
 
 impl Pitch {
+    /// A right-handed pitcher's pitch to a right-handed batter: every pitch before spec 011.
     pub fn new(id: u64, difficulty: Difficulty, plan: PitchPlan) -> Self {
+        Self::for_match_up(id, difficulty, plan, MatchUp::RIGHT_AGAINST_RIGHT)
+    }
+
+    /// The pitch `plan` gives in `match_up` (spec 011 contracts/mirror-rules.md `The pitch`). The
+    /// ideal moment comes from the location in the batter's terms.
+    pub fn for_match_up(
+        id: u64,
+        difficulty: Difficulty,
+        plan: PitchPlan,
+        match_up: MatchUp,
+    ) -> Self {
         let ratio = plan.kind.speed_ratio();
         let plate_step = (difficulty.fastball_steps() as f32 / ratio).round() as u64;
         let seconds_to_plate = plate_step as f32 / STEPS_PER_SECOND;
-        let ideal_contact_step = plate_step.saturating_add_signed(plan.location.ideal_shift());
+        let batter_location = batter_location(plan, match_up);
+        let ideal_contact_step = plate_step.saturating_add_signed(batter_location.ideal_shift());
         let mut pitch = Self {
             id,
             plan,
+            match_up,
             mph: (difficulty.fastball_mph() as f32 * ratio).round() as u32,
             velocity: (plan.location.target() - PITCH_RELEASE_POSITION) / seconds_to_plate,
             bend: plan.kind.bend(),
@@ -87,8 +104,24 @@ impl Pitch {
         self.id
     }
 
+    /// What the pitcher chose, in the pitcher's terms.
     pub fn plan(&self) -> PitchPlan {
         self.plan
+    }
+
+    pub fn match_up(&self) -> MatchUp {
+        self.match_up
+    }
+
+    /// Where the pitch really crosses: the plan's location, mirrored for a left-handed pitcher.
+    pub fn location(&self) -> Location {
+        self.match_up.pitcher.location(self.plan.location)
+    }
+
+    /// Where the pitch crosses as the batter sees it, as if right-handed: + is inside to this
+    /// batter.
+    pub fn batter_location(&self) -> Location {
+        batter_location(self.plan, self.match_up)
     }
 
     /// The speed shown once the pitch is over.
@@ -179,6 +212,13 @@ impl Pitch {
         self.has_been_swung = true;
         true
     }
+}
+
+/// The plan's location in the batter's terms: mirrored for a left-handed pitcher into the world,
+/// then for a left-handed batter out of it.
+fn batter_location(plan: PitchPlan, match_up: MatchUp) -> Location {
+    let world = match_up.pitcher.location(plan.location);
+    match_up.batter.location(world)
 }
 
 #[cfg(test)]
@@ -434,6 +474,105 @@ mod tests {
             assert!(
                 pitch.position_at(*window.end()).z > CATCHER_GLOVE_DEPTH,
                 "{context}"
+            );
+        }
+    }
+
+    // --- Spec 011 T004: the pitch keeps its match-up (contracts/mirror-rules.md `The pitch`) ---
+
+    use crate::game::pitching::{Hand, MatchUp};
+
+    fn match_ups() -> [MatchUp; 4] {
+        [Hand::Right, Hand::Left]
+            .map(|batter| [Hand::Right, Hand::Left].map(|pitcher| MatchUp { batter, pitcher }))
+            .concat()
+            .try_into()
+            .expect("four")
+    }
+
+    #[test]
+    fn right_against_right_is_the_pitch_of_before() {
+        for (pitch, context) in every_pitch() {
+            let plan = pitch.plan();
+            for difficulty in [Difficulty::Medium, Difficulty::Hard] {
+                let before = Pitch::new(1, difficulty, plan);
+                let now = Pitch::for_match_up(1, difficulty, plan, MatchUp::RIGHT_AGAINST_RIGHT);
+                assert_eq!(now, before, "{context}");
+                assert_eq!(now.match_up(), MatchUp::RIGHT_AGAINST_RIGHT, "{context}");
+                assert_eq!(now.location(), plan.location, "{context}");
+                assert_eq!(now.batter_location(), plan.location, "{context}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_location_is_mirrored_by_the_pitchers_hand_then_the_batters() {
+        for (u, v) in [(1.0, 0.0), (-0.5, 0.5), (1.3, -0.25), (0.0, 0.0)] {
+            let location = Location::new(u, v).expect("finite");
+            let plan = PitchPlan {
+                kind: PitchType::Slider,
+                location,
+            };
+            for match_up in match_ups() {
+                let pitch = Pitch::for_match_up(3, Difficulty::Hard, plan, match_up);
+                let context = format!("({u}, {v}) {match_up:?}");
+                assert_eq!(
+                    pitch.plan(),
+                    plan,
+                    "{context}: the plan stays in the pitcher's terms"
+                );
+                assert_eq!(pitch.match_up(), match_up, "{context}");
+                let world = match match_up.pitcher {
+                    Hand::Right => location,
+                    Hand::Left => location.mirrored(),
+                };
+                assert_eq!(pitch.location(), world, "{context}");
+                let batters = match match_up.batter {
+                    Hand::Right => world,
+                    Hand::Left => world.mirrored(),
+                };
+                assert_eq!(pitch.batter_location(), batters, "{context}");
+                // With the hands the same, the batter sees the plan's own side.
+                if match_up.same_hands() {
+                    assert_eq!(pitch.batter_location(), location, "{context}");
+                } else {
+                    assert_eq!(pitch.batter_location(), location.mirrored(), "{context}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_ideal_moment_follows_the_location_in_the_batters_terms() {
+        // On the first-base side (-X): away from a right-hander, inside to a left-hander.
+        let plan = PitchPlan {
+            kind: PitchType::FourSeam,
+            location: Location::new(-1.0, 0.0).expect("finite"),
+        };
+        let against = |batter| {
+            let match_up = MatchUp {
+                batter,
+                pitcher: Hand::Right,
+            };
+            Pitch::for_match_up(1, Difficulty::Starter, plan, match_up)
+        };
+        assert_eq!(
+            against(Hand::Right).ideal_contact_step(),
+            76,
+            "later outside"
+        );
+        assert_eq!(
+            against(Hand::Left).ideal_contact_step(),
+            68,
+            "sooner inside"
+        );
+        for match_up in match_ups() {
+            let pitch = Pitch::for_match_up(1, Difficulty::Starter, plan, match_up);
+            let shift = pitch.ideal_contact_step() as i64 - pitch.plate_step() as i64;
+            assert_eq!(shift, pitch.batter_location().ideal_shift(), "{match_up:?}");
+            assert_eq!(
+                *pitch.valid_window().start(),
+                pitch.ideal_contact_step() - 15
             );
         }
     }

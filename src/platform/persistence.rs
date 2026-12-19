@@ -1,9 +1,9 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::game::pitching::Difficulty;
+use crate::game::pitching::{Difficulty, Hand, MatchUp};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 7;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 8;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -271,10 +271,10 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 7 (spec 002's `contracts/settings-storage.md`, extended by
+/// Player settings, schema version 8 (spec 002's `contracts/settings-storage.md`, extended by
 /// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md`, spec 008's
-/// `contracts/round-and-modes.md`, spec 009's `contracts/camera-height.md` and spec 010's
-/// `contracts/glide.md`).
+/// `contracts/round-and-modes.md`, spec 009's `contracts/camera-height.md`, spec 010's
+/// `contracts/glide.md` and spec 011's `contracts/settings-rows.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -301,6 +301,12 @@ pub struct PlayerSettings {
     /// The mode the next round is played in, picked on the title; versions 1 to 4 load as Starter.
     #[serde(serialize_with = "serialize_difficulty")]
     pub difficulty: Difficulty,
+    /// The batter's hand for the next round; versions 1 to 7 load as right.
+    #[serde(serialize_with = "serialize_hand")]
+    pub batter_hand: Hand,
+    /// The pitcher's hand for the next round; versions 1 to 7 load as right.
+    #[serde(serialize_with = "serialize_hand")]
+    pub pitcher_hand: Hand,
 }
 
 impl Default for PlayerSettings {
@@ -319,12 +325,14 @@ impl Default for PlayerSettings {
             ball_flight: BallFlight::Natural,
             touch_zones: TouchZones::LeftLoads,
             difficulty: Difficulty::Starter,
+            batter_hand: Hand::Right,
+            pitcher_hand: Hand::Right,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 7; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 8; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -338,7 +346,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=7)) {
+        if !matches!(version, Some(1..=8)) {
             return defaults;
         }
 
@@ -356,7 +364,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=7)) {
+        if matches!(version, Some(2..=8)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -370,30 +378,38 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3..=7)) {
+        if matches!(version, Some(3..=8)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if matches!(version, Some(4..=7)) {
+        if matches!(version, Some(4..=8)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
         }
-        if matches!(version, Some(5..=7)) {
+        if matches!(version, Some(5..=8)) {
             settings.difficulty = text_field("difficulty")
                 .and_then(difficulty_from_storage_name)
                 .unwrap_or(defaults.difficulty);
         }
-        if matches!(version, Some(6 | 7)) {
+        if matches!(version, Some(6..=8)) {
             settings.camera_height = text_field("camera_height")
                 .and_then(CameraHeight::from_storage_name)
                 .unwrap_or(defaults.camera_height);
         }
-        if version == Some(7) {
+        if matches!(version, Some(7 | 8)) {
             settings.ball_flight = text_field("ball_flight")
                 .and_then(BallFlight::from_storage_name)
                 .unwrap_or(defaults.ball_flight);
+        }
+        if version == Some(8) {
+            settings.batter_hand = text_field("batter_hand")
+                .and_then(hand_from_storage_name)
+                .unwrap_or(defaults.batter_hand);
+            settings.pitcher_hand = text_field("pitcher_hand")
+                .and_then(hand_from_storage_name)
+                .unwrap_or(defaults.pitcher_hand);
         }
         settings
     }
@@ -486,6 +502,14 @@ impl PlayerSettings {
         }
     }
 
+    /// The match-up a round started now would be played in.
+    pub fn match_up(&self) -> MatchUp {
+        MatchUp {
+            batter: self.batter_hand,
+            pitcher: self.pitcher_hand,
+        }
+    }
+
     /// Resets every row of the Settings screen. The difficulty is picked on the title, so it stays.
     pub fn restore_defaults(&mut self) {
         *self = Self {
@@ -516,6 +540,24 @@ fn serialize_difficulty<S: serde::Serializer>(
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(difficulty_storage_name(*difficulty))
+}
+
+/// The name a hand is saved under.
+fn hand_storage_name(hand: Hand) -> &'static str {
+    match hand {
+        Hand::Right => "right",
+        Hand::Left => "left",
+    }
+}
+
+fn hand_from_storage_name(name: &str) -> Option<Hand> {
+    Hand::ALL
+        .into_iter()
+        .find(|&hand| hand_storage_name(hand) == name)
+}
+
+fn serialize_hand<S: serde::Serializer>(hand: &Hand, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(hand_storage_name(*hand))
 }
 
 fn normalize_volume(raw: f64) -> u8 {
@@ -740,7 +782,7 @@ mod tests {
         RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key,
         records_to_save,
     };
-    use crate::game::pitching::Difficulty;
+    use crate::game::pitching::{Difficulty, Hand};
 
     fn record(score: u32, home_runs: u32, longest_hit: f32) -> LocalRecord {
         LocalRecord::new(score, home_runs, longest_hit).expect("valid record")
@@ -834,6 +876,8 @@ mod tests {
             ball_flight: BallFlight::Turbo,
             touch_zones: TouchZones::RightLoads,
             difficulty: Difficulty::Medium,
+            batter_hand: Hand::Left,
+            pitcher_hand: Hand::Left,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -874,13 +918,13 @@ mod tests {
     }
 
     #[test]
-    fn version_seven_is_written_with_every_field() {
+    fn version_eight_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 7,
+                "schema_version": 8,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -892,7 +936,9 @@ mod tests {
                 "camera_height": "middle",
                 "ball_flight": "natural",
                 "touch_zones": "left_loads",
-                "difficulty": "starter"
+                "difficulty": "starter",
+                "batter_hand": "right",
+                "pitcher_hand": "right"
             })
         );
     }
@@ -919,7 +965,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 7, "always held and written as 7");
+        assert_eq!(migrated.schema_version, 8, "always held and written as 8");
     }
 
     #[test]
@@ -1034,7 +1080,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 7, "always held and written as 7");
+            assert_eq!(migrated.schema_version, 8, "always held and written as 8");
         }
     }
 
@@ -1144,7 +1190,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 7,
+                schema_version: 8,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1157,6 +1203,8 @@ mod tests {
                 ball_flight: BallFlight::Natural,
                 touch_zones: TouchZones::RightLoads,
                 difficulty: Difficulty::Hard,
+                batter_hand: Hand::Right,
+                pitcher_hand: Hand::Right,
             }
         );
     }
@@ -1192,7 +1240,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 7, "always held and written as 7");
+        assert_eq!(migrated.schema_version, 8, "always held and written as 8");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -1284,7 +1332,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 7,
+                schema_version: 8,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1297,6 +1345,8 @@ mod tests {
                 ball_flight: BallFlight::Natural,
                 touch_zones: TouchZones::RightLoads,
                 difficulty: Difficulty::Hard,
+                batter_hand: Hand::Right,
+                pitcher_hand: Hand::Right,
             }
         );
         for version in 1..=6 {
@@ -1319,7 +1369,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":8,"sound_enabled":false,"ball_flight":"quick"}"#),
+            Some(r#"{"schema_version":9,"sound_enabled":false,"batter_hand":"left"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -1365,7 +1415,7 @@ mod tests {
             )));
             assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
             assert!(!settings.sound_enabled, "{version}");
-            assert_eq!(settings.schema_version, 7, "{version}");
+            assert_eq!(settings.schema_version, 8, "{version}");
         }
         let v4 = stored_v4(
             r#""theme":"arcade","volume_percent":20,"camera_view":"side",
@@ -1538,10 +1588,140 @@ mod tests {
             camera_height: CameraHeight::High,
             ball_flight: BallFlight::Quick,
             touch_zones: TouchZones::RightLoads,
+            batter_hand: Hand::Left,
+            pitcher_hand: Hand::Left,
             ..PlayerSettings::default()
         };
         settings.restore_defaults();
         assert_eq!(settings, PlayerSettings::default());
+    }
+
+    // --- Spec 011 T003: the batter's and the pitcher's hands (FR-010, FR-013) ---
+
+    /// What v0.4.0 saved, field for field, with nothing at its default.
+    const SAVED_BY_V0_4_0: &str = r#"{"schema_version":7,"sound_enabled":false,"reduced_motion":true,"theme":"arcade","volume_percent":70,"ui_size":"large","camera_shake":false,"timing_meter":false,"camera_view":"side","camera_height":"low","ball_flight":"turbo","touch_zones":"right_loads","difficulty":"hard"}"#;
+
+    #[test]
+    fn settings_saved_by_v0_4_0_keep_every_field_and_start_right_against_right() {
+        let settings = PlayerSettings::from_storage_value(Some(SAVED_BY_V0_4_0));
+        assert_eq!(
+            settings,
+            PlayerSettings {
+                schema_version: 8,
+                sound_enabled: false,
+                reduced_motion: Some(true),
+                theme: ThemeId::Arcade,
+                volume_percent: 70,
+                ui_size: UiSize::Large,
+                camera_shake: false,
+                timing_meter: false,
+                camera_view: CameraView::Side,
+                camera_height: CameraHeight::Low,
+                ball_flight: BallFlight::Turbo,
+                touch_zones: TouchZones::RightLoads,
+                difficulty: Difficulty::Hard,
+                batter_hand: Hand::Right,
+                pitcher_hand: Hand::Right,
+            }
+        );
+        let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
+        let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_4_0).unwrap();
+        let mut expected = before.as_object().unwrap().clone();
+        expected.insert("schema_version".into(), 8.into());
+        expected.insert("batter_hand".into(), "right".into());
+        expected.insert("pitcher_hand".into(), "right".into());
+        assert_eq!(saved, serde_json::Value::Object(expected), "written back");
+    }
+
+    #[test]
+    fn versions_one_to_seven_start_right_handed_and_ignore_a_stray_hand() {
+        for version in 1..=7 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"batter_hand":"left","pitcher_hand":"left"}}"#
+            )));
+            assert_eq!(
+                settings,
+                PlayerSettings {
+                    sound_enabled: false,
+                    ..PlayerSettings::default()
+                },
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_eight_reads_each_hand_and_falls_back_on_its_own() {
+        let stored = |fields: &str| {
+            let raw = format!(r#"{{"schema_version":8,{fields}}}"#);
+            PlayerSettings::from_storage_value(Some(&raw))
+        };
+        for batter in Hand::ALL {
+            for pitcher in Hand::ALL {
+                let (b, p) = (batter.name().to_lowercase(), pitcher.name().to_lowercase());
+                let settings = stored(&format!(r#""batter_hand":"{b}","pitcher_hand":"{p}""#));
+                assert_eq!(
+                    (settings.batter_hand, settings.pitcher_hand),
+                    (batter, pitcher)
+                );
+                let restored =
+                    PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
+                assert_eq!(restored, settings);
+            }
+        }
+        let others = r#""theme":"minimal","ball_flight":"quick","difficulty":"medium""#;
+        let kept = PlayerSettings {
+            theme: ThemeId::Minimal,
+            ball_flight: BallFlight::Quick,
+            difficulty: Difficulty::Medium,
+            ..PlayerSettings::default()
+        };
+        for invalid in [r#""LEFT""#, r#""ambidextrous""#, "1", "null", "{}"] {
+            let settings = stored(&format!(
+                r#"{others},"batter_hand":{invalid},"pitcher_hand":"left""#
+            ));
+            assert_eq!(
+                settings,
+                PlayerSettings {
+                    pitcher_hand: Hand::Left,
+                    ..kept
+                },
+                "batter {invalid}"
+            );
+            let settings = stored(&format!(
+                r#"{others},"batter_hand":"left","pitcher_hand":{invalid}"#
+            ));
+            assert_eq!(
+                settings,
+                PlayerSettings {
+                    batter_hand: Hand::Left,
+                    ..kept
+                },
+                "pitcher {invalid}"
+            );
+        }
+        assert_eq!(stored(others), kept, "missing");
+    }
+
+    #[test]
+    fn the_hands_leave_the_best_scores_alone() {
+        let mut best = LocalBest::default();
+        best.submit(Difficulty::Hard, record(4_000, 4, 410.0));
+        let left = PlayerSettings {
+            batter_hand: Hand::Left,
+            pitcher_hand: Hand::Left,
+            ..PlayerSettings::default()
+        };
+        let written = left.to_storage_value();
+        for key in ["score", "home_runs", "longest_hit", "record"] {
+            assert!(!written.contains(key), "{key} in {written}");
+        }
+        assert_eq!(best.record(Difficulty::Hard), Some(record(4_000, 4, 410.0)));
+        assert_eq!(
+            record_key(Difficulty::Hard),
+            "derby.record.hard",
+            "unchanged"
+        );
     }
 
     #[test]

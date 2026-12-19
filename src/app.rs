@@ -15,7 +15,9 @@ use crate::game::{
     ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight},
     hitting::{FieldZone, HitType, Launch, LoadState, LoadTiming, mix64},
     pitch::{CONTACT_WINDOW_STEPS, LET_GO_STEPS, Pitch},
-    pitching::{Difficulty, Location, PitchPlan, PitchType, PitcherRead, choose, pitch_rng},
+    pitching::{
+        Difficulty, Location, MatchUp, PitchPlan, PitchType, PitcherRead, choose, pitch_rng,
+    },
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
 };
@@ -154,6 +156,8 @@ impl PitchReview {
 pub struct PresentationSnapshot {
     /// The round's mode; on the title, the one picked for the next round.
     pub difficulty: Difficulty,
+    /// The round's batter and pitcher; on the title, the settings' for the next round (spec 011).
+    pub match_up: MatchUp,
     /// The swing to come or just taken (1-10); 0 outside a round.
     pub swing_number: u32,
     pub swing_limit: u32,
@@ -175,6 +179,7 @@ impl Default for PresentationSnapshot {
     fn default() -> Self {
         Self {
             difficulty: Difficulty::Starter,
+            match_up: MatchUp::RIGHT_AGAINST_RIGHT,
             swing_number: 0,
             swing_limit: Round::SWING_LIMIT,
             score: 0,
@@ -659,6 +664,8 @@ struct GameplaySession {
     round: Round,
     /// The mode, from the settings when the round started or restarted.
     difficulty: Difficulty,
+    /// The batter's and pitcher's hands, from the settings when the round started or restarted.
+    match_up: MatchUp,
     /// What the pitcher has seen of the player this round.
     read: PitcherRead,
     round_seed: RoundSeed,
@@ -703,6 +710,7 @@ impl Default for GameplaySession {
         Self {
             round: Round::new(),
             difficulty: Difficulty::Starter,
+            match_up: MatchUp::RIGHT_AGAINST_RIGHT,
             read: PitcherRead::default(),
             round_seed: RoundSeed::default(),
             rounds_seeded: 0,
@@ -735,9 +743,11 @@ impl GameplaySession {
         self.phase_started_step = step;
     }
 
-    /// Sets up a round that is starting or restarting: its mode, its seed, and no swings.
-    fn begin_round(&mut self, difficulty: Difficulty, fixed: Option<&FixedRoundSeed>) {
-        self.difficulty = difficulty;
+    /// Sets up a round that is starting or restarting: its mode and match-up from `settings`, its
+    /// seed, and no swings.
+    fn begin_round(&mut self, settings: &PlayerSettings, fixed: Option<&FixedRoundSeed>) {
+        self.difficulty = settings.difficulty;
+        self.match_up = settings.match_up();
         self.choose_round_seed(fixed);
         self.clear_swings();
     }
@@ -1083,7 +1093,12 @@ fn advance_rules(
                             &mut pitch_rng(session.round_seed.0, thrown),
                         )
                     });
-                session.pitch = Some(Pitch::new(pitch_id, difficulty, plan));
+                session.pitch = Some(Pitch::for_match_up(
+                    pitch_id,
+                    difficulty,
+                    plan,
+                    session.match_up,
+                ));
                 session.launch_step = step;
                 session.begin_phase(step);
                 *ball = session
@@ -1290,7 +1305,7 @@ fn apply_start_round_requests(
         RoundState::Title | RoundState::Complete
     ) && session.round.start()
     {
-        session.begin_round(settings.difficulty, fixed_seed.as_deref());
+        session.begin_round(&settings, fixed_seed.as_deref());
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -1334,7 +1349,7 @@ fn apply_restart_requests(
     }
 
     if session.round.restart() {
-        session.begin_round(settings.difficulty, fixed_seed.as_deref());
+        session.begin_round(&settings, fixed_seed.as_deref());
         session.clear_ball(clock.step, &mut ball);
         initialization.state = session.round.state();
     }
@@ -1479,9 +1494,11 @@ fn synchronize_snapshot(
     mut local_best: ResMut<LocalBest>,
     settings: Res<PlayerSettings>,
 ) {
-    snapshot.difficulty = match session.round.state() {
-        RoundState::Loading | RoundState::LoadFailure | RoundState::Title => settings.difficulty,
-        _ => session.difficulty,
+    (snapshot.difficulty, snapshot.match_up) = match session.round.state() {
+        RoundState::Loading | RoundState::LoadFailure | RoundState::Title => {
+            (settings.difficulty, settings.match_up())
+        }
+        _ => (session.difficulty, session.match_up),
     };
     snapshot.swing_number = swing_number(
         session.round.state(),
@@ -2528,6 +2545,7 @@ mod tests {
     // --- Spec 008 T044: the round's mode (FR-024, FR-025) ---
 
     use super::{REVIEW_LINGER_STEPS, pitch_spin, pitch_spin_axis, pitched_ball};
+    use crate::game::pitching::{Hand, MatchUp};
     use crate::platform::persistence::{LocalBest, LocalRecord, PlayerSettings};
     use bevy::math::Quat;
 
@@ -2571,6 +2589,72 @@ mod tests {
         app.update();
         assert_eq!(snapshot(&app).difficulty, Difficulty::Starter);
         assert_eq!(next_pitch(&mut app).mph(), 85, "the next round");
+    }
+
+    // --- Spec 011 T005: the round's match-up (contracts/settings-rows.md; FR-009) ---
+
+    fn pick_hands(app: &mut App, batter: Hand, pitcher: Hand) {
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        settings.batter_hand = batter;
+        settings.pitcher_hand = pitcher;
+        app.update();
+    }
+
+    #[test]
+    fn a_round_keeps_the_match_up_it_started_with_until_the_next_one() {
+        let lefties = MatchUp {
+            batter: Hand::Left,
+            pitcher: Hand::Left,
+        };
+        let mut app = build_app();
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        assert_eq!(snapshot(&app).match_up, MatchUp::RIGHT_AGAINST_RIGHT);
+
+        app.world_mut().write_message(StartRound);
+        app.update();
+        assert_eq!(
+            next_pitch(&mut app).match_up(),
+            MatchUp::RIGHT_AGAINST_RIGHT
+        );
+
+        pick_hands(&mut app, Hand::Left, Hand::Left);
+        assert_eq!(
+            snapshot(&app).match_up,
+            MatchUp::RIGHT_AGAINST_RIGHT,
+            "a changed setting waits for the next round"
+        );
+        play_pitch(&mut app, false);
+        assert_eq!(
+            next_pitch(&mut app).match_up(),
+            MatchUp::RIGHT_AGAINST_RIGHT,
+            "still right against right"
+        );
+
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(
+            snapshot(&app).match_up,
+            MatchUp::RIGHT_AGAINST_RIGHT,
+            "paused"
+        );
+        app.world_mut().write_message(RestartRound);
+        app.update();
+        assert_eq!(snapshot(&app).match_up, lefties, "the next round");
+        assert_eq!(next_pitch(&mut app).match_up(), lefties);
+
+        // Back on the title, it shows the settings' match-up for the round to come.
+        pick_hands(&mut app, Hand::Right, Hand::Left);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        app.world_mut().write_message(ReturnToTitle);
+        app.update();
+        let crossed = MatchUp {
+            batter: Hand::Right,
+            pitcher: Hand::Left,
+        };
+        assert_eq!(state(&app), RoundState::Title);
+        assert_eq!(snapshot(&app).match_up, crossed, "the title");
     }
 
     #[test]
