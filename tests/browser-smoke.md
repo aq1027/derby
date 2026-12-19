@@ -988,3 +988,42 @@ Recorded 2026-12-18 on `010-hit-feel` at `6504cd1` plus the version change to 0.
 - Not checked, known before release: the iPhone freeze (SC-006, T013 and T020), which only the published site can settle,
   and the frame rate on a real phone. The glide's wait after a landing and the "HOME RUN" text at the contact were not
   answered (T009).
+
+## Spec 011 User Story 1: the left-handed batter (T014) - accepted by the owner on the PC, phone checked by Claude
+
+Recorded 2026-12-19 on `011-handedness` at `db982b5`. Steps from `Left-handed batter (after US1)` in
+`specs/011-handedness/quickstart.md`.
+
+**Owner playtest (PC)**: the owner played the left-handed batter on the PC and said "looks good". The answer covered
+everything at once, not each step. The browser, the window size and the input were not given. The owner chose not to
+play on the phone: "typically if its good on pc its good on phone". They asked Claude to play it there as a second
+opinion.
+
+**Phone and tablet, checked by Claude only, emulated, no real phone.** Headless Chromium 159 (Playwright 1.65.2),
+launched as `tests/e2e/playwright.config.js` does. Two devices held sideways: a Pixel 7 at 863x360 and 2.625x, and a
+Galaxy Tab S9 at 1024x640 and 2.5x. Touches were scripted, with Touch zones on Left loads: hold the left half to
+load, tap the right half to swing. Built from the same code as `db982b5` (the release build in
+`target/e2e-dist`). There were no page or console errors in any run.
+
+- [x] Setting by touch (step 1): on the phone, a tap on Settings opens it in two columns, with Batter: Right under
+      Ball flight. A tap on Batter's ▶ shows Left and saves `batter_hand: "left"` at once. Back, then Start: the
+      round has the left-handed batter. On the tablet, the Batter row shows after Ball flight in the panel beside
+      the preview.
+- [x] Stance and swing (step 2): in the plate view, the batter stands in the first-base box and swings as the
+      mirror of a right-hander, on both devices. In the side view, the camera looks from the first-base side at
+      the batter's front.
+- [x] Early, on time, late (step 3): early hits went to the right line and right-center (phone and tablet). An
+      ideal hit in the phone's side view was a home run to right-center, and the camera pans toward the
+      right-field pole. A late hit on the tablet went down the left line, the opposite field. Misses too early and
+      too late showed the mirrored follow-through.
+- Each swing was timed from the Start tap, one pitch per page load. The timing drifted between runs, so the exact
+  timing (Early, Perfect, Late) was luck, not chosen.
+- Software drawing (llvmpipe) at the tablet's size ran so slowly that game time fell behind, and timed touches
+  missed the pitch. The tablet runs that count used the WSL2 GPU (`DERBY_E2E_GPU=1`). One of those stalled for
+  good, which is known for that GPU path, and the rerun went through.
+- Not judged on a phone: how it feels, and the frame rate on a real device.
+
+Before that, on the PC (T013, 2026-12-18): format, lints, `cargo test` (602 and 25 passed, 1 ignored), the wasm check,
+and Playwright (30 passed, 9 skipped). The release `.wasm` was 9,439,323 bytes. Claude looked at frames of the
+stance, load, contact and follow-through at each height and in the side view, with reduced motion off and on, at
+1280x720 in headless Chromium with the keyboard.

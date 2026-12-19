@@ -39,7 +39,8 @@ const STEPS_PER_SECOND: f32 = 120.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pitch {
     id: u64,
-    /// What the pitcher chose, in the pitcher's terms: as if right-handed (spec 011).
+    /// What the pitcher chose, in the pitcher's terms: as if right-handed (spec 011). The path
+    /// below is already in the world.
     plan: PitchPlan,
     /// The round's batter and pitcher.
     match_up: MatchUp,
@@ -63,8 +64,9 @@ impl Pitch {
         Self::for_match_up(id, difficulty, plan, MatchUp::RIGHT_AGAINST_RIGHT)
     }
 
-    /// The pitch `plan` gives in `match_up` (spec 011 contracts/mirror-rules.md `The pitch`). The
-    /// ideal moment comes from the location in the batter's terms.
+    /// The pitch `plan` gives in `match_up` (spec 011 contracts/mirror-rules.md `The pitch`): the
+    /// right-hander's path, mirrored across the pitch line for a left-handed pitcher, with the same
+    /// speed and timing. The ideal moment comes from the location in the batter's terms.
     pub fn for_match_up(
         id: u64,
         difficulty: Difficulty,
@@ -81,8 +83,9 @@ impl Pitch {
             plan,
             match_up,
             mph: (difficulty.fastball_mph() as f32 * ratio).round() as u32,
-            velocity: (plan.location.target() - PITCH_RELEASE_POSITION) / seconds_to_plate,
-            bend: plan.kind.bend(),
+            velocity: (match_up.pitcher.location(plan.location).target() - PITCH_RELEASE_POSITION)
+                / seconds_to_plate,
+            bend: match_up.pitcher.point(plan.kind.bend()),
             elapsed_steps: 0,
             plate_step,
             ideal_contact_step,
@@ -174,9 +177,9 @@ impl Pitch {
         position
     }
 
-    /// Where the ball crosses the plate.
+    /// Where the ball crosses the plate: the world location's target.
     pub fn crossing(&self) -> Vec3 {
-        self.plan.location.target()
+        self.location().target()
     }
 
     /// Seconds from the release until the ball reaches the catcher's glove. No pitch bends toward or
@@ -575,6 +578,174 @@ mod tests {
                 pitch.ideal_contact_step() - 15
             );
         }
+    }
+
+    // --- Spec 011 T015: a left-handed pitcher's pitch is the mirror (SC-003, FR-014) ---
+
+    use super::SCENE_UNITS_PER_FOOT;
+    use crate::game::hitting::HitRng;
+    use crate::game::pitching::{PitcherRead, choose, mirror_point, pitch_rng};
+
+    /// The other hand.
+    fn other(hand: Hand) -> Hand {
+        match hand {
+            Hand::Right => Hand::Left,
+            Hand::Left => Hand::Right,
+        }
+    }
+
+    /// Every plan each difficulty can choose: Starter's and Medium's over the zone, and Hard's in
+    /// and out of it.
+    fn every_plan() -> Vec<(Difficulty, PitchPlan)> {
+        let strikes = || zone_grid().map(|(u, v)| Location::new(u, v).expect("finite"));
+        let starter = strikes().map(|location| {
+            let kind = PitchType::FourSeam;
+            (Difficulty::Starter, PitchPlan { kind, location })
+        });
+        let others = PitchType::ALL.into_iter().flat_map(|kind| {
+            let medium = strikes().map(move |location| (Difficulty::Medium, location));
+            let hard = strikes()
+                .chain(places_outside(kind))
+                .map(|location| (Difficulty::Hard, location));
+            medium
+                .chain(hard)
+                .map(move |(difficulty, location)| (difficulty, PitchPlan { kind, location }))
+                .collect::<Vec<_>>()
+        });
+        starter.chain(others).collect()
+    }
+
+    #[test]
+    fn a_left_handed_pitchers_pitch_is_the_mirror_of_a_right_handers() {
+        let inch = SCENE_UNITS_PER_FOOT / 12.0;
+        let mut steps = 0;
+        for (difficulty, plan) in every_plan() {
+            for batter in [Hand::Right, Hand::Left] {
+                let right = MatchUp {
+                    batter,
+                    pitcher: Hand::Right,
+                };
+                // The same pitch thrown from the other side to the batter on the other side.
+                let left = MatchUp {
+                    batter: other(batter),
+                    pitcher: Hand::Left,
+                };
+                let right = Pitch::for_match_up(1, difficulty, plan, right);
+                let left = Pitch::for_match_up(1, difficulty, plan, left);
+                let context = format!("{difficulty:?} {plan:?}, {batter:?} batter");
+                assert_eq!(left.mph(), right.mph(), "{context}");
+                assert_eq!(left.plate_step(), right.plate_step(), "{context}");
+                assert_eq!(
+                    left.ideal_contact_step(),
+                    right.ideal_contact_step(),
+                    "{context}"
+                );
+                assert_eq!(left.valid_window(), right.valid_window(), "{context}");
+                assert_eq!(left.let_go_step(), right.let_go_step(), "{context}");
+                assert_eq!(left.glove_step(), right.glove_step(), "{context}");
+                assert_eq!(left.location(), right.location().mirrored(), "{context}");
+                assert_eq!(left.batter_location(), right.batter_location(), "{context}");
+                for step in 0..=left.glove_step() + 1 {
+                    let (mirror, ball) = (
+                        mirror_point(right.position_at(step)),
+                        left.position_at(step),
+                    );
+                    assert!(
+                        mirror.distance(ball) <= inch,
+                        "{context}, step {step}: {ball} vs the mirror {mirror}"
+                    );
+                    steps += 1;
+                }
+                let glove = mirror_point(right.glove_point());
+                assert!(glove.distance(left.glove_point()) <= inch, "{context}");
+                let crossing = mirror_point(right.crossing());
+                assert!(crossing.distance(left.crossing()) <= inch, "{context}");
+            }
+        }
+        assert!(steps > 100_000, "{steps} steps checked");
+    }
+
+    #[test]
+    fn every_pitch_crosses_where_its_world_location_says() {
+        for (difficulty, plan) in every_plan() {
+            for match_up in match_ups() {
+                let pitch = Pitch::for_match_up(1, difficulty, plan, match_up);
+                let context = format!("{difficulty:?} {plan:?} {match_up:?}");
+                let target = pitch.location().target();
+                assert!(pitch.crossing().distance(target) < 1e-5, "{context}");
+                let at_plate = pitch.position_at(pitch.plate_step());
+                assert!(
+                    at_plate.distance(target) < 1e-5,
+                    "{context}: {at_plate} vs {target}"
+                );
+            }
+        }
+    }
+
+    /// One Hard round to the tenth swing in `match_up`. The player swings at what looks like a
+    /// strike to them, early or late by chance, and the pitcher's read takes each pitch as the
+    /// app does: its plan, in the pitcher's terms.
+    fn hard_round(seed: u64, match_up: MatchUp) -> Vec<Pitch> {
+        let (mut read, mut pitches, mut swings) = (PitcherRead::default(), Vec::new(), 0);
+        while swings < 10 {
+            let thrown = pitches.len() as u32;
+            let plan = choose(Difficulty::Hard, &read, &mut pitch_rng(seed, thrown));
+            let pitch = Pitch::for_match_up(u64::from(thrown), Difficulty::Hard, plan, match_up);
+            let mut player = HitRng::for_pitch(!seed, u64::from(thrown));
+            let swings_at = if pitch.batter_location().is_strike() {
+                0.8
+            } else {
+                0.3
+            };
+            let swung = player.uniform() < swings_at;
+            let offset = (player.uniform() * 19.0) as i64 - 9;
+            read.record(pitch.plan(), swung.then_some(offset));
+            swings += u32::from(swung);
+            pitches.push(pitch);
+        }
+        pitches
+    }
+
+    #[test]
+    fn hard_throws_the_same_to_every_match_up_and_each_miss_suits_its_break() {
+        let (mut pitches, mut misses) = (0, 0);
+        for seed in 0..250 {
+            let rounds = match_ups().map(|match_up| hard_round(seed, match_up));
+            let plans = |round: &[Pitch]| round.iter().map(Pitch::plan).collect::<Vec<_>>();
+            for round in &rounds[1..] {
+                assert_eq!(
+                    plans(round),
+                    plans(&rounds[0]),
+                    "seed {seed}: the same pitches"
+                );
+            }
+            for pitch in rounds.iter().flatten() {
+                pitches += 1;
+                let world = pitch.location();
+                if world.is_strike() {
+                    continue;
+                }
+                misses += 1;
+                let context = format!("seed {seed} {:?} {:?}", pitch.match_up(), pitch.plan());
+                // The break in the world: what is left at the plate of the release direction.
+                let plate = pitch.plate_step() as f32;
+                let carried = pitch.position_at(0).lerp(pitch.position_at(1), plate);
+                let broke = pitch.position_at(pitch.plate_step()) - carried;
+                let (u, v) = (world.u(), world.v());
+                match pitch.plan().kind {
+                    PitchType::TwoSeam | PitchType::Slider => assert!(
+                        u.abs() >= 1.0 && u.signum() == broke.x.signum(),
+                        "{context}: misses at {u} and breaks {broke}"
+                    ),
+                    PitchType::Changeup | PitchType::Curveball => {
+                        assert!(v <= -1.0, "{context}: misses low")
+                    }
+                    PitchType::FourSeam => assert!(v > -1.0, "{context}: never low"),
+                }
+            }
+        }
+        assert!(pitches >= 4 * 2_000, "{pitches} pitches");
+        assert!(misses >= pitches / 5, "{misses} misses of {pitches}");
     }
 
     /// Spec 008 T003: the one pitch of specs 001 to 007, recorded before any spec 008 rule

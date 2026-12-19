@@ -16,7 +16,7 @@ use crate::game::{
     hitting::{FieldZone, HitType, Launch, LoadState, LoadTiming, mix64},
     pitch::{CONTACT_WINDOW_STEPS, LET_GO_STEPS, Pitch},
     pitching::{
-        Difficulty, Location, MatchUp, PitchPlan, PitchType, PitcherRead, choose, pitch_rng,
+        Difficulty, Hand, Location, MatchUp, PitchPlan, PitchType, PitcherRead, choose, pitch_rng,
     },
     state::{Round, RoundState},
     swing::{SwingResult, TimingClass},
@@ -143,7 +143,8 @@ impl PitchReview {
         Self {
             kind: pitch.plan().kind,
             mph: pitch.mph(),
-            location: pitch.plan().location,
+            // Where it really crossed: mirrored from the plan for a left-handed pitcher (spec 011).
+            location: pitch.location(),
             path: *pitch,
             swing,
             too_late: swing.is_some_and(|swing| swing.contact_offset > late_limit),
@@ -561,7 +562,18 @@ pub fn carried_pitch_position(pitch: &Pitch, elapsed: u64) -> Vec3 {
 fn pitched_ball(pitch: &Pitch, elapsed: u64) -> BallPresentation {
     BallPresentation::Pitch {
         position: carried_pitch_position(pitch, elapsed),
-        spin: pitch_spin(pitch.plan().kind, elapsed.min(pitch.glove_step())),
+        spin: thrown_spin(pitch, elapsed.min(pitch.glove_step())),
+    }
+}
+
+/// How far `pitch` has turned `elapsed` rule steps after its release: a right-hander's
+/// `pitch_spin`, about the mirrored axis for a left-hander (spec 011 research R4). A rotation about
+/// the mirrored axis `(x, -y, -z)` by the same angle is the quaternion `(x, -y, -z, w)`.
+fn thrown_spin(pitch: &Pitch, elapsed: u64) -> Quat {
+    let spin = pitch_spin(pitch.plan().kind, elapsed);
+    match pitch.match_up().pitcher {
+        Hand::Right => spin,
+        Hand::Left => Quat::from_xyzw(spin.x, -spin.y, -spin.z, spin.w),
     }
 }
 
@@ -3528,6 +3540,69 @@ mod tests {
         ] {
             assert_eq!(wait_for_preparing(outcome, Some(&preparing)), expected);
             assert_eq!(wait_for_preparing(outcome, None), outcome);
+        }
+    }
+
+    // --- Spec 011 T019: the drawn spin and the review for a left-handed pitcher ---
+
+    use crate::game::pitching::mirror_axis;
+
+    fn thrown_by(pitcher: Hand, kind: PitchType, location: Location) -> Pitch {
+        let match_up = MatchUp {
+            batter: Hand::Right,
+            pitcher,
+        };
+        Pitch::for_match_up(1, Difficulty::Hard, PitchPlan { kind, location }, match_up)
+    }
+
+    #[test]
+    fn a_left_handers_pitch_turns_about_the_mirrored_axis() {
+        for kind in PitchType::ALL {
+            let right = thrown_by(Hand::Right, kind, Location::MIDDLE);
+            let left = thrown_by(Hand::Left, kind, Location::MIDDLE);
+            let (axis, _) = pitch_spin_axis(kind);
+            let mirrored = mirror_axis(axis);
+            for elapsed in 0..=right.glove_step() + 5 {
+                let spin = |pitch: &Pitch| match pitched_ball(pitch, elapsed) {
+                    BallPresentation::Pitch { spin, .. } => spin,
+                    other => panic!("a pitch, not {other:?}"),
+                };
+                let (right_spin, left_spin) = (spin(&right), spin(&left));
+                let held = elapsed.min(right.glove_step());
+                assert_eq!(right_spin, pitch_spin(kind, held), "{kind:?}: as before");
+                let angle = right_spin.angle_between(Quat::IDENTITY);
+                let expected = if angle < 1e-6 {
+                    Quat::IDENTITY
+                } else {
+                    Quat::from_axis_angle(mirrored, pitch_spin(kind, held).to_axis_angle().1)
+                };
+                for probe in [Vec3::X, Vec3::Y, Vec3::Z] {
+                    let apart = (left_spin * probe).distance(expected * probe);
+                    assert!(apart < 1e-4, "{kind:?} at {elapsed}: {apart}");
+                }
+                assert!((left_spin * mirrored).distance(mirrored) < 1e-4, "{kind:?}");
+            }
+        }
+        // Backspin and topspin keep their axis; the slider turns the other way.
+        assert_eq!(mirror_axis(pitch_spin_axis(PitchType::FourSeam).0), Vec3::X);
+        assert_eq!(
+            mirror_axis(pitch_spin_axis(PitchType::Curveball).0),
+            Vec3::NEG_X
+        );
+        assert_eq!(mirror_axis(pitch_spin_axis(PitchType::Slider).0), Vec3::Z);
+    }
+
+    #[test]
+    fn the_review_names_where_the_pitch_really_crossed() {
+        for (u, v) in [(1.3, 0.2), (-0.6, 0.5), (0.0, -1.5)] {
+            let location = Location::new(u, v).expect("finite");
+            for kind in [PitchType::TwoSeam, PitchType::Slider] {
+                let right = PitchReview::new(&thrown_by(Hand::Right, kind, location), None);
+                assert_eq!(right.location, location, "a right-hander's, as before");
+                let left = PitchReview::new(&thrown_by(Hand::Left, kind, location), None);
+                assert_eq!(left.location, location.mirrored(), "{kind:?} ({u}, {v})");
+                assert_eq!(left.location.is_strike(), right.location.is_strike());
+            }
         }
     }
 }
