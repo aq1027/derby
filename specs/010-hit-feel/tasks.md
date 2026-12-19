@@ -113,6 +113,9 @@ script on. No pause over a tenth of a second is listed. In the test browser, the
 
 ## Phase 5: User Story 3 - See the hit from the side (Priority: P3)
 
+**Deferred** (owner, 2026-12-18, after v0.4.0 shipped User Stories 1 and 2): "put it on a list of todo for later not now".
+Nothing below is started apart from T021 and T023, which shipped with T010. Pick it up from here when the owner asks.
+
 **Goal**: A Settings choice that shows hits from the side and pitches from behind the plate, on a Settings panel that fits every
 phone.
 
