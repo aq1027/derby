@@ -438,8 +438,11 @@ test("a game that does not download shows the page's failure message", async ({ 
 
 /** Where the built game is. */
 const DIST = process.env.DERBY_DIST ?? path.join(__dirname, "../../target/e2e-dist");
-/** Trunk's hashed names: `derby-<hash>.js`, `derby-<hash>_bg.wasm`, `initializer-<hash>.js`. */
-const HASHED = /-([0-9a-f]{16})(?=(?:_bg)?\.(?:js|wasm)\b)/g;
+/**
+ * Trunk's hashed names: `derby-<hash>.js`, `derby-<hash>_bg.wasm`, `initializer-<hash>.js`. The hash
+ * is a 64-bit number in hex without leading zeros, so it can be shorter than 16 digits.
+ */
+const HASHED = /-([0-9a-f]{1,16})(?=(?:_bg)?\.(?:js|wasm)\b)/g;
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",
