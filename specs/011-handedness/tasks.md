@@ -107,6 +107,35 @@ breaks the mirror way of a right-hander's.
 
 ---
 
+## Phase 4b: User Story 4 - Settings in tabs that fit every screen (Priority: P3, built before US3)
+
+Added 2026-12-19 (spec Clarifications, Session 2026-12-19; research R9). Built before User Story 3, whose browser checks use the rows
+where the tabs put them.
+
+**Goal**: Settings shows its rows in three tabs, General, Video and Audio, and every tab fits every screen of the fit list.
+
+**Independent Test**: On a 1280x720 computer window and a 1024x640 tablet, at every interface size, open Settings, go through each
+tab by keyboard, mouse and touch, change a row in each, and leave by Back: every row of each tab, the tabs, Back and Restore defaults
+are on the screen.
+
+### Tests for User Story 4 ⚠️
+
+> Write these first and confirm they fail.
+
+- [ ] T032 [P] [US4] In `src/presentation/ui/settings.rs`, test each tab shows exactly its rows, with touch and without (General: Batter, Pitcher, Ball flight, Timing meter, Touch zones with touch; Video: Theme, Interface size, Camera, Camera shake, Reduced motion; Audio: Volume); the tab line under the heading with the shown tab as the primary button; the focus order (the tabs, the shown tab's rows, Back, Restore defaults); Settings opening on General, then on the tab it was left on; a tab picked by key, click and tap, with focus kept on its button; Restore defaults from Audio resetting every setting and keeping the tab; and the compact split of each tab (three and two, three and two, one) (contracts/settings-rows.md `The tabs`; FR-015, FR-016)
+- [ ] T033 [P] [US4] In `src/presentation/ui/layout_support.rs`, add the fit list (spec 009's four screens, 1280x720, 1366x768 and 1920x1080 without touch, 1024x640 and 1194x834 with touch), and in `src/presentation/ui/settings.rs` run spec 010's Settings fit test over the fit list, every tab, theme, size and value. Confirm it fails today on the tablet and computer sizes (FR-012, SC-007)
+- [ ] T034 [P] [US4] In `tests/e2e/smoke.spec.js`, test Settings on each device: on the desktop by keyboard and then by mouse, on the phone and the tablet by touch, open Settings, show each tab, change a row in each (saved at once), and leave by Back to the title (SC-009). Confirm it fails on the current build
+
+### Implementation for User Story 4
+
+- [ ] T035 [US4] In `src/presentation/ui/settings.rs` and `src/presentation/ui/input_map.rs`, build the tabs: the three tabs and their rows, the shown tab kept in the Settings overlay for the visit, a tab action for key, click and tap, the tab line under the heading, rows shown and hidden by tab and touch, the compact split per tab, and Settings opening on the tab left. Take out R5's closer rows, hidden volume bar and 48 px top line at Large under 600 high (research R9). Change existing Settings tests only to pick a row's tab and list the tabbed focus order (plan Constraints). T032, T033 and T034 pass
+- [ ] T036 [US4] Run the gates as in T013. Take screenshots of each tab at each size of the fit list, at Small, Medium and Large, with touch where the fit list has it, and look at them: nothing cut off, the shown tab clear, the preview where there is room
+- [ ] T037 [US4] Owner playtest, `Settings tabs` steps of `specs/011-handedness/quickstart.md`, on the PC, with the phone and tablet checked by Claude in Playwright as a second opinion, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result
+
+**Checkpoint**: Settings fits every screen of the fit list, in every tab.
+
+---
+
 ## Phase 5: User Story 3 - The choice is kept (Priority: P3)
 
 **Goal**: The choice is saved, waits for the next round when made mid-round, and a v0.4.0 player sees no change.
@@ -118,14 +147,14 @@ every other setting is kept.
 
 > Write these first and confirm they fail.
 
-- [ ] T023 [P] [US3] In `tests/e2e/smoke.spec.js`, test the rows by key, click and tap, kept after a reload; a real v0.4.0 save (version 7) opening right against right with every setting and best score kept; and pausing mid-round, changing the batter, and seeing the round keep its batter to the last pitch and the next round take the new one (contracts/settings-rows.md `Rules the tests enforce`)
+- [ ] T023 [P] [US3] In `tests/e2e/smoke.spec.js`, test the rows by key, click and tap in the General tab, kept after a reload; a real v0.4.0 save (version 7) opening right against right with every setting and best score kept; and pausing mid-round, changing the batter, and seeing the round keep its batter to the last pitch and the next round take the new one (contracts/settings-rows.md `Rules the tests enforce`)
 - [ ] T024 [P] [US3] In `tests/e2e/smoke.spec.js`, add to spec 010's freeze test a round started after switching both hands to Left in Settings: its first pitch at most 50 ms slower than its second, and the first swing a hit (SC-004, FR-011)
 
 ### Implementation for User Story 3
 
-- [ ] T025 [US3] In `src/presentation/ui/settings.rs`, show "Left, next round" or "Right, next round" while a round is paused and the row differs from the round's match-up (contracts/settings-rows.md `The round's match-up`; FR-009). Test first, and check the longest value still fits on all 48 layouts. T023 passes
+- [ ] T025 [US3] In `src/presentation/ui/settings.rs`, show "Left, next round" or "Right, next round" while a round is paused and the row differs from the round's match-up (contracts/settings-rows.md `The round's match-up`; FR-009). Test first, and check the longest value still fits on the fit list in the General tab (T033's test). T023 passes
 - [ ] T026 [US3] Run the gates as in T013, with T023 and T024 passing
-- [ ] T027 [US3] Owner playtest, `The setting` steps of `specs/011-handedness/quickstart.md`, on the PC and the phone, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result
+- [ ] T027 [US3] Owner playtest, `The setting` steps of `specs/011-handedness/quickstart.md`, by the owner on the PC, with the phone part played by Claude in Playwright and recorded as emulated, in `tests/browser-smoke.md` with browser, device, viewport, input and result
 
 **Checkpoint**: the whole spec works and is saved.
 
@@ -133,7 +162,7 @@ every other setting is kept.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T028 [P] Add short "changed by spec 011" notes, pointing to `specs/011-handedness/contracts/`, in `specs/009-plate-view-clarity/contracts/batter-and-boxes.md`, `specs/004-player-models/contracts/figure-timeline.md`, `specs/010-hit-feel/contracts/view-after-hit.md` and `specs/010-hit-feel/tasks.md` (US3's settings version is now 9)
+- [ ] T028 [P] Add short "changed by spec 011" notes, pointing to `specs/011-handedness/contracts/`, in `specs/009-plate-view-clarity/contracts/batter-and-boxes.md`, `specs/004-player-models/contracts/figure-timeline.md`, `specs/010-hit-feel/contracts/view-after-hit.md`, `specs/002-unified-game-ui/contracts/ui-screens.md` (Settings focus order, now by tab), `specs/006-touch-mobile-controls/contracts/touch-ui.md` (compact two columns, now per tab) and `specs/010-hit-feel/tasks.md` (spec 010's deferred User Story 3 now takes settings version 9)
 - [ ] T029 The `Every browser, by hand` steps of `specs/011-handedness/quickstart.md` in Chrome, Firefox and Edge with keyboard and mouse, and Safari on the owner's iPhone by touch, recorded in `tests/browser-smoke.md` with browser, viewport, input and result (constitution: input validated on the target browsers)
 - [ ] T030 Run the `Release gates` in `specs/011-handedness/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, opening time on the owner's PC against v0.4.0 (SC-005), and `.wasm` growth against the baseline (SC-006). Record them in `tests/browser-smoke.md`
 - [ ] T031 Set the status in `specs/011-handedness/spec.md` to Complete, with any accepted exceptions, and tick every finished task in this file. No release while T029 or T030 is open
@@ -148,7 +177,8 @@ every other setting is kept.
 - **Foundational (Phase 2)**: after Phase 1. Every story needs it.
 - **US1 (Phase 3)**: after Phase 2.
 - **US2 (Phase 4)**: after Phase 2 in code; T018's two passes and T020's row order build on T010 and T012, so after US1 in practice.
-- **US3 (Phase 5)**: after US2, since its tests use both rows.
+- **US4 (Phase 4b)**: after US2, since its tabs hold both rows.
+- **US3 (Phase 5)**: after US4, since its tests use both rows where the tabs put them.
 - **Polish (Phase 6)**: after the stories you ship.
 
 ### Within Each User Story
@@ -156,12 +186,13 @@ every other setting is kept.
 - Foundational: T002 and T003 → T004 → T005.
 - US1: T006, T007 and T008 → T009 → T010 → T011 → T012 → T013 → T014 (owner).
 - US2: T015 and T016 → T017 → T018 → T019 → T020 → T021 → T022 (owner).
+- US4: T032, T033 and T034 → T035 → T036 → T037 (owner).
 - US3: T023 and T024 → T025 → T026 → T027 (owner).
 
 ### Parallel Opportunities
 
 - T002 and T003.
-- T006, T007 and T008. T015 and T016. T023 and T024.
+- T006, T007 and T008. T015 and T016. T032, T033 and T034. T023 and T024.
 - T019 beside T018.
 - T028 beside T029 and T030.
 
@@ -189,11 +220,12 @@ Task: "Side view tests in src/presentation/camera.rs" (T008)
 
 1. US1 → playtest → release if wanted.
 2. US2 → playtest of all four match-ups → release if wanted.
-3. US3 → playtest → release.
+3. US4 → playtest of the tabs. Not released without it: a tablet cannot leave Settings before it.
+4. US3 → playtest → release.
 
 ### Where the work waits for the owner
 
-T014 (left-handed batter), T022 (four match-ups), T027 (the setting), and the iPhone part of T029.
+T014 (left-handed batter), T022 (four match-ups), T037 (the tabs), T027 (the setting), and the iPhone part of T029.
 
 ---
 

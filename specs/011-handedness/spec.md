@@ -37,6 +37,15 @@ match-up:
 - Q: Should the touch zones swap by themselves when a left-handed batter is picked? → A: No. They stay the player's own choice in
   Settings.
 
+### Session 2026-12-19
+
+- Q: With the two new rows, Settings no longer fits on a tablet or, at the larger interface sizes, on a computer: Back goes off the
+  screen. How should it fit? → A: Tabs at the top of the Settings box that separate the settings, chosen over one column that
+  scrolls (owner: "Yes, tabs in 011").
+- Q: Which tabs, holding which rows? → A: Three: **General** (Batter, Pitcher, Ball flight, Timing meter, Touch zones), **Video**
+  (Theme, Interface size, Camera, Camera shake, Reduced motion) and **Audio** (Volume). Key bindings are not in the game, so they
+  have no tab.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Bat left-handed (Priority: P1)
@@ -116,6 +125,39 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 
 ---
 
+### User Story 4 - Settings in tabs that fit every screen (Priority: P3)
+
+With Batter and Pitcher, Settings has eleven rows: more than fit on a tablet, or on a computer at the larger interface sizes, so
+Back and Restore defaults went off the bottom of the screen. Settings splits its rows into three tabs at the top of its box:
+**General**, **Video** and **Audio**. Whatever the tab, its rows, the tabs and both buttons are on the screen, so nothing is cut off
+and nothing scrolls.
+
+**Why this priority**: A player on a tablet cannot leave Settings without it, so spec 011 is not released without it. It is built
+before User Story 3, whose checks use the rows where the tabs put them.
+
+**Independent Test**: On a computer window of 1280x720 and a tablet of 1024x640, at every interface size, open Settings, go through
+each tab by keyboard, mouse and touch, change a row in each, and leave by Back. Every row of each tab, the tabs, Back and Restore
+defaults are on the screen.
+
+**Acceptance Scenarios**:
+
+1. **Given** Settings opened for the first time in a visit, **When** it shows, **Then** the General tab is shown, with Batter,
+   Pitcher, Ball flight, Timing meter and, on a touch screen, Touch zones.
+2. **Given** Settings, **When** the player picks Video, **Then** Theme, Interface size, Camera, Camera shake and Reduced motion are
+   shown; **When** they pick Audio, **Then** Volume is shown.
+3. **Given** any tab, on any screen size of the fit list, in any theme and interface size, **When** Settings shows, **Then** the
+   tabs, every row of that tab, Back and Restore defaults are on the screen without covering each other, and touch buttons are at
+   least 44 pixels.
+4. **Given** a row changed in one tab, **When** the player picks another tab or leaves Settings, **Then** the change is kept, saved
+   at once as today.
+5. **Given** any tab, **When** the player presses Restore defaults, **Then** every setting in every tab goes back to its default, as
+   today.
+6. **Given** Settings left and opened again in the same visit, **When** it shows, **Then** it shows the tab it was left on.
+7. **Given** a keyboard and no mouse, **When** the player is in Settings, **Then** they can reach the tabs, switch tabs, and reach
+   every row of the shown tab and both buttons.
+
+---
+
 ### Edge Cases
 
 - **Changing a hand during a round** (from the pause menu's Settings): the round keeps its batter and pitcher, and the new choice
@@ -125,7 +167,11 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 - **Touch**: the touch zones (which side loads) stay the player's own choice in Settings and do not change with the batter's hand.
 - **Reduced motion, themes, interface sizes and camera heights** work the same for every match-up.
 - **Best scores** are one per difficulty, as today, whatever the hands.
-- **Settings on a phone held sideways** still fits with the new rows, in every theme and interface size.
+- **Settings on a phone held sideways** still fits with the tabs, in every theme and interface size.
+- **Changing the interface size or the theme** in the Video tab redraws Settings at the new size or in the new colours and stays on
+  the Video tab.
+- **The preview** of the theme and interface size shows beside the rows where there is room, as today, whatever the tab.
+- **Touch zones** is in the General tab only while touch controls show, as today.
 - **The foul lines** are fair the same way for a left-hander: a ball pulled past the right-field line is foul.
 
 ## Requirements *(mandatory)*
@@ -155,10 +201,18 @@ v0.4.0 save: both are right-handed and every other setting is kept.
   v0.4.0 or earlier, or one naming an unknown hand, MUST open as right-handed against right-handed with everything else kept.
 - **FR-011**: The first pitch after choosing a left-handed batter or pitcher MUST NOT pause longer than any other pitch: whatever the
   left-handed figures need is made ready behind the loading screen, as spec 010 did for the hidden views.
-- **FR-012**: Settings MUST fit with every row and button on every screen size spec 009 checked, in every theme and interface size,
-  with touch buttons at least 44 pixels.
+- **FR-012**: Settings MUST fit, in every tab, with the tabs, every row of that tab and both buttons on every screen size of the
+  **fit list**, in every theme and interface size, with touch buttons at least 44 pixels. The fit list is the four screens spec 009
+  checked (960x540 without touch; 844x390, 863x360 and 740x360 with touch), computer windows of 1280x720, 1366x768 and 1920x1080,
+  and tablets of 1024x640 and 1194x834 with touch.
 - **FR-013**: Best scores MUST stay one per difficulty, shared by every match-up.
 - **FR-014**: Each difficulty MUST choose its pitches with the same mix for every match-up, as it does today.
+- **FR-015**: Settings MUST show its rows in three tabs: General (Batter, Pitcher, Ball flight, Timing meter, and Touch zones while
+  touch controls show), Video (Theme, Interface size, Camera, Camera shake, Reduced motion) and Audio (Volume), in that order, with
+  the rows in each tab in that order.
+- **FR-016**: The player MUST be able to pick a tab by keyboard, mouse and touch. Settings MUST open on General the first time in a
+  visit and on the tab it was left on after that. Back and Restore defaults MUST show on every tab and act as today: Restore defaults
+  resets every setting in every tab.
 
 ### Key Entities
 
@@ -167,6 +221,7 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 - **Pitcher's hand**: right or left. Saved with the settings; right by default. Decides which arm throws, the release point, and which
   way every pitch breaks.
 - **Match-up**: the two hands of one round, fixed for the whole round.
+- **Settings tab**: General, Video or Audio; a named group of Settings rows. The tab shown is remembered for the visit, not saved.
 
 ## Success Criteria *(mandatory)*
 
@@ -184,7 +239,10 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 - **SC-005**: Opening the game on the owner's PC takes at most a quarter of a second longer than v0.4.0, and play stays at 60 frames a
   second on a computer and a phone.
 - **SC-006**: The download grows by no more than 2% over v0.4.0.
-- **SC-007**: Settings fits on every screen size spec 009 checked, in every theme and interface size (all combinations pass).
+- **SC-007**: Settings fits, in every tab, on every screen size of the fit list, in every theme and interface size (all combinations
+  pass).
+- **SC-009**: On the test tablet (1024x640) and computer window (1280x720), a player opens Settings, changes a row in each tab and
+  leaves by Back, by touch on the tablet and by keyboard and by mouse on the computer, in the browser the tests use.
 - **SC-008**: The owner plays all four match-ups and says each batter and pitcher looks and plays like a real left- or right-hander.
 
 ## Assumptions
@@ -196,6 +254,9 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 - The figures and the bat keep their look, mirrored. Better looking models are a later spec.
 - The defaults are right-handed for both, so nothing changes for a player who never opens Settings.
 - The side view after a hit, deferred from spec 010, is not part of this spec. When it is built it will need to work for both hands.
+- Three tabs of at most five rows each fit every screen of the fit list without scrolling; a later setting goes into the tab it
+  belongs to, or a new tab.
+- The tab shown is remembered only while the page is open; a reload opens Settings on General.
 
 ## Out of Scope
 
@@ -203,3 +264,5 @@ v0.4.0 save: both are right-handed and every other setting is kept.
 - Separate best scores per match-up, and a match-up picker on the title screen.
 - Better looking batter, pitcher and bat models, wood and aluminum bats, fielders and scaling: other wishlist items.
 - Vibration on phones.
+- A Settings tab for key bindings, and changing the keys: the game has no key bindings to change.
+- Scrolling inside Settings.
