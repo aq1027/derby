@@ -71,6 +71,8 @@ impl SpaceSize {
 pub struct SpacingRole {
     pub padding: Option<SpaceSize>,
     pub gap: Option<SpaceSize>,
+    /// A wider gap between columns than between rows, where a grid needs one.
+    pub column_gap: Option<SpaceSize>,
 }
 
 impl SpacingRole {
@@ -78,6 +80,7 @@ impl SpacingRole {
         Self {
             padding: Some(padding),
             gap: Some(gap),
+            column_gap: None,
         }
     }
 
@@ -85,6 +88,15 @@ impl SpacingRole {
         Self {
             padding: None,
             gap: Some(gap),
+            column_gap: None,
+        }
+    }
+
+    /// Like [`Self::padded`], with `column_gap` between columns instead of `gap`.
+    pub const fn with_column_gap(self, column_gap: SpaceSize) -> Self {
+        Self {
+            column_gap: Some(column_gap),
+            ..self
         }
     }
 }
@@ -398,6 +410,9 @@ pub fn restyle(
         if let Some(gap) = role.gap {
             node.row_gap = px(gap.of(theme));
             node.column_gap = px(gap.of(theme));
+        }
+        if let Some(column_gap) = role.column_gap {
+            node.column_gap = px(column_gap.of(theme));
         }
     };
 

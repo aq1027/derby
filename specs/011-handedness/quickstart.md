@@ -62,6 +62,8 @@ Record the browser, device, viewport, input and result in `tests/browser-smoke.m
 2. Go through General, Video and Audio by keyboard and by mouse, and change a row in each. Leave by Back and open Settings again: is
    it on the tab you left?
 3. Does the tab you are on stand out, and do the groups make sense?
+4. Is the preview on the Video tab only, and does it change as you change Theme and Interface size?
+5. On the title and the pause menu, does each line read action then key, with the keys lined up just after the actions?
 
 ### The setting (after US3)
 

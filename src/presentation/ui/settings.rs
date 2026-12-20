@@ -7,14 +7,16 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use super::UiScreen;
 use super::hud::meter_track;
 use super::input_map::UiAction;
-use super::roles::{FaceRole, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone};
+use super::roles::{
+    ButtonRole, FaceRole, SizeRole, SpaceSize, SpacingRole, SurfaceRole, TextRole, TextTone,
+};
 use super::screens::{action_row, menu_frame};
-use super::widgets::{self, SettingValue, TOUCH_TARGET_PX};
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference, UiSize};
-use crate::presentation::theme::{TimingKind, TypeSize, zones};
+use super::widgets::{self, SettingValue, UiButton};
+use super::{SettingsOverlay, UiScreen};
+use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::theme::{ButtonKind, TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
 
 pub const SETTINGS_HEADING: &str = "Settings";
@@ -49,19 +51,20 @@ pub enum SettingRow {
 }
 
 impl SettingRow {
-    /// The panel's rows, in focus order.
+    /// The panel's rows, tab by tab (General, Video, Audio), each tab's in its focus order
+    /// (spec 011 contracts/settings-rows.md `The tabs`).
     pub const ALL: [SettingRow; 11] = [
-        SettingRow::Theme,
-        SettingRow::Volume,
-        SettingRow::InterfaceSize,
-        SettingRow::ReducedMotion,
-        SettingRow::Camera,
-        SettingRow::BallFlight,
         SettingRow::Batter,
         SettingRow::Pitcher,
-        SettingRow::CameraShake,
+        SettingRow::BallFlight,
         SettingRow::TimingMeter,
         SettingRow::TouchZones,
+        SettingRow::Theme,
+        SettingRow::InterfaceSize,
+        SettingRow::Camera,
+        SettingRow::CameraShake,
+        SettingRow::ReducedMotion,
+        SettingRow::Volume,
     ];
 
     /// Rows shown only while touch UI shows (`Display::None` and no focus stop otherwise).
@@ -72,6 +75,59 @@ impl SettingRow {
     /// Steppers take Left/Right; toggles flip on activate.
     pub fn is_stepper(self) -> bool {
         !matches!(self, SettingRow::CameraShake | SettingRow::TimingMeter)
+    }
+}
+
+/// A tab of the Settings panel (spec 011 contracts/settings-rows.md `The tabs`). Only the shown
+/// tab's rows are displayed; the tab is kept for the visit in the Settings overlay, not saved.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Video,
+    Audio,
+}
+
+impl SettingsTab {
+    /// The tabs, in the order of the tab line.
+    pub const ALL: [SettingsTab; 3] =
+        [SettingsTab::General, SettingsTab::Video, SettingsTab::Audio];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::General => "General",
+            SettingsTab::Video => "Video",
+            SettingsTab::Audio => "Audio",
+        }
+    }
+
+    /// The tab's rows, in order (Touch zones shows only while touch UI shows).
+    pub fn rows(self) -> &'static [SettingRow] {
+        match self {
+            SettingsTab::General => &[
+                SettingRow::Batter,
+                SettingRow::Pitcher,
+                SettingRow::BallFlight,
+                SettingRow::TimingMeter,
+                SettingRow::TouchZones,
+            ],
+            SettingsTab::Video => &[
+                SettingRow::Theme,
+                SettingRow::InterfaceSize,
+                SettingRow::Camera,
+                SettingRow::CameraShake,
+                SettingRow::ReducedMotion,
+            ],
+            SettingsTab::Audio => &[SettingRow::Volume],
+        }
+    }
+
+    /// The tab's rows that show: all of them but Touch zones without touch UI.
+    pub fn shown_rows(self, touch_ui: bool) -> impl Iterator<Item = SettingRow> {
+        self.rows()
+            .iter()
+            .copied()
+            .filter(move |row| touch_ui || !row.touch_only())
     }
 }
 
@@ -233,6 +289,10 @@ pub struct VolumeBar;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsGrid;
 
+/// The line of tab buttons under the heading.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsTabs;
+
 /// One grid cell: a row's label, or its control (`control`). Placed explicitly only in the
 /// compact arrangement.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,10 +300,6 @@ pub struct SettingCell {
     pub row: SettingRow,
     pub control: bool,
 }
-
-/// Rows per column in the compact two-column grid: the first half of the rows, rounded up, so
-/// the left column is read first (contracts/touch-ui.md `Compact layout`).
-pub const COMPACT_ROWS_PER_COLUMN: usize = SettingRow::ALL.len().div_ceil(2);
 
 fn column<'a>(
     parent: &'a mut ChildSpawnerCommands,
@@ -295,8 +351,12 @@ fn volume_bar(parent: &mut ChildSpawnerCommands) {
 /// first column and every control shares the second: toggles stretch to the stepper width and
 /// line up with the arrows above them.
 fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
-    // Touch-only rows start hidden; `update_settings_panel` shows them with touch UI.
-    let display = if row.touch_only() {
+    // Rows start as the first tab shows them without touch UI; `update_settings_panel` keeps them
+    // in step with the tab shown and touch UI.
+    let hidden = !SettingsTab::default()
+        .shown_rows(false)
+        .any(|shown| shown == row);
+    let display = if hidden {
         Display::None
     } else {
         Display::DEFAULT
@@ -314,7 +374,7 @@ fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
     ));
     let mut cell = column(grid, SpaceSize::Xs, AlignItems::Stretch);
     cell.insert(SettingCell { row, control: true });
-    if row.touch_only() {
+    if hidden {
         cell.entry::<Node>()
             .and_modify(|mut node| node.display = Display::None);
     }
@@ -436,6 +496,9 @@ pub fn spawn_settings(mut commands: Commands) {
         TextTone::Primary,
         zones::RESULTS_PANEL_MAX_WIDTH_PX,
         |panel| {
+            // The tabs, under the heading; the first is shown, so it starts as the primary button.
+            let tabs = SettingsTab::ALL.map(|tab| (tab.label(), UiAction::ShowTab(tab)));
+            action_row(panel, &tabs).insert(SettingsTabs);
             widgets::panel(
                 panel,
                 SurfaceRole::Clear,
@@ -443,6 +506,9 @@ pub fn spawn_settings(mut commands: Commands) {
                 Node {
                     flex_direction: FlexDirection::Row,
                     align_items: AlignItems::FlexStart,
+                    // Without the preview the rows sit in the middle; with it, the preview takes
+                    // the rest of the width.
+                    justify_content: JustifyContent::Center,
                     width: Val::Percent(zones::FULL),
                     ..default()
                 },
@@ -485,28 +551,47 @@ pub fn spawn_settings(mut commands: Commands) {
 // ---------------------------------------------------------------------------------------------
 // Updating
 
-/// Shows the current value in every row, lights the volume bar, and shows the touch-only rows
-/// while touch UI shows.
+/// The tab shown: the overlay's, or the first where there is no overlay.
+fn shown_tab(overlay: Option<&SettingsOverlay>) -> SettingsTab {
+    overlay.map(|overlay| overlay.tab).unwrap_or_default()
+}
+
+/// Shows the current value in every row, lights the volume bar, shows the shown tab's rows (the
+/// touch-only ones only while touch UI shows), and fills the shown tab's button.
+#[allow(clippy::too_many_arguments)]
 pub fn update_settings_panel(
     settings: Res<PlayerSettings>,
     system_motion: Option<Res<SystemMotionPreference>>,
     mode: Option<Res<InputMode>>,
+    overlay: Option<Res<SettingsOverlay>>,
     mut values: Query<(&SettingValue, &mut Text)>,
     mut segments: Query<(&VolumeSegment, &mut SurfaceRole)>,
     mut cells: Query<(&SettingCell, &mut Node)>,
+    mut buttons: Query<(&UiButton, &mut ButtonRole)>,
 ) {
     let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    let tab = shown_tab(overlay.as_deref());
     for (cell, mut node) in &mut cells {
-        if !cell.row.touch_only() {
-            continue;
-        }
-        let display = if touch_ui {
+        let display = if tab.shown_rows(touch_ui).any(|row| row == cell.row) {
             Display::DEFAULT
         } else {
             Display::None
         };
         if node.display != display {
             node.display = display;
+        }
+    }
+    for (button, mut role) in &mut buttons {
+        let UiAction::ShowTab(each) = button.action else {
+            continue;
+        };
+        let kind = if each == tab {
+            ButtonKind::Primary
+        } else {
+            ButtonKind::Secondary
+        };
+        if role.kind != kind {
+            role.kind = kind;
         }
     }
     let system_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
@@ -531,31 +616,28 @@ pub fn update_settings_panel(
 
 type GridQuery<'w, 's> =
     Query<'w, 's, &'static mut Node, (With<SettingsGrid>, Without<SettingCell>)>;
-type PreviewQuery<'w, 's> = Query<
-    'w,
-    's,
-    &'static mut Node,
-    (
-        With<SettingsPreview>,
-        Without<SettingsGrid>,
-        Without<SettingCell>,
-    ),
->;
 
-/// Where a cell sits: auto-placed normally; compact, the first half of the rows fill the left
-/// label | control pair top to bottom and the rest the right pair.
-fn cell_placement(cell: SettingCell, compact: bool) -> (GridPlacement, GridPlacement) {
-    if !compact {
+/// Where a cell sits: auto-placed normally; compact, the first half of the shown tab's rows,
+/// rounded up, fill the left label | control pair top to bottom and the rest the right pair, so
+/// the left column is read first (contracts/touch-ui.md `Compact layout`, spec 011 `The tabs`).
+fn cell_placement(
+    cell: SettingCell,
+    compact: bool,
+    tab: SettingsTab,
+    touch_ui: bool,
+) -> (GridPlacement, GridPlacement) {
+    let Some(index) = tab
+        .shown_rows(touch_ui)
+        .position(|row| row == cell.row)
+        .filter(|_| compact)
+    else {
         return (GridPlacement::DEFAULT, GridPlacement::DEFAULT);
-    }
-    let index = SettingRow::ALL
-        .iter()
-        .position(|row| *row == cell.row)
-        .unwrap_or_default();
-    let (line, first_column) = if index < COMPACT_ROWS_PER_COLUMN {
+    };
+    let per_column = tab.shown_rows(touch_ui).count().div_ceil(2);
+    let (line, first_column) = if index < per_column {
         (index, 1)
     } else {
-        (index - COMPACT_ROWS_PER_COLUMN, 3)
+        (index - per_column, 3)
     };
     let column = first_column + i16::from(cell.control);
     (
@@ -580,14 +662,16 @@ type ValueQuery<'w, 's> = Query<
 >;
 
 /// The grid's columns: labels | controls, twice over when compact. Compact controls share the
-/// panel's width instead of taking their widest value, so both pairs fit a phone held sideways.
+/// panel's width instead of taking their widest value, so both pairs fit a phone held sideways;
+/// they never get less than their narrowest (values wrapped at word breaks), and where that is
+/// short a label wraps instead (spec 011: a tab's two long labels can share the right column).
 fn grid_columns(compact: bool) -> Vec<RepeatedGridTrack> {
     if compact {
         vec![
             GridTrack::auto(),
-            GridTrack::flex(1.0),
+            GridTrack::fr(1.0),
             GridTrack::auto(),
-            GridTrack::flex(1.0),
+            GridTrack::fr(1.0),
         ]
     } else {
         vec![GridTrack::flex(1.0), GridTrack::max_content()]
@@ -595,13 +679,15 @@ fn grid_columns(compact: bool) -> Vec<RepeatedGridTrack> {
 }
 
 /// The compact Settings (window height below 540): rows in two label | control columns in
-/// reading order across the panel, and no preview. Values may wrap at word breaks there and
-/// steppers drop their widest-value minimum; a row is as tall as its 44-pixel arrows either way.
+/// reading order across the panel, and no preview (see [`show_preview_where_it_fits`]). Values
+/// may wrap at word breaks there and steppers drop their widest-value minimum; a row is as tall
+/// as its 44-pixel arrows either way.
 pub fn apply_compact_settings(
     windows: Query<&Window, With<PrimaryWindow>>,
+    overlay: Option<Res<SettingsOverlay>>,
+    mode: Option<Res<InputMode>>,
     mut grids: GridQuery,
-    mut previews: PreviewQuery,
-    mut cells: Query<(&SettingCell, &mut Node)>,
+    mut cells: Query<(&SettingCell, &mut Node, Option<&mut TextLayout>)>,
     mut values: ValueQuery,
 ) {
     let Ok(window) = windows.single() else {
@@ -623,28 +709,25 @@ pub fn apply_compact_settings(
             grid.width = width;
         }
     }
-    let preview_display = if compact {
-        Display::None
-    } else {
-        Display::Flex
-    };
-    for mut preview in &mut previews {
-        if preview.display != preview_display {
-            preview.display = preview_display;
-        }
-    }
-    for (cell, mut node) in &mut cells {
-        let (row, column) = cell_placement(*cell, compact);
-        if node.grid_row != row || node.grid_column != column {
-            node.grid_row = row;
-            node.grid_column = column;
-        }
-    }
+    let tab = shown_tab(overlay.as_deref());
+    let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
     let linebreak = if compact {
         LineBreak::WordBoundary
     } else {
         LineBreak::NoWrap
     };
+    for (cell, mut node, label) in &mut cells {
+        let (row, column) = cell_placement(*cell, compact, tab, touch_ui);
+        if node.grid_row != row || node.grid_column != column {
+            node.grid_row = row;
+            node.grid_column = column;
+        }
+        if let Some(mut label) = label
+            && label.linebreak != linebreak
+        {
+            label.linebreak = linebreak;
+        }
+    }
     for (value, mut node, mut layout) in &mut values {
         // The title's mode picker keeps its own width.
         if !SettingRow::ALL.contains(&value.0) {
@@ -666,13 +749,69 @@ pub fn apply_compact_settings(
     }
 }
 
+/// The narrowest the preview is drawn, in node pixels (`Val::Px`, before `UiScale`): its widest
+/// line, EARLY Ideal LATE under the meter, takes about 190 in the widest theme.
+const PREVIEW_MIN_WIDTH_PX: f32 = 200.0;
+
+/// The preview shows only on the Video tab, which holds the two settings it shows (Theme and
+/// Interface size), and there beside the rows where they leave it room: not on a compact screen,
+/// and not where Video's rows are too wide for it (a tablet at the Large size: spec 011 research
+/// R9). The room is read from the last layout; the rows' width does not depend on the preview, so
+/// showing or hiding it cannot change the answer.
+pub fn show_preview_where_it_fits(
+    overlay: Option<Res<SettingsOverlay>>,
+    mut last_tab: Local<Option<SettingsTab>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    grids: Query<(&ComputedNode, &ChildOf), With<SettingsGrid>>,
+    contents: Query<(&ComputedNode, &Node), Without<SettingsPreview>>,
+    mut previews: Query<&mut Node, With<SettingsPreview>>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    if window.height() <= 0.0 {
+        return;
+    }
+    let tab = overlay.map(|overlay| overlay.tab);
+    let tab_changed = *last_tab != tab;
+    *last_tab = tab;
+    let on_video = tab == Some(SettingsTab::Video);
+    let room = if !on_video || super::compact(window.height()) {
+        Some(false)
+    } else {
+        grids.single().ok().and_then(|(grid, content)| {
+            let (row, node) = contents.get(content.parent()).ok()?;
+            // Not laid out (Settings closed): leave the preview as it is, unless Video was just
+            // shown; then show it, as it is first drawn, and the next layout says if it fits.
+            if row.size.x <= 0.0 {
+                return tab_changed.then_some(true);
+            }
+            let gap = match node.column_gap {
+                Val::Px(gap) => gap,
+                _ => 0.0,
+            };
+            // Layout pixels to node pixels: the inverse scale takes out the window's scale and
+            // `UiScale` both.
+            let free = (row.size.x - grid.size.x) * row.inverse_scale_factor() - gap;
+            Some(free >= PREVIEW_MIN_WIDTH_PX)
+        })
+    };
+    let Some(room) = room else {
+        return;
+    };
+    let display = if room { Display::Flex } else { Display::None };
+    for mut preview in &mut previews {
+        if preview.display != display {
+            preview.display = display;
+        }
+    }
+}
+
 /// The line that holds the heading and the buttons on a phone: a touch button and a little room.
 const TOP_LINE_PX: f32 = 50.0;
 /// How far the buttons sit from the panel's corner there.
 const CORNER_PX: f32 = 4.0;
-/// Below this window height the rows sit closer together, so nine fit the smallest desktop window;
-/// at the Large size closer still, and the panel with them, so the eleven rows with the handedness
-/// rows fit too (spec 011 research R5).
+/// Below this window height the rows sit closer together, so they fit the smallest desktop window.
 const CLOSE_ROWS_BELOW_HEIGHT: f32 = 600.0;
 
 type FrameQuery<'w, 's> = Query<'w, 's, (&'static mut Node, Option<&'static mut SpacingRole>)>;
@@ -681,11 +820,9 @@ type FrameQuery<'w, 's> = Query<'w, 's, (&'static mut Node, Option<&'static mut 
 /// share the heading's line, and the volume bar goes (spec 010 research R10). Every arrangement is
 /// written out both ways, since a window can be resized. All sizes are logical pixels, so they are
 /// divided by the scale that `Val::Px` is multiplied by.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_compact_settings_frame(
     windows: Query<&Window, With<PrimaryWindow>>,
     scale: Res<UiScale>,
-    settings: Option<Res<PlayerSettings>>,
     actions: Query<(Entity, &ChildOf), With<SettingsActions>>,
     grids: Query<Entity, With<SettingsGrid>>,
     bars: Query<Entity, With<VolumeBar>>,
@@ -711,17 +848,10 @@ pub fn apply_compact_settings_frame(
         }
     };
 
-    // At the Large size on a short screen the panel closes up too, so eleven rows fit (spec 011
-    // research R5): the compact spacing where it was roomy, and closer still where it was compact.
-    let large = settings.is_some_and(|settings| settings.ui_size == UiSize::Large);
-    let short = window.height() < CLOSE_ROWS_BELOW_HEIGHT;
-    let spacing = match (compact, large && short) {
-        (true, true) => SpacingRole::padded(SpaceSize::Xs, SpaceSize::Xs),
-        (true, false) | (false, true) => SpacingRole::padded(SpaceSize::Sm, SpaceSize::Sm),
-        (false, false) => SpacingRole::padded(SpaceSize::Xl, SpaceSize::Md),
-    };
+    let close = SpacingRole::padded(SpaceSize::Sm, SpaceSize::Sm);
+    let roomy = SpacingRole::padded(SpaceSize::Xl, SpaceSize::Md);
     let panel = panel.parent();
-    arrange(panel, spacing, &|node| {
+    arrange(panel, if compact { close } else { roomy }, &|node| {
         (node.width, node.max_width) = if compact {
             (Val::Percent(zones::FULL), Val::Percent(zones::FULL))
         } else {
@@ -745,10 +875,10 @@ pub fn apply_compact_settings_frame(
             node.right = Val::Auto;
         }
     });
-    let rows = match (short, large) {
-        (true, true) => SpaceSize::Xs,
-        (true, false) => SpaceSize::Sm,
-        (false, _) => SpaceSize::Md,
+    let rows = if window.height() < CLOSE_ROWS_BELOW_HEIGHT {
+        SpaceSize::Sm
+    } else {
+        SpaceSize::Md
     };
     if let Ok(grid) = grids.single() {
         arrange(grid, SpacingRole::gap(rows), &|_| {});
@@ -756,24 +886,17 @@ pub fn apply_compact_settings_frame(
     // The heading has no spacing of its own.
     let no_spacing = SpacingRole::gap(SpaceSize::Xs);
     if let Some(&heading) = children.get(panel).ok().and_then(|parts| parts.first()) {
-        // At the Large size on a short screen the line is just the buttons' height and corner.
-        let top_line = if large && short {
-            TOUCH_TARGET_PX + CORNER_PX
-        } else {
-            TOP_LINE_PX
-        };
         arrange(heading, no_spacing, &|node| {
             (node.align_self, node.min_height) = if compact {
-                (AlignSelf::FlexStart, Val::Px(top_line / scale.0))
+                (AlignSelf::FlexStart, Val::Px(TOP_LINE_PX / scale.0))
             } else {
                 (AlignSelf::Auto, Val::Auto)
             };
         });
     }
-    // The percentage says enough on a phone, and at the Large size on a short screen.
     for bar in &bars {
         arrange(bar, no_spacing, &|node| {
-            node.display = if compact || (large && short) {
+            node.display = if compact {
                 Display::None
             } else {
                 Display::Flex
@@ -1055,21 +1178,22 @@ mod tests {
             "the camera row is a stepper, not a toggle"
         );
 
-        // Spec 005's rows keep their order; spec 006 adds Touch zones after them.
+        // Spec 011: the rows go tab by tab, General, Video, Audio; Camera is just before Camera
+        // shake in Video.
         assert_eq!(
             SettingRow::ALL,
             [
-                SettingRow::Theme,
-                SettingRow::Volume,
-                SettingRow::InterfaceSize,
-                SettingRow::ReducedMotion,
-                SettingRow::Camera,
-                SettingRow::BallFlight,
                 SettingRow::Batter,
                 SettingRow::Pitcher,
-                SettingRow::CameraShake,
+                SettingRow::BallFlight,
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
+                SettingRow::Theme,
+                SettingRow::InterfaceSize,
+                SettingRow::Camera,
+                SettingRow::CameraShake,
+                SettingRow::ReducedMotion,
+                SettingRow::Volume,
             ]
         );
 
@@ -1128,7 +1252,8 @@ mod tests {
             .into_iter()
             .filter(|row| !row.is_stepper())
             .collect();
-        assert_eq!(toggles, [SettingRow::CameraShake, SettingRow::TimingMeter]);
+        // In the rows' order, tab by tab (spec 011).
+        assert_eq!(toggles, [SettingRow::TimingMeter, SettingRow::CameraShake]);
     }
 
     #[test]
@@ -1180,8 +1305,14 @@ mod tests {
         values.sort_by_key(|(row, _)| SettingRow::ALL.iter().position(|r| r == row));
         let rows: Vec<_> = values.iter().map(|(row, _)| *row).collect();
         assert_eq!(rows, SettingRow::ALL, "one value per row");
-        assert_eq!(values[0].1, "TV Broadcast");
-        assert_eq!(values[1].1, "60%");
+        let value_of = |row: SettingRow| {
+            values
+                .iter()
+                .find(|(each, _)| *each == row)
+                .map(|(_, text)| text.as_str())
+        };
+        assert_eq!(value_of(SettingRow::Theme), Some("TV Broadcast"));
+        assert_eq!(value_of(SettingRow::Volume), Some("60%"));
 
         let actions: Vec<UiAction> = world
             .query::<&UiButton>()
@@ -1276,17 +1407,15 @@ mod tests {
         app.update();
         assert!(app.world().resource::<SettingsOverlay>().open);
 
-        // Spec 005's Settings focus order, spec 010's Ball flight and spec 011's Batter and Pitcher, written out so a new stop fails this guard.
+        // The Settings focus order on the General tab (spec 011: the tabs, the shown tab's rows,
+        // Back, Restore defaults), written out so a new stop fails this guard.
         let expected = [
-            UiAction::StepSetting(SettingRow::Theme, Step::Next),
-            UiAction::StepSetting(SettingRow::Volume, Step::Next),
-            UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
-            UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
-            UiAction::StepSetting(SettingRow::Camera, Step::Next),
-            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
+            UiAction::ShowTab(SettingsTab::General),
+            UiAction::ShowTab(SettingsTab::Video),
+            UiAction::ShowTab(SettingsTab::Audio),
             UiAction::StepSetting(SettingRow::Batter, Step::Next),
             UiAction::StepSetting(SettingRow::Pitcher, Step::Next),
-            UiAction::ToggleSetting(SettingRow::CameraShake),
+            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::CloseSettings,
             UiAction::RestoreDefaults,
@@ -1297,7 +1426,11 @@ mod tests {
             visited.push(focused_action(&mut app));
         }
         assert_eq!(visited[..expected.len()], expected, "Tab order");
-        assert_eq!(visited[expected.len()], expected[0], "Tab wraps to Theme");
+        assert_eq!(
+            visited[expected.len()],
+            expected[0],
+            "Tab wraps to the General tab"
+        );
 
         let texts = shown_texts(&mut app);
         for label in ["Touch zones", "Left loads", "Right loads"] {
@@ -1328,7 +1461,11 @@ mod tests {
 
     #[test]
     fn touch_zones_is_the_last_row_and_reads_left_or_right_loads() {
-        assert_eq!(SettingRow::ALL.last(), Some(&SettingRow::TouchZones));
+        // The last row of the General tab (spec 011).
+        assert_eq!(
+            SettingsTab::General.rows().last(),
+            Some(&SettingRow::TouchZones)
+        );
         assert!(SettingRow::TouchZones.is_stepper());
         let mut settings = PlayerSettings::default();
         assert_eq!(
@@ -1382,16 +1519,14 @@ mod tests {
         assert!(texts.iter().any(|text| text == "Touch zones"), "{texts:?}");
         assert!(texts.iter().any(|text| text == "Left loads"), "{texts:?}");
 
+        // The General tab with touch UI (spec 011).
         let expected = [
-            UiAction::StepSetting(SettingRow::Theme, Step::Next),
-            UiAction::StepSetting(SettingRow::Volume, Step::Next),
-            UiAction::StepSetting(SettingRow::InterfaceSize, Step::Next),
-            UiAction::StepSetting(SettingRow::ReducedMotion, Step::Next),
-            UiAction::StepSetting(SettingRow::Camera, Step::Next),
-            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
+            UiAction::ShowTab(SettingsTab::General),
+            UiAction::ShowTab(SettingsTab::Video),
+            UiAction::ShowTab(SettingsTab::Audio),
             UiAction::StepSetting(SettingRow::Batter, Step::Next),
             UiAction::StepSetting(SettingRow::Pitcher, Step::Next),
-            UiAction::ToggleSetting(SettingRow::CameraShake),
+            UiAction::StepSetting(SettingRow::BallFlight, Step::Next),
             UiAction::ToggleSetting(SettingRow::TimingMeter),
             UiAction::StepSetting(SettingRow::TouchZones, Step::Next),
             UiAction::CloseSettings,
@@ -1564,14 +1699,18 @@ mod tests {
             4,
             "label | control | label | control"
         );
-        let placed = placements(&mut app);
-        assert_eq!(placed.len(), SettingRow::ALL.len());
+        // The shown tab's rows (General, with touch: spec 011), three on the left, two on the right.
+        let shown = shown_rows(&mut app);
+        assert_eq!(shown, SettingsTab::General.rows());
+        let placed: Vec<_> = placements(&mut app)
+            .into_iter()
+            .filter(|(row, ..)| shown.contains(row))
+            .collect();
         for (index, (row, label, control)) in placed.into_iter().enumerate() {
-            // Six rows on the left and five on the right since spec 011's two rows.
-            let (grid_row, first) = if index < 6 {
+            let (grid_row, first) = if index < 3 {
                 (index + 1, 1)
             } else {
-                (index - 5, 3)
+                (index - 2, 3)
             };
             let row_start = |placement: GridPlacement| placement.get_start();
             assert_eq!(label, GridPlacement::start(first as i16), "{row:?}");
@@ -1594,9 +1733,13 @@ mod tests {
             assert_eq!(min_width, Val::Auto, "{row:?}");
         }
 
-        // Focus still runs down the left column, then the right: the rows' own order.
+        // Focus still runs down the left column, then the right: the rows' own order, after the
+        // three tabs.
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Tab);
+        }
         let mut visited = vec![focused_action(&mut app)];
-        for _ in 1..SettingRow::ALL.len() {
+        for _ in 1..shown.len() {
             press(&mut app, KeyCode::Tab);
             visited.push(focused_action(&mut app));
         }
@@ -1607,13 +1750,15 @@ mod tests {
                 other => panic!("{other:?} is not a row"),
             })
             .collect();
-        assert_eq!(rows, SettingRow::ALL);
+        assert_eq!(rows, shown);
     }
 
     #[test]
     fn tall_windows_keep_one_column_beside_the_preview() {
         for mut app in [touch_ui_app(1024, 768), desktop_ui_app(1280, 720)] {
             open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(SettingsTab::Video));
+            app.update();
             assert!(preview_shown(&mut app));
             assert_eq!(grid_tracks(&mut app), 2);
             for (row, label, control) in placements(&mut app) {
@@ -1649,6 +1794,8 @@ mod tests {
                     };
                     let mut app = laid_out_app(width, height, touch, settings);
                     open_settings(&mut app);
+                    // The Camera row is on the Video tab (spec 011).
+                    act(&mut app, UiAction::ShowTab(SettingsTab::Video));
                     for _ in 0..4 {
                         act(
                             &mut app,
@@ -1850,13 +1997,15 @@ mod tests {
 
     #[test]
     fn settings_fits_every_screen_theme_and_size_with_every_value_shown() {
+        use super::SettingsTab;
         use crate::presentation::ui::UiScreen;
         use crate::presentation::ui::layout_support::{
-            SCREENS, assert_menu_fits, drawn_rect, laid_out_app, settle,
+            FIT_LIST, assert_menu_fits, drawn_rect, laid_out_app, settle,
         };
         use crate::presentation::ui::widgets::{TOUCH_TARGET_PX, UiButton};
 
-        for (width, height, touch) in SCREENS {
+        // Spec 011: every screen of the fit list, in every tab.
+        for (width, height, touch) in FIT_LIST {
             for theme in ThemeId::ALL {
                 for ui_size in UiSize::ALL {
                     let settings = PlayerSettings {
@@ -1867,39 +2016,45 @@ mod tests {
                     let mut app = laid_out_app(width, height, touch, settings);
                     open_settings(&mut app);
                     settle(&mut app);
-                    // Four turns show every value of every row but Volume's, and end as they began
-                    // for Camera. The theme and size stay, being the case under test.
-                    for turn in 0..4 {
-                        let context = format!("{width}x{height} {theme:?} {ui_size:?} turn {turn}");
-                        assert_menu_fits(&mut app, UiScreen::Settings, &context);
-                        let world = app.world_mut();
-                        let buttons: Vec<_> = world
-                            .query::<(Entity, &UiButton, &ComputedNode)>()
-                            .iter(world)
-                            .filter(|(.., node)| node.size().x > 0.0)
-                            .map(|(entity, button, _)| (entity, button.action))
-                            .collect();
-                        for (entity, action) in buttons {
-                            let size = drawn_rect(app.world(), entity).size();
-                            assert!(
-                                !touch || size.min_element() >= TOUCH_TARGET_PX - 0.5,
-                                "{context}: {action:?} is {size}"
-                            );
-                        }
-                        for row in SettingRow::ALL {
-                            if matches!(row, SettingRow::Theme | SettingRow::InterfaceSize) {
-                                continue;
-                            }
-                            act(
-                                &mut app,
-                                if row.is_stepper() {
-                                    UiAction::StepSetting(row, Step::Next)
-                                } else {
-                                    UiAction::ToggleSetting(row)
-                                },
-                            );
-                        }
+                    for tab in SettingsTab::ALL {
+                        act(&mut app, UiAction::ShowTab(tab));
                         settle(&mut app);
+                        // Four turns show every value of every row but Volume's, and end as they began
+                        // for Camera. The theme and size stay, being the case under test.
+                        for turn in 0..4 {
+                            let context = format!(
+                                "{width}x{height} {theme:?} {ui_size:?} {tab:?} turn {turn}"
+                            );
+                            assert_menu_fits(&mut app, UiScreen::Settings, &context);
+                            let world = app.world_mut();
+                            let buttons: Vec<_> = world
+                                .query::<(Entity, &UiButton, &ComputedNode)>()
+                                .iter(world)
+                                .filter(|(.., node)| node.size().x > 0.0)
+                                .map(|(entity, button, _)| (entity, button.action))
+                                .collect();
+                            for (entity, action) in buttons {
+                                let size = drawn_rect(app.world(), entity).size();
+                                assert!(
+                                    !touch || size.min_element() >= TOUCH_TARGET_PX - 0.5,
+                                    "{context}: {action:?} is {size}"
+                                );
+                            }
+                            for row in SettingRow::ALL {
+                                if matches!(row, SettingRow::Theme | SettingRow::InterfaceSize) {
+                                    continue;
+                                }
+                                act(
+                                    &mut app,
+                                    if row.is_stepper() {
+                                        UiAction::StepSetting(row, Step::Next)
+                                    } else {
+                                        UiAction::ToggleSetting(row)
+                                    },
+                                );
+                            }
+                            settle(&mut app);
+                        }
                     }
                 }
             }
@@ -1928,6 +2083,478 @@ mod tests {
             window.resolution.set(1024.0, height);
             settle(&mut app);
             assert_eq!(nodes(&mut app) == before, height == 768.0, "{height}");
+        }
+    }
+
+    // --- Spec 011 US4: Settings in tabs (T032) ---------------------------------------------
+
+    use super::{SETTINGS_HEADING, SettingsActions, SettingsTab};
+
+    /// A row's focus stop: its stepper or its toggle.
+    fn row_stop(row: SettingRow) -> UiAction {
+        if row.is_stepper() {
+            UiAction::StepSetting(row, Step::Next)
+        } else {
+            UiAction::ToggleSetting(row)
+        }
+    }
+
+    /// The rows whose label shows, in the order they were spawned.
+    fn shown_rows(app: &mut App) -> Vec<SettingRow> {
+        let world = app.world_mut();
+        let cells: Vec<(Entity, SettingCell)> = world
+            .query::<(Entity, &SettingCell)>()
+            .iter(world)
+            .map(|(entity, cell)| (entity, *cell))
+            .collect();
+        let mut rows: Vec<SettingRow> = cells
+            .into_iter()
+            .filter(|(entity, cell)| !cell.control && shown(world, *entity))
+            .map(|(_, cell)| cell.row)
+            .collect();
+        rows.sort_by_key(|row| SettingRow::ALL.iter().position(|other| other == row));
+        rows
+    }
+
+    /// The focus stops from the focused one round to it again, by Tab.
+    fn tab_cycle(app: &mut App) -> Vec<UiAction> {
+        let first = focused_action(app);
+        let mut visited = vec![first];
+        for _ in 0..40 {
+            press(app, KeyCode::Tab);
+            let action = focused_action(app);
+            if action == first {
+                return visited;
+            }
+            visited.push(action);
+        }
+        panic!("focus never came round: {visited:?}");
+    }
+
+    /// The tabbed focus order: the tabs, the shown tab's rows, Back, Restore defaults.
+    fn tabbed_order(rows: &[SettingRow]) -> Vec<UiAction> {
+        let mut order: Vec<UiAction> = SettingsTab::ALL.map(UiAction::ShowTab).to_vec();
+        order.extend(rows.iter().map(|row| row_stop(*row)));
+        order.extend([UiAction::CloseSettings, UiAction::RestoreDefaults]);
+        order
+    }
+
+    #[test]
+    fn the_three_tabs_hold_their_rows_in_order_and_every_row_is_in_one_tab() {
+        use SettingRow as R;
+        assert_eq!(
+            SettingsTab::ALL.map(SettingsTab::label),
+            ["General", "Video", "Audio"]
+        );
+        assert_eq!(
+            SettingsTab::General.rows(),
+            [
+                R::Batter,
+                R::Pitcher,
+                R::BallFlight,
+                R::TimingMeter,
+                R::TouchZones
+            ]
+        );
+        assert_eq!(
+            SettingsTab::Video.rows(),
+            [
+                R::Theme,
+                R::InterfaceSize,
+                R::Camera,
+                R::CameraShake,
+                R::ReducedMotion
+            ]
+        );
+        assert_eq!(SettingsTab::Audio.rows(), [R::Volume]);
+        // The panel's rows are the tabs' rows, tab by tab, so the focus order follows the tabs.
+        let by_tab: Vec<SettingRow> = SettingsTab::ALL
+            .iter()
+            .flat_map(|tab| tab.rows().iter().copied())
+            .collect();
+        assert_eq!(by_tab, SettingRow::ALL);
+        assert_eq!(SettingsOverlay::default().tab, SettingsTab::General);
+    }
+
+    #[test]
+    fn each_tab_shows_exactly_its_rows_with_touch_and_without() {
+        for touch in [false, true] {
+            let mut app = if touch {
+                touch_ui_app(1280, 720)
+            } else {
+                desktop_ui_app(1280, 720)
+            };
+            open_settings(&mut app);
+            for tab in SettingsTab::ALL {
+                act(&mut app, UiAction::ShowTab(tab));
+                let expected: Vec<SettingRow> = tab
+                    .rows()
+                    .iter()
+                    .copied()
+                    .filter(|row| touch || !row.touch_only())
+                    .collect();
+                assert_eq!(shown_rows(&mut app), expected, "{tab:?} touch {touch}");
+                let texts = shown_texts(&mut app);
+                for label in ["General", "Video", "Audio", "Back", "Restore defaults"] {
+                    assert!(
+                        texts.iter().any(|text| text == label),
+                        "{label:?} on {tab:?} touch {touch}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_tab_line_sits_under_the_heading_and_the_shown_tab_is_the_primary_button() {
+        use crate::presentation::theme::ButtonKind;
+        use crate::presentation::ui::roles::ButtonRole;
+        use crate::presentation::ui::widgets::UiButton;
+
+        let mut app = desktop_ui_app(1280, 720);
+        open_settings(&mut app);
+        for tab in SettingsTab::ALL {
+            act(&mut app, UiAction::ShowTab(tab));
+            let world = app.world_mut();
+            let panel = world
+                .query_filtered::<&ChildOf, With<SettingsActions>>()
+                .single(world)
+                .expect("the actions row")
+                .parent();
+            let world = app.world();
+            let parts = world.get::<Children>(panel).expect("the panel's parts");
+            assert!(
+                world
+                    .get::<Text>(parts[0])
+                    .is_some_and(|text| text.0 == SETTINGS_HEADING),
+                "the heading comes first"
+            );
+            let line: Vec<(UiAction, ButtonKind)> = world
+                .get::<Children>(parts[1])
+                .expect("the tab line")
+                .iter()
+                .filter_map(|button| {
+                    Some((
+                        world.get::<UiButton>(button)?.action,
+                        world.get::<ButtonRole>(button)?.kind,
+                    ))
+                })
+                .collect();
+            let expected: Vec<(UiAction, ButtonKind)> = SettingsTab::ALL
+                .map(|each| {
+                    let kind = if each == tab {
+                        ButtonKind::Primary
+                    } else {
+                        ButtonKind::Secondary
+                    };
+                    (UiAction::ShowTab(each), kind)
+                })
+                .to_vec();
+            assert_eq!(line, expected, "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn the_focus_order_is_the_tabs_then_the_shown_rows_then_back_and_restore() {
+        use SettingRow as R;
+        for touch in [false, true] {
+            let mut app = if touch {
+                touch_ui_app(1280, 720)
+            } else {
+                desktop_ui_app(1280, 720)
+            };
+            open_settings(&mut app);
+            assert_eq!(
+                focused_action(&mut app),
+                UiAction::ShowTab(SettingsTab::General),
+                "opens on the General tab's button"
+            );
+            let mut general = vec![R::Batter, R::Pitcher, R::BallFlight, R::TimingMeter];
+            if touch {
+                general.push(R::TouchZones);
+            }
+            assert_eq!(tab_cycle(&mut app), tabbed_order(&general), "touch {touch}");
+            let video = [
+                R::Theme,
+                R::InterfaceSize,
+                R::Camera,
+                R::CameraShake,
+                R::ReducedMotion,
+            ];
+            for (tab, rows) in [
+                (SettingsTab::Video, &video[..]),
+                (SettingsTab::Audio, &[R::Volume]),
+            ] {
+                act(&mut app, UiAction::ShowTab(tab));
+                let cycle = tab_cycle(&mut app);
+                let start = cycle
+                    .iter()
+                    .position(|action| *action == UiAction::ShowTab(SettingsTab::General))
+                    .expect("the General tab is a stop");
+                let mut from_general = cycle[start..].to_vec();
+                from_general.extend_from_slice(&cycle[..start]);
+                assert_eq!(from_general, tabbed_order(rows), "{tab:?} touch {touch}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tab_is_shown_by_enter_space_click_and_tap_and_focus_stays_on_its_button() {
+        for touch in [false, true] {
+            let mut app = if touch {
+                touch_ui_app(1280, 720)
+            } else {
+                desktop_ui_app(1280, 720)
+            };
+            open_settings(&mut app);
+            press(&mut app, KeyCode::Tab);
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(
+                app.world().resource::<SettingsOverlay>().tab,
+                SettingsTab::Video
+            );
+            assert_eq!(
+                focused_action(&mut app),
+                UiAction::ShowTab(SettingsTab::Video)
+            );
+            assert_eq!(shown_rows(&mut app), SettingsTab::Video.rows());
+            press(&mut app, KeyCode::Tab);
+            press(&mut app, KeyCode::Space);
+            assert_eq!(
+                app.world().resource::<SettingsOverlay>().tab,
+                SettingsTab::Audio
+            );
+            assert_eq!(
+                focused_action(&mut app),
+                UiAction::ShowTab(SettingsTab::Audio)
+            );
+            // A click or a tap on a tab is its button's action (update_buttons also moves focus
+            // to the button pressed; the browser tests press the real buttons).
+            act(&mut app, UiAction::ShowTab(SettingsTab::General));
+            assert_eq!(
+                app.world().resource::<SettingsOverlay>().tab,
+                SettingsTab::General
+            );
+            assert_eq!(shown_rows(&mut app)[0], SettingRow::Batter, "touch {touch}");
+            // Nothing else changes: a tab is not a setting.
+            assert_eq!(
+                *app.world().resource::<PlayerSettings>(),
+                PlayerSettings::default()
+            );
+        }
+    }
+
+    #[test]
+    fn settings_opens_on_general_then_on_the_tab_and_stop_it_was_left_on() {
+        let mut app = desktop_ui_app(1280, 720);
+        open_settings(&mut app);
+        assert_eq!(
+            app.world().resource::<SettingsOverlay>().tab,
+            SettingsTab::General
+        );
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(focused_action(&mut app), row_stop(SettingRow::Volume));
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        assert!(!app.world().resource::<SettingsOverlay>().open);
+
+        open_settings(&mut app);
+        assert_eq!(
+            app.world().resource::<SettingsOverlay>().tab,
+            SettingsTab::Audio
+        );
+        assert_eq!(shown_rows(&mut app), [SettingRow::Volume]);
+        assert_eq!(focused_action(&mut app), row_stop(SettingRow::Volume));
+
+        // Where the stop left is not shown any more, focus opens on the shown tab's button.
+        press(&mut app, KeyCode::Escape);
+        app.update();
+        app.world_mut()
+            .resource_mut::<SettingsOverlay>()
+            .focused_row = 50;
+        open_settings(&mut app);
+        assert_eq!(
+            focused_action(&mut app),
+            UiAction::ShowTab(SettingsTab::Audio)
+        );
+    }
+
+    #[test]
+    fn restore_defaults_from_audio_resets_every_tab_and_keeps_audio_shown() {
+        let mut app = touch_ui_app(1280, 720);
+        {
+            let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+            for row in SettingRow::ALL {
+                if row.is_stepper() {
+                    apply_step(&mut settings, row, Step::Next, true);
+                } else {
+                    apply_toggle(&mut settings, row);
+                }
+            }
+        }
+        let changed = *app.world().resource::<PlayerSettings>();
+        let mut expected = changed;
+        expected.restore_defaults();
+        assert_ne!(changed, expected, "every tab had a change");
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Audio));
+        act(&mut app, UiAction::RestoreDefaults);
+        assert_eq!(*app.world().resource::<PlayerSettings>(), expected);
+        assert_eq!(
+            app.world().resource::<SettingsOverlay>().tab,
+            SettingsTab::Audio
+        );
+        app.update();
+        assert_eq!(shown_rows(&mut app), [SettingRow::Volume]);
+    }
+
+    /// Each shown row's (grid row, label column), from its label and control cells.
+    fn shown_placements(app: &mut App) -> Vec<(SettingRow, Option<i16>, Option<i16>)> {
+        let rows = shown_rows(app);
+        placements(app)
+            .into_iter()
+            .filter(|(row, ..)| rows.contains(row))
+            .map(|(row, label, control)| {
+                let world = app.world_mut();
+                let line = world
+                    .query::<(&SettingCell, &Node)>()
+                    .iter(world)
+                    .find(|(cell, _)| cell.row == row)
+                    .map(|(_, node)| node.grid_row.get_start())
+                    .unwrap_or_default();
+                assert_eq!(
+                    control.get_start(),
+                    label.get_start().map(|start| start + 1)
+                );
+                (row, line, label.get_start())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn compact_settings_split_each_tab_three_and_two_three_and_two_and_one() {
+        use SettingRow as R;
+        let mut app = touch_ui_app(863, 360);
+        open_settings(&mut app);
+        // (tab, [(row, grid row, label column)]).
+        type Case = (SettingsTab, &'static [(SettingRow, i16, i16)]);
+        let cases: [Case; 3] = [
+            (
+                SettingsTab::General,
+                &[
+                    (R::Batter, 1, 1),
+                    (R::Pitcher, 2, 1),
+                    (R::BallFlight, 3, 1),
+                    (R::TimingMeter, 1, 3),
+                    (R::TouchZones, 2, 3),
+                ],
+            ),
+            (
+                SettingsTab::Video,
+                &[
+                    (R::Theme, 1, 1),
+                    (R::InterfaceSize, 2, 1),
+                    (R::Camera, 3, 1),
+                    (R::CameraShake, 1, 3),
+                    (R::ReducedMotion, 2, 3),
+                ],
+            ),
+            (SettingsTab::Audio, &[(R::Volume, 1, 1)]),
+        ];
+        for (tab, expected) in cases {
+            act(&mut app, UiAction::ShowTab(tab));
+            app.update();
+            let expected: Vec<_> = expected
+                .iter()
+                .map(|(row, line, column)| (*row, Some(*line), Some(*column)))
+                .collect();
+            assert_eq!(shown_placements(&mut app), expected, "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn the_preview_shows_on_the_video_tab_only_where_the_rows_leave_it_room() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+        use SettingsTab::{Audio, General, Video};
+
+        // (width, height, touch, size, tab, shown): only Video holds Theme and Interface size, the
+        // two settings the preview shows. A tablet at the Large size has no room beside Video's
+        // rows; the smaller tablet and the desktop have room.
+        let cases = [
+            (1280, 720, false, UiSize::Medium, General, false),
+            (1280, 720, false, UiSize::Medium, Video, true),
+            (1280, 720, false, UiSize::Medium, Audio, false),
+            (1194, 834, true, UiSize::Large, Video, false),
+            (1194, 834, true, UiSize::Large, Audio, false),
+            (1194, 834, true, UiSize::Medium, Video, true),
+            (1024, 640, true, UiSize::Large, Video, true),
+            (1024, 640, true, UiSize::Large, General, false),
+            (1280, 720, false, UiSize::Large, Video, true),
+            (863, 360, true, UiSize::Small, Video, false),
+        ];
+        for (width, height, touch, ui_size, tab, expected) in cases {
+            let settings = PlayerSettings {
+                theme: ThemeId::Minimal,
+                ui_size,
+                ..PlayerSettings::default()
+            };
+            let mut app = laid_out_app(width, height, touch, settings);
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(tab));
+            settle(&mut app);
+            assert_eq!(
+                preview_shown(&mut app),
+                expected,
+                "{width}x{height} {ui_size:?} {tab:?}"
+            );
+        }
+        // Back to Video from a tab without the preview: it shows again.
+        let mut app = laid_out_app(1280, 720, false, PlayerSettings::default());
+        open_settings(&mut app);
+        for tab in [SettingsTab::Audio, SettingsTab::Video] {
+            act(&mut app, UiAction::ShowTab(tab));
+            settle(&mut app);
+        }
+        assert!(preview_shown(&mut app), "Video again");
+    }
+
+    #[test]
+    fn without_the_preview_the_rows_sit_in_the_middle_of_the_panel() {
+        use crate::presentation::ui::layout_support::{drawn_rect, laid_out_app, settle};
+
+        // (width, height, touch, size, tab): a tab without the preview, and Video where the
+        // preview has no room.
+        let cases = [
+            (1280, 720, false, UiSize::Medium, SettingsTab::General),
+            (1280, 720, false, UiSize::Small, SettingsTab::Audio),
+            (1024, 640, true, UiSize::Medium, SettingsTab::General),
+            (1194, 834, true, UiSize::Large, SettingsTab::Video),
+        ];
+        for (width, height, touch, ui_size, tab) in cases {
+            let settings = PlayerSettings {
+                ui_size,
+                ..PlayerSettings::default()
+            };
+            let mut app = laid_out_app(width, height, touch, settings);
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(tab));
+            settle(&mut app);
+            assert!(!preview_shown(&mut app));
+            let world = app.world_mut();
+            let (grid, parent) = world
+                .query_filtered::<(Entity, &ChildOf), With<SettingsGrid>>()
+                .single(world)
+                .map(|(grid, child_of)| (grid, child_of.parent()))
+                .unwrap();
+            let grid = drawn_rect(world, grid).center().x;
+            let row = drawn_rect(world, parent).center().x;
+            assert!(
+                (grid - row).abs() <= 1.0,
+                "{width}x{height} {ui_size:?} {tab:?}: rows at {grid}, panel middle at {row}"
+            );
         }
     }
 }

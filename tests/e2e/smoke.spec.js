@@ -3,6 +3,7 @@
 
 const { test, expect } = require("./fixtures");
 const path = require("path");
+const { settingsLayout, titleSettingsButton } = require("./settings-layout");
 
 const TOUCH_PRIMARY = "(hover: none) and (pointer: coarse)";
 
@@ -585,4 +586,134 @@ test("a first visit downloads the game once, it then plays offline, and a newer 
     await browser.close();
     await server.close();
   }
+});
+
+// --- Spec 011 User Story 4: Settings in tabs (T034) ---------------------------------------------
+
+/** What the game has saved, or null before its first save. */
+const savedSettings = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("derby.settings") || "null"));
+
+/** A key press, then a moment for the game to draw a frame (software drawing can be slow). */
+async function key(page, name) {
+  await page.keyboard.press(name, { delay: 40 });
+  await page.waitForTimeout(250);
+}
+
+/** A click or a tap at `point`. */
+async function pressAt(page, point, touch) {
+  if (touch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+}
+
+/** Waits for Settings to show tab `index` (0 General, 1 Video, 2 Audio) and returns its buttons. */
+async function settingsOnTab(page, index) {
+  let layout;
+  await expect
+    .poll(async () => (layout = await settingsLayout(page)).shown, { message: `Settings shows tab ${index}` })
+    .toBe(index);
+  return layout;
+}
+
+/** Waits for one of `fields` to be saved with a value other than the one in `before`. */
+async function expectSavedChange(page, before, fields) {
+  await expect
+    .poll(async () => {
+      const saved = await savedSettings(page);
+      return fields.some((field) => saved && saved[field] !== (before ?? {})[field]);
+    }, { message: `a change to ${fields.join(" or ")} is saved` })
+    .toBe(true);
+}
+
+/** Each tab's rows: steppers and toggles, in order (General's Touch zones only with touch). */
+function tabControls(touch) {
+  const general = ["stepper", "stepper", "stepper", "toggle"];
+  if (touch) general.push("stepper");
+  return [general, ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
+}
+
+/**
+ * By mouse or touch: Settings from the title, each tab picked by its button with every row, both
+ * buttons and the tabs on the screen, a row changed in each (Batter, Camera, Volume) and saved at
+ * once, then Back to the title.
+ */
+async function settingsTabsByPointer(page, testInfo, touch, name) {
+  const kinds = tabControls(touch);
+  const settings = await titleSettingsButton(page);
+  expect(settings, "the title's Settings button").not.toBeNull();
+  await pressAt(page, settings, touch);
+  let layout = await settingsOnTab(page, 0);
+  const changes = [
+    { row: 0, fields: ["batter_hand"] },
+    { row: 2, fields: ["camera_view", "camera_height"] },
+    { row: 0, fields: ["volume_percent"] },
+  ];
+  for (const [index, change] of changes.entries()) {
+    if (index > 0) {
+      await pressAt(page, layout.tabs[index], touch);
+      layout = await settingsOnTab(page, index);
+    }
+    expect(layout.controls.map((control) => control.kind), `tab ${index}'s rows`).toEqual(kinds[index]);
+    expect(layout.back, "Back on the screen").not.toBeNull();
+    expect(layout.restore, "Restore defaults on the screen").not.toBeNull();
+    await shot(page, testInfo, `${name}-tab-${index}`);
+    const before = await savedSettings(page);
+    await pressAt(page, layout.controls[change.row].next, touch);
+    await expectSavedChange(page, before, change.fields);
+  }
+  await pressAt(page, layout.back, touch);
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+  expect(await titleSettingsButton(page), "the title is back").not.toBeNull();
+}
+
+test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, by keyboard, mouse or touch", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  if (touch) {
+    await settingsTabsByPointer(page, testInfo, true, "tabs-touch");
+    expect(problems).toEqual([]);
+    return;
+  }
+
+  // By keyboard: Tab from Start to Settings; Settings opens on the General tab's button.
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, 0);
+  // General, Video, Audio, then the rows: three Tabs reach Batter.
+  for (let i = 0; i < 3; i++) await key(page, "Tab");
+  let before = await savedSettings(page);
+  await key(page, "ArrowRight");
+  await expectSavedChange(page, before, ["batter_hand"]);
+  // Back up past Audio to Video and show it; then Audio, Theme, Interface size, Camera.
+  await key(page, "Shift+Tab");
+  await key(page, "Shift+Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, 1);
+  for (let i = 0; i < 4; i++) await key(page, "Tab");
+  before = await savedSettings(page);
+  await key(page, "ArrowRight");
+  await expectSavedChange(page, before, ["camera_view", "camera_height"]);
+  // Back up past Interface size and Theme to Audio and show it; Volume is next.
+  for (let i = 0; i < 3; i++) await key(page, "Shift+Tab");
+  await key(page, "Enter");
+  const audio = await settingsOnTab(page, 2);
+  expect(audio.controls.map((control) => control.kind)).toEqual(tabControls(false)[2]);
+  await shot(page, testInfo, "tabs-keyboard-audio");
+  await key(page, "Tab");
+  before = await savedSettings(page);
+  await key(page, "ArrowRight");
+  await expectSavedChange(page, before, ["volume_percent"]);
+  // Volume, then Back.
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+
+  // By mouse, in a new visit (Settings opens on General again).
+  await page.reload();
+  await expect(page.locator("#loading")).toBeHidden({ timeout: 60_000 });
+  await waitForSettledCanvas(page);
+  await settingsTabsByPointer(page, testInfo, false, "tabs-mouse");
+  expect(problems).toEqual([]);
 });

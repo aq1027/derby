@@ -20,6 +20,20 @@ pub const SCREENS: [(u32, u32, bool); 4] = [
     (740, 360, true),
 ];
 
+/// The window shapes Settings must fit in every tab (spec 011 FR-012): [`SCREENS`], computer
+/// windows, and tablets held sideways.
+pub const FIT_LIST: [(u32, u32, bool); 9] = [
+    SCREENS[0],
+    SCREENS[1],
+    SCREENS[2],
+    SCREENS[3],
+    (1280, 720, false),
+    (1366, 768, false),
+    (1920, 1080, false),
+    (1024, 640, true),
+    (1194, 834, true),
+];
+
 /// The game on its title, laid out in a window of this size, with touch controls or without.
 pub fn laid_out_app(width: u32, height: u32, touch: bool, settings: PlayerSettings) -> App {
     let mut app = build_app();

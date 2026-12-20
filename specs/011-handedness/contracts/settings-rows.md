@@ -25,7 +25,10 @@ Extends spec 010's [view-after-hit.md](../../010-hit-feel/contracts/view-after-h
 - Settings opens on General the first time in a visit, then on the tab it was left on. Focus opens where it was left if that stop is
   shown, as today, and otherwise on the shown tab's button. A reload starts again from General.
 - Back and Restore defaults show on every tab. Restore defaults resets every setting in every tab and keeps the tab shown.
-- The preview shows beside the rows where it does today (not on a compact screen), whatever the tab.
+- The preview shows only on the Video tab (it shows Theme and Interface size), beside the rows where they leave it room: at least
+  200 node pixels (`Val::Px`, before `UiScale`), and never on a compact screen. On the fit list it is hidden on Video only on the
+  1194x834 tablet at the Large size (research R9). Where it is hidden, the rows sit in the middle of the panel.
+- On a compact screen a label may wrap at a word break where the controls need its width (research R9).
 - On a compact screen (under 540 high), the shown tab's rows split into two columns, the first half rounded up on the left: three
   and two for General with touch and for Video, one for Audio. The volume bar shows except on a compact screen, as in spec 010.
 - R5's closer rows, hidden volume bar and 48 px top line at the Large size under 600 high are taken out (R9).
