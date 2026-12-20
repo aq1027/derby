@@ -1053,3 +1053,49 @@ throwaway build that throws each kind in turn, at 1280x720 in headless Chromium 
 pitcher in the plate and side views (mirrored paths and crossings), reduced motion on, the four match-ups' stances,
 and zoomed windups (the left-hander lifts his right leg, holds the ball in the glove on his right hand and throws with
 his left).
+
+## Spec 011 User Story 4: Settings in tabs (T037) - accepted by the owner on the PC, phone and tablet checked by Claude
+
+Recorded 2026-12-19 on `011-handedness`, from the working tree after `f07f55d` (not committed yet). Steps from
+`Settings tabs (after US4)` in `specs/011-handedness/quickstart.md`.
+
+**Owner playtest (PC)**: not yet played.
+
+**Phone and tablet, checked by Claude only, emulated, no real device.** Headless Chromium 159 (Playwright 1.65.2),
+launched as `tests/e2e/playwright.config.js` does, with the release build in `target/e2e-dist`. The new Playwright
+test (`Settings in tabs`) finds the buttons on the canvas by colour (`tests/e2e/settings-layout.js`). There were no
+page or console errors.
+
+- [x] Pixel 7 held sideways (863x360, 2.625x), by touch: Settings from the title opens on General. Each tab, shown by a
+      tap, has its rows (General five with Touch zones, Video five, Audio one) and Back and Restore defaults on the
+      screen. A tap on Batter's, Camera's and Volume's ▶ saves the change at once. Back returns to the title.
+- [x] Galaxy Tab S9 held sideways (1024x640), by touch: the same.
+- [x] Desktop (1280x720), by keyboard and then, in a new visit, by mouse: the same; by keyboard, Enter on a focused
+      tab shows it.
+- Not judged: how it feels, the frame rate on a real device, and Safari on the owner's iPhone (T029).
+
+Before that, on the PC (T036, 2026-12-19): format, lints, `cargo test` (623 and 25 passed, 1 ignored), the wasm check,
+and Playwright (33 passed, 9 skipped). The release `.wasm` was 9,442,412 bytes (5,099 more than v0.4.0). Claude looked
+at Settings in each tab at every size of the fit list (960x540, 844x390, 863x360, 740x360, 1280x720, 1366x768,
+1920x1080, 1024x640 and 1194x834), at Small, Medium and Large, with touch where the list has it, in headless Chromium
+with the keyboard: nothing cut off, the shown tab gold, the preview beside the rows except on compact screens and on
+the 1194x834 tablet at Large in General and Video (research R9).
+
+The preview on the Video tab only (owner's ask, 2026-12-19): it shows Theme and Interface size, so it no longer takes
+room on General and Audio, and where it is hidden the rows sit in the middle of the panel. Format, lints, `cargo test`
+(624 and 25 passed, 1 ignored) and the wasm check passed; the release `.wasm` is 9,442,458 bytes (5,145 more than
+v0.4.0). Playwright: 32 passed and 9 skipped in the full run; the desktop tabs test failed both tries there, as Enter
+on Video did not show it within 15 seconds, while Claude's screenshot run used the same machine. Alone it passed (in
+22 seconds), and the same keys by hand showed Video. Claude looked at each tab at Small, Medium and Large at 960x540,
+863x360, 1280x720, 1024x640 and 1194x834: the preview only on Video, hidden there only on the 1194x834 tablet at Large,
+and the rows centred wherever it is hidden.
+
+The controls lists read action then key (owner's ask, 2026-12-19; T038, T039, FR-017): the title's and pause menu's lists,
+for keys and for touch, show each action first and its key just after it, with the keys lined up past the widest action.
+On a short screen the actions take only their longest word, so on the phone "Sound, motion, camera, zones" wraps and the
+keys keep the room; "Hold left side" still takes two lines there. Format, lints, `cargo test` (625 and 25 passed, 1
+ignored) and the wasm check passed; the release `.wasm` is 9,442,720 bytes (5,407 more than v0.4.0). Claude looked at the
+title at 1280x720, 960x540, 863x360 and 1024x640.
+
+Owner on the PC (2026-12-19): "works good on pc", after the preview moved to the Video tab and the controls lists changed.
+Browser, window size and input were not given.

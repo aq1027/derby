@@ -45,6 +45,11 @@ match-up:
 - Q: Which tabs, holding which rows? → A: Three: **General** (Batter, Pitcher, Ball flight, Timing meter, Touch zones), **Video**
   (Theme, Interface size, Camera, Camera shake, Reduced motion) and **Audio** (Volume). Key bindings are not in the game, so they
   have no tab.
+- Q: The preview takes room on every tab; where should it show? → A: Only where it matters: on the Video tab, which holds Theme and
+  Interface size, the two settings it shows (owner, 2026-12-19). On General and Audio the rows sit in the middle of the panel.
+- Q: The title's and pause menu's controls lists put the key on the left and push the action to the far right; how should they
+  read? → A: The action first, on the left, and its key right after it, not at the far edge; the keys line up in one column
+  (owner, 2026-12-19). The touch lists read the same way.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -170,7 +175,9 @@ defaults are on the screen.
 - **Settings on a phone held sideways** still fits with the tabs, in every theme and interface size.
 - **Changing the interface size or the theme** in the Video tab redraws Settings at the new size or in the new colours and stays on
   the Video tab.
-- **The preview** of the theme and interface size shows beside the rows where there is room, as today, whatever the tab.
+- **The preview** of the theme and interface size shows only on the Video tab, beside the rows where there is room: on a large
+  tablet at the Large size Video's rows leave it too little, and then it is not drawn (research R9). Where it is not drawn, the
+  rows sit in the middle of the panel.
 - **Touch zones** is in the General tab only while touch controls show, as today.
 - **The foul lines** are fair the same way for a left-hander: a ball pulled past the right-field line is foul.
 
@@ -213,6 +220,9 @@ defaults are on the screen.
 - **FR-016**: The player MUST be able to pick a tab by keyboard, mouse and touch. Settings MUST open on General the first time in a
   visit and on the tab it was left on after that. Back and Restore defaults MUST show on every tab and act as today: Restore defaults
   resets every setting in every tab.
+- **FR-017**: The title's and pause menu's controls lists, for keys and for touch, MUST show each line's action first and its key
+  or touch right after it, with every line's key starting at the same place, just past the longest action. The lines and their
+  words stay as they are.
 
 ### Key Entities
 

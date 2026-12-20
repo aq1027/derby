@@ -544,6 +544,18 @@ fn field(parent: &mut ChildSpawnerCommands, field: ScreenField, role: TextRole) 
     widgets::text(parent, "", role).insert(field);
 }
 
+/// The controls lists' two columns, actions then keys, from the left. Both are as wide as their
+/// words need; on a compact screen the actions take only their longest word, so the keys keep the
+/// rest and a long action wraps instead.
+fn list_columns(compact: bool) -> Vec<RepeatedGridTrack> {
+    let actions = if compact {
+        GridTrack::min_content()
+    } else {
+        GridTrack::auto()
+    };
+    vec![actions, GridTrack::auto()]
+}
+
 /// The key list, and the touch list in its place (hidden until touch UI shows).
 fn controls_list(parent: &mut ChildSpawnerCommands, screen: UiScreen) {
     for touch in [false, true] {
@@ -552,36 +564,38 @@ fn controls_list(parent: &mut ChildSpawnerCommands, screen: UiScreen) {
         } else {
             controls_for(screen)
         };
+        // Two columns, actions then keys: each key starts just past the widest action, so the
+        // keys line up (spec 011 FR-017). The texts stay key then action in the tree.
         widgets::panel(
             parent,
             SurfaceRole::Raised,
-            SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs),
+            SpacingRole::padded(SpaceSize::Md, SpaceSize::Xs).with_column_gap(SpaceSize::Md),
             Node {
-                flex_direction: FlexDirection::Column,
+                display: if touch { Display::None } else { Display::Grid },
+                grid_template_columns: list_columns(false),
+                justify_content: JustifyContent::Start,
+                align_items: AlignItems::Start,
                 width: Val::Percent(zones::FULL),
-                display: if touch { Display::None } else { Display::Flex },
                 ..default()
             },
         )
         .insert(ControlsList { touch })
         .with_children(|list| {
             for (index, (keys, action)) in entries.iter().enumerate() {
-                widgets::panel(
-                    list,
-                    SurfaceRole::Clear,
-                    SpacingRole::gap(SpaceSize::Md),
-                    Node {
-                        flex_direction: FlexDirection::Row,
-                        justify_content: JustifyContent::SpaceBetween,
-                        ..default()
-                    },
-                )
-                .with_children(|row| {
-                    let mut keys = widgets::text(row, *keys, TextRole::body(TextTone::Accent));
-                    if touch {
-                        keys.insert(TouchControlsKeys { screen, index });
-                    }
-                    widgets::text(row, *action, TextRole::body(TextTone::Primary));
+                let line = GridPlacement::start(index as i16 + 1);
+                let mut keys = widgets::text(list, *keys, TextRole::body(TextTone::Accent));
+                keys.insert(Node {
+                    grid_row: line,
+                    grid_column: GridPlacement::start(2),
+                    ..default()
+                });
+                if touch {
+                    keys.insert(TouchControlsKeys { screen, index });
+                }
+                widgets::text(list, *action, TextRole::body(TextTone::Primary)).insert(Node {
+                    grid_row: line,
+                    grid_column: GridPlacement::start(1),
+                    ..default()
                 });
             }
         });
@@ -1041,12 +1055,29 @@ pub fn apply_compact_layout(
 pub fn update_controls_lists(
     mode: Option<Res<InputMode>>,
     settings: Res<PlayerSettings>,
+    windows: Query<&Window, With<PrimaryWindow>>,
     mut lists: Query<(&ControlsList, &mut Node)>,
     mut keys: Query<(&TouchControlsKeys, &mut Text)>,
 ) {
     let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
+    let columns = list_columns(
+        windows
+            .single()
+            .is_ok_and(|window| super::compact(window.height())),
+    );
     for (list, mut node) in &mut lists {
-        set_display(&mut node, list.touch == touch_ui);
+        if node.grid_template_columns != columns {
+            node.grid_template_columns = columns.clone();
+        }
+        // A shown list is a grid, actions then keys (spec 011 FR-017).
+        let display = if list.touch == touch_ui {
+            Display::Grid
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
     }
     if !touch_ui {
         return;
@@ -2578,5 +2609,98 @@ mod tests {
             assert_eq!(listed, !touch, "{context}: {texts:?}");
             assert_menu_fits(&mut app, UiScreen::Paused, context);
         });
+    }
+
+    // --- Spec 011 FR-017: the controls lists read action then key -----------------------------
+
+    /// Each shown line of `screen`'s controls list: where its action and its key are drawn.
+    fn list_lines(app: &mut App, screen: UiScreen, touch: bool) -> Vec<(Rect, Rect)> {
+        use crate::presentation::ui::layout_support::drawn_rect;
+        let entries = if touch {
+            touch_controls_for(screen, TouchZones::default())
+        } else {
+            controls_for(screen)
+        };
+        let world = app.world_mut();
+        let root = world
+            .query::<(Entity, &MenuScreen)>()
+            .iter(world)
+            .find(|(_, menu)| menu.0 == screen)
+            .map(|(entity, _)| entity)
+            .expect("the screen's panel");
+        let list = descendants(world, root)
+            .into_iter()
+            .find(|entity| {
+                world
+                    .get::<super::ControlsList>(*entity)
+                    .is_some_and(|list| list.touch == touch)
+            })
+            .expect("the controls list");
+        let texts: Vec<(String, Rect)> = descendants(world, list)
+            .into_iter()
+            .filter_map(|entity| {
+                let text = world.get::<Text>(entity)?;
+                Some((text.0.clone(), drawn_rect(world, entity)))
+            })
+            .collect();
+        let find = |word: &str, from: usize| {
+            texts[from..]
+                .iter()
+                .position(|(text, _)| text == word)
+                .map(|at| at + from)
+                .unwrap_or_else(|| panic!("{screen:?} lists {word:?}"))
+        };
+        let mut lines = Vec::new();
+        let mut from = 0;
+        for (keys, action) in entries {
+            // The tree keeps each line key then action ("Start" can be both).
+            let key = find(keys, from);
+            let action = find(action, key + 1);
+            from = action + 1;
+            lines.push((texts[action].1, texts[key].1));
+        }
+        lines
+    }
+
+    #[test]
+    fn the_controls_lists_read_action_then_key_with_the_keys_lined_up() {
+        for (width, height, touch) in [(1280, 720, false), (863, 360, true)] {
+            let mut app = laid_out_app(width, height, touch, PlayerSettings::default());
+            settle(&mut app);
+            for screen in [UiScreen::Title, UiScreen::Paused] {
+                if screen == UiScreen::Paused {
+                    app.world_mut().write_message(StartRound);
+                    app.update();
+                    app.world_mut().write_message(crate::game::PauseRequested);
+                    settle(&mut app);
+                    assert_eq!(round_state(&app), RoundState::Paused);
+                }
+                let context = format!("{width}x{height} {screen:?}");
+                let lines = list_lines(&mut app, screen, touch);
+                let keys_x = lines[0].1.min.x;
+                let widest = lines
+                    .iter()
+                    .map(|(action, _)| action.max.x)
+                    .fold(f32::MIN, f32::max);
+                for (action, key) in &lines {
+                    assert!(
+                        action.max.x < key.min.x,
+                        "{context}: action {action:?} left of its key {key:?}"
+                    );
+                    assert!(
+                        (key.min.x - keys_x).abs() <= 1.0,
+                        "{context}: keys start at {keys_x}, one at {}",
+                        key.min.x
+                    );
+                }
+                // Right after the actions: no more than a couple of character widths.
+                let gap = keys_x - widest;
+                let line_height = lines[0].1.height();
+                assert!(
+                    gap <= line_height * 1.5,
+                    "{context}: keys {gap} px past the widest action (line {line_height} px)"
+                );
+            }
+        }
     }
 }

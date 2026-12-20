@@ -10,7 +10,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::settings::{SettingRow, Step, apply_step, apply_toggle};
+use super::settings::{SettingRow, SettingsTab, Step, apply_step, apply_toggle};
 use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus, stop_displayed};
 use super::{SettingsOverlay, UiScreen, ui_screen};
 use crate::app::{Initialization, RetryLoading};
@@ -38,6 +38,8 @@ pub enum UiAction {
     StepSetting(SettingRow, Step),
     ToggleSetting(SettingRow),
     RestoreDefaults,
+    /// Shows a Settings tab (spec 011).
+    ShowTab(SettingsTab),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Message)]
@@ -194,7 +196,14 @@ pub fn navigate_focus(
     );
     if focus.screen != Some(screen) {
         let opens_on = match screen {
-            UiScreen::Settings => order.get(overlay.focused_row),
+            // Where focus was left this visit if that stop shows, else the shown tab's button.
+            UiScreen::Settings => order.get(overlay.focused_row).or_else(|| {
+                order.iter().find(|stop| {
+                    focusables
+                        .get(**stop)
+                        .is_ok_and(|stop| stop.action == UiAction::ShowTab(overlay.tab))
+                })
+            }),
             UiScreen::Title => order.iter().find(|stop| {
                 focusables
                     .get(**stop)
@@ -274,7 +283,8 @@ pub fn action_allowed(screen: UiScreen, action: UiAction) -> bool {
         UiAction::CloseSettings
         | UiAction::StepSetting(..)
         | UiAction::ToggleSetting(_)
-        | UiAction::RestoreDefaults => screen == S::Settings,
+        | UiAction::RestoreDefaults
+        | UiAction::ShowTab(_) => screen == S::Settings,
     }
 }
 
@@ -378,6 +388,7 @@ pub fn dispatch_ui_actions(
             UiAction::StepSetting(row, step) => apply_step(&mut settings, row, step, touch_ui),
             UiAction::ToggleSetting(row) => apply_toggle(&mut settings, row),
             UiAction::RestoreDefaults => settings.restore_defaults(),
+            UiAction::ShowTab(tab) => overlay.tab = tab,
         }
     }
 }
@@ -397,7 +408,7 @@ mod tests {
     use crate::platform::persistence::PlayerSettings;
     use crate::presentation::input::GameplayInputPlugin;
     use crate::presentation::ui::screens::{assign_focus_order, spawn_screens};
-    use crate::presentation::ui::settings::{SettingRow, Step, spawn_settings};
+    use crate::presentation::ui::settings::{SettingRow, SettingsTab, Step, spawn_settings};
     use crate::presentation::ui::widgets::{FocusOrder, FocusScope, Focusable, UiFocus};
     use crate::presentation::ui::{ReturnTo, SettingsOverlay, UiScreen};
 
@@ -1182,7 +1193,11 @@ mod tests {
             })
             .collect();
         settings.extend([UiAction::CloseSettings, UiAction::RestoreDefaults]);
-        assert_eq!(screen_actions(&mut app, UiScreen::Settings), settings);
+        // Spec 011: the tabs come first, then every row tab by tab (only the shown tab's rows are
+        // stops; see the Settings tests).
+        let mut tabbed: Vec<UiAction> = SettingsTab::ALL.map(UiAction::ShowTab).to_vec();
+        tabbed.extend(settings);
+        assert_eq!(screen_actions(&mut app, UiScreen::Settings), tabbed);
     }
 
     #[test]
@@ -1209,20 +1224,26 @@ mod tests {
             "wraps"
         );
 
-        // Enter activates Settings, whose first row takes focus; Down then Right steps Volume.
+        // Enter activates Settings, whose General tab takes focus (spec 011); Down past the other
+        // two tabs to Batter, then Right steps it.
         tap(&mut app, &[KeyCode::Enter]);
         assert!(app.world().resource::<SettingsOverlay>().open);
         app.update();
         assert_eq!(
             focused_action(&mut app),
-            Some(stepper(SettingRow::Theme).action)
+            Some(UiAction::ShowTab(SettingsTab::General))
         );
-        tap(&mut app, &[KeyCode::ArrowDown]);
+        for _ in 0..3 {
+            tap(&mut app, &[KeyCode::ArrowDown]);
+        }
         tap(&mut app, &[KeyCode::ArrowRight]);
-        assert_eq!(app.world().resource::<PlayerSettings>().volume_percent, 60);
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().batter_hand,
+            crate::game::pitching::Hand::Left
+        );
         assert_eq!(state(&app), RoundState::Title);
 
-        // Escape returns to Title on its primary action; reopening restores the Volume row.
+        // Escape returns to Title on its primary action; reopening restores the Batter row.
         tap(&mut app, &[KeyCode::Escape]);
         app.update();
         assert_eq!(focused_action(&mut app), Some(UiAction::Start));
@@ -1230,7 +1251,7 @@ mod tests {
         app.update();
         assert_eq!(
             focused_action(&mut app),
-            Some(stepper(SettingRow::Volume).action)
+            Some(stepper(SettingRow::Batter).action)
         );
         assert!(
             !app.world().resource::<UiFocus>().visible,

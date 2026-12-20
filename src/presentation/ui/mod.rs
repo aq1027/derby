@@ -55,6 +55,8 @@ pub struct SettingsOverlay {
     pub return_to: ReturnTo,
     /// Focused position in the Settings focus order; restored when reopened this session.
     pub focused_row: usize,
+    /// The Settings tab shown; General until the player picks another this visit (spec 011).
+    pub tab: settings::SettingsTab,
 }
 
 impl SettingsOverlay {
@@ -233,6 +235,7 @@ impl Plugin for GameplayUiPlugin {
                     screens::update_rotate_overlay,
                     settings::update_settings_panel,
                     settings::apply_compact_settings,
+                    settings::show_preview_where_it_fits,
                     settings::apply_compact_settings_frame,
                 )
                     .chain(),

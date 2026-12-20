@@ -164,6 +164,23 @@ tab fits every layout**. Room under the lowest button at Large:
 So R5's exceptions at Large under 600 high (closer panel and rows, no volume bar, a 48 px top line) are taken out: tabs fit with
 more room without them, and the code is simpler.
 
+**Found while building** (2026-12-19, T035): the probe above measured only the room under the buttons, not whether pieces cover
+one another or stay inside the panel side to side. Spec 010's fit test, run over the fit list and every tab (T033), found two
+more, both fixed:
+
+- **740x360 at Large, Video tab**: the right column's two long labels (Camera shake, Reduced motion) left the left column's Theme
+  stepper 199 px where it needs 212, so its ▶ covered the Camera shake label by 13 px. On a compact screen the control columns now
+  never get less than their narrowest (`fr` tracks, whose least is the content's), and a label may wrap at a word break instead:
+  there Reduced motion takes two lines. The 844 and 863 px phones look as before.
+- **1194x834 at Large**: General's and Video's rows leave the preview 140 to 168 node pixels where its widest line (EARLY Ideal
+  LATE) needs about 190, so it ran 16 to 66 px past the panel in every theme. This was so before the tabs too (all the rows were as
+  wide), but the tablet was on no fit list. The preview now shows only where the rows leave it at least 200 node pixels, read from
+  the last layout (the rows' width does not depend on the preview). On the fit list that hides it only on the 1194x834 tablet at
+  Large, on the General and Video tabs; everywhere else it shows as before, with at least 229.
+- **The preview on every tab** (owner, after the first build): it took room on General and Audio, where nothing it shows can
+  change. It now shows only on Video, which holds Theme and Interface size; on the other tabs, and wherever it does not fit, the
+  rows sit in the middle of the panel instead of against its left edge. The room rule above still holds on Video.
+
 **Rationale**: At most five rows per tab fit every screen at every size with room to spare, and a later setting goes into its tab
 or a new one. No new kind of control: a tab is the game's own button, by keyboard, mouse and touch, with the focus rules it already
 has.
