@@ -65,7 +65,17 @@ Reflection across the pitch line: a translation's x is negated; a rotation `(x, 
 
 | Row | Values | Place |
 |---|---|---|
-| Batter | Right, Left | After Ball flight |
-| Pitcher | Right, Left | After Batter |
+| Batter | Right, Left | General tab, first |
+| Pitcher | Right, Left | General tab, after Batter |
 
 While a round is paused and a row's value differs from the round's, its value reads "Left, next round" or "Right, next round".
+
+## Settings tab (interface, new; User Story 4)
+
+General, Video or Audio. Which rows each holds is in [contracts/settings-rows.md](contracts/settings-rows.md) `The tabs`.
+
+| Field | Where | Notes |
+|---|---|---|
+| shown tab | The Settings overlay, beside the row focus it keeps | General when the page opens; kept until a reload; not saved |
+
+**Transitions**: picking a tab shows it. Leaving Settings keeps it. A reload goes back to General. Restore defaults does not change it.

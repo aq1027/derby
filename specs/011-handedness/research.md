@@ -104,6 +104,9 @@ px. It keeps the owner's answer of two rows.
 
 **Note**: spec 010's deferred "After a hit" row would make twelve. It will need the same check when it is built.
 
+**Superseded in part** (2026-12-19, R9): this measured only spec 009's four screens. The rows ran off a tablet and a computer
+window, so Settings moved to tabs, and the closer rows at Large were taken out.
+
 ## R6. One match-up per round (FR-009)
 
 **Decision**: The round takes the match-up from the settings when it starts, as it takes the difficulty, and keeps it to the end.
@@ -124,3 +127,52 @@ unknown value is right; older saves are read as today and both hands start right
 - **SC-002 and SC-003**: rule tests compare each match-up with its mirror over the whole swing window, every location of every
   difficulty, loaded and not, and every pitch kind.
 - **SC-004**: the freeze test of spec 010 gains a round started after switching both hands in Settings.
+
+## R9. Settings in tabs (User Story 4, FR-012, FR-015, FR-016, SC-007, SC-009)
+
+**Found** 2026-12-19, while writing US3's browser checks: with eleven rows, Settings ran off the bottom of the screen on the test
+tablet and the test computer window. R5 had measured only spec 009's four screens. The interface scales with the window's height
+(720 px is the reference), so the fit hardly depends on the screen's size; it depends on the interface size and touch. Measured
+with spec 010's layout harness, lowest piece past the panel's edge, worst theme:
+
+| Screen | v0.4.0 (nine rows) Medium / Large | With the two rows, Medium / Large |
+|---|---|---|
+| 1280x720, keyboard and mouse | fits / 21 px | 13 px (Back cut) / 155 px |
+| 1920x1080, keyboard and mouse | fits / 32 px | 15 px / 237 px |
+| 1024x640 tablet, touch | 27 px / 83 px | 140 px / 204 px |
+| 1194x834 tablet, touch | fits / 103 px | 76 px / 260 px |
+
+v0.4.0 already ran over at Large; the two rows made it far worse, and on a tablet Back could not be reached.
+
+**Decision**: Three tabs at the top of Settings, under the heading: **General**, **Video**, **Audio** (owner, 2026-12-19). A tab is a
+button: the shown tab is drawn as the primary (filled) button, the others as secondary buttons. Only the shown tab's rows are
+displayed; the others are `Display::None`, so they are not focus stops, as Touch zones is without touch today. The tab shown is kept
+for the visit in the Settings overlay, beside the row focus it already keeps, and is not saved. The compact two columns split the
+shown tab's rows (first half, rounded up, on the left). The preview, Back and Restore defaults stay where they are.
+
+**Measured** 2026-12-19 in a throwaway copy, with a three-button line under the heading and only one tab's rows shown, on the fit
+list (spec 009's four screens, 1280x720, 1366x768, 1920x1080, and the 1024x640 and 1194x834 tablets), every theme and size: **every
+tab fits every layout**. Room under the lowest button at Large:
+
+| Screen | With R5's closer rows at Large | Without them |
+|---|---|---|
+| 960x540 | 15 px | 35 px |
+| Phones (844x390, 863x360, 740x360) | 5 to 6 px | 8 to 9 px |
+| 1280x720 / 1366x768 / 1920x1080 | 43 / 47 / 67 px | the same |
+| 1024x640 / 1194x834 tablets | 38 / 52 px | the same |
+
+So R5's exceptions at Large under 600 high (closer panel and rows, no volume bar, a 48 px top line) are taken out: tabs fit with
+more room without them, and the code is simpler.
+
+**Rationale**: At most five rows per tab fit every screen at every size with room to spare, and a later setting goes into its tab
+or a new one. No new kind of control: a tab is the game's own button, by keyboard, mouse and touch, with the focus rules it already
+has.
+
+**Alternatives considered**:
+- One column that scrolls: the owner's other idea. Needs wheel, touch drag and keeping the focused row in view, none of which the
+  game has; and rows hidden below the edge.
+- Two columns wherever one does not fit: would need scrolling too once more settings come.
+- Closer rows only: fixes the computer at Medium, not the tablet or Large.
+
+**Tests change on purpose**: Settings tests that reach a row pick its tab first, and the focus-order lists become the tabbed order
+(the tabs, the shown tab's rows, Back, Restore defaults). The compact split test splits each tab. No number in a test changes.

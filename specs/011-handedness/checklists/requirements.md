@@ -32,5 +32,8 @@
 ## Notes
 
 - Two clarifications answered by the owner 2026-12-18: the hands are picked in Settings only, and the pitcher is right or left, no mix.
+- Two more clarifications answered by the owner 2026-12-19: Settings fits by tabs, not scrolling, and the tabs are General, Video
+  and Audio. Added User Story 4, FR-015, FR-016 and SC-009, and FR-012 and SC-007 now name the fit list. Rechecked: every item
+  still holds; the fit list names screen sizes, which are what the player sees, not a technology.
 - SC-004's "browser the tests use" is the measuring setup carried over from spec 010 SC-006a, not a technology choice.
 - Items marked incomplete require spec updates before `/speckit-clarify` or `/speckit-plan`
