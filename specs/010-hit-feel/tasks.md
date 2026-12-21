@@ -116,6 +116,13 @@ script on. No pause over a tenth of a second is listed. In the test browser, the
 **Deferred** (owner, 2026-12-18, after v0.4.0 shipped User Stories 1 and 2): "put it on a list of todo for later not now".
 Nothing below is started apart from T021 and T023, which shipped with T010. Pick it up from here when the owner asks.
 
+> **Changed by spec 011**: version 8 of the settings went to the batter's and pitcher's hands, so T024 now adds `hit_view` as
+> **version 9**, reads versions 1 to 8, and tests versions 0 and 10 as the unreadable ones. Settings is in tabs, so T026 must pick a
+> tab for "After a hit" (Camera is in Video, Ball flight in General) and check that tab's fit; its row counts below are out of
+> date. The side view is mirrored for a left-handed batter, so T022 and T028 cover both hands. See
+> [settings-rows.md](../011-handedness/contracts/settings-rows.md) and
+> [mirror-figures.md](../011-handedness/contracts/mirror-figures.md).
+
 **Goal**: A Settings choice that shows hits from the side and pitches from behind the plate, on a Settings panel that fits every
 phone.
 

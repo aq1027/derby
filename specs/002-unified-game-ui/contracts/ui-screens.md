@@ -36,6 +36,9 @@ Only one menu panel is visible at a time. The settings overlay cannot open in an
 
 ## Menu screens
 
+> **Changed by spec 011**: the controls lists on the title and the pause menu read each action first, then its key, with the keys
+> lined up (spec 011 [spec.md](../../011-handedness/spec.md) FR-017).
+
 Focus order is top to bottom, then left to right. The first listed action receives focus when the screen
 opens (keyboard focus ring is visible only after a key press, per `InputFocusVisible`).
 
@@ -50,6 +53,11 @@ opens (keyboard focus ring is visible only after a key press, per `InputFocusVis
 - Actions: **Resume** (primary), **Restart**, **Settings**, **Title**.
 
 ### Settings
+
+> **Changed by spec 011**: the rows are in three tabs, General, Video and Audio, and only the shown tab's rows are drawn. Focus
+> order is the three tabs, the shown tab's rows, Back, Restore defaults. The preview shows on Video only. New rows Batter and
+> Pitcher are in General. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md) for each tab's rows.
+
 - Heading: "Settings". A live sample scoreboard and sample timing meter (IDEAL marker) preview the
   active theme and size.
 - Rows (stepper = ◀ value ▶; toggle = value text that flips on activate):

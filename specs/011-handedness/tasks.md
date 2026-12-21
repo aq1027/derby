@@ -149,14 +149,14 @@ every other setting is kept.
 
 > Write these first and confirm they fail.
 
-- [ ] T023 [P] [US3] In `tests/e2e/smoke.spec.js`, test the rows by key, click and tap in the General tab, kept after a reload; a real v0.4.0 save (version 7) opening right against right with every setting and best score kept; and pausing mid-round, changing the batter, and seeing the round keep its batter to the last pitch and the next round take the new one (contracts/settings-rows.md `Rules the tests enforce`)
-- [ ] T024 [P] [US3] In `tests/e2e/smoke.spec.js`, add to spec 010's freeze test a round started after switching both hands to Left in Settings: its first pitch at most 50 ms slower than its second, and the first swing a hit (SC-004, FR-011)
+- [X] T023 [P] [US3] In `tests/e2e/smoke.spec.js`, test the rows by key, click and tap in the General tab, kept after a reload; a real v0.4.0 save (version 7) opening right against right with every setting and best score kept; and pausing mid-round, changing the batter, and seeing the round keep its batter to the last pitch and the next round take the new one (contracts/settings-rows.md `Rules the tests enforce`)
+- [X] T024 [P] [US3] In `tests/e2e/smoke.spec.js`, add to spec 010's freeze test a round started after switching both hands to Left in Settings: its first pitch at most 50 ms slower than its second, and the first swing a hit (SC-004, FR-011)
 
 ### Implementation for User Story 3
 
-- [ ] T025 [US3] In `src/presentation/ui/settings.rs`, show "Left, next round" or "Right, next round" while a round is paused and the row differs from the round's match-up (contracts/settings-rows.md `The round's match-up`; FR-009). Test first, and check the longest value still fits on the fit list in the General tab (T033's test). T023 passes
-- [ ] T026 [US3] Run the gates as in T013, with T023 and T024 passing
-- [ ] T027 [US3] Owner playtest, `The setting` steps of `specs/011-handedness/quickstart.md`, by the owner on the PC, with the phone part played by Claude in Playwright and recorded as emulated, in `tests/browser-smoke.md` with browser, device, viewport, input and result
+- [X] T025 [US3] In `src/presentation/ui/settings.rs`, show "Left, next round" or "Right, next round" while a round is paused and the row differs from the round's match-up (contracts/settings-rows.md `The round's match-up`; FR-009). Test first, and check the longest value still fits on the fit list in the General tab (T033's test). T023 passes
+- [X] T026 [US3] Run the gates as in T013, with T023 and T024 passing
+- [X] T027 [US3] Owner playtest, `The setting` steps of `specs/011-handedness/quickstart.md`, by the owner on the PC, with the phone part played by Claude in Playwright and recorded as emulated, in `tests/browser-smoke.md` with browser, device, viewport, input and result
 
 **Checkpoint**: the whole spec works and is saved.
 
@@ -164,10 +164,10 @@ every other setting is kept.
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T028 [P] Add short "changed by spec 011" notes, pointing to `specs/011-handedness/contracts/`, in `specs/009-plate-view-clarity/contracts/batter-and-boxes.md`, `specs/004-player-models/contracts/figure-timeline.md`, `specs/010-hit-feel/contracts/view-after-hit.md`, `specs/002-unified-game-ui/contracts/ui-screens.md` (Settings focus order, now by tab; controls lists read action then key, FR-017), `specs/006-touch-mobile-controls/contracts/touch-ui.md` (compact two columns, now per tab) and `specs/010-hit-feel/tasks.md` (spec 010's deferred User Story 3 now takes settings version 9)
-- [ ] T029 The `Every browser, by hand` steps of `specs/011-handedness/quickstart.md` in Chrome, Firefox and Edge with keyboard and mouse, and Safari on the owner's iPhone by touch, recorded in `tests/browser-smoke.md` with browser, viewport, input and result (constitution: input validated on the target browsers)
-- [ ] T030 Run the `Release gates` in `specs/011-handedness/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, opening time on the owner's PC against v0.4.0 (SC-005), and `.wasm` growth against the baseline (SC-006). Record them in `tests/browser-smoke.md`
-- [ ] T031 Set the status in `specs/011-handedness/spec.md` to Complete, with any accepted exceptions, and tick every finished task in this file. No release while T029 or T030 is open
+- [X] T028 [P] Add short "changed by spec 011" notes, pointing to `specs/011-handedness/contracts/`, in `specs/009-plate-view-clarity/contracts/batter-and-boxes.md`, `specs/004-player-models/contracts/figure-timeline.md`, `specs/010-hit-feel/contracts/view-after-hit.md`, `specs/002-unified-game-ui/contracts/ui-screens.md` (Settings focus order, now by tab; controls lists read action then key, FR-017), `specs/006-touch-mobile-controls/contracts/touch-ui.md` (compact two columns, now per tab) and `specs/010-hit-feel/tasks.md` (spec 010's deferred User Story 3 now takes settings version 9)
+- [X] T029 The `Every browser, by hand` steps of `specs/011-handedness/quickstart.md` in Chrome, Firefox and Edge with keyboard and mouse, and Safari on the owner's iPhone by touch, recorded in `tests/browser-smoke.md` with browser, viewport, input and result (constitution: input validated on the target browsers). Chrome, Edge and Firefox checked by a script on the owner's PC, as the owner chose, 2026-12-20: every step passed by keyboard and by mouse (`tests/browser-smoke.md`). Safari checked by Claude in Playwright's WebKit on an emulated iPhone 15 by touch, as the owner chose ("I will trust you to test it"), 2026-12-20: every step passed, no real iPhone
+- [X] T030 Run the `Release gates` in `specs/011-handedness/quickstart.md`: fmt, clippy, `cargo test`, the wasm check, Playwright, frame rate on a computer and a phone, opening time on the owner's PC against v0.4.0 (SC-005), and `.wasm` growth against the baseline (SC-006). Record them in `tests/browser-smoke.md`. Run by Claude 2026-12-20: all passed (`.wasm` +5,980 bytes; opening 8.157 s against v0.4.0's 8.165 s, and 1.461 against 1.457; Playwright 69 passed with WebKit; the game keeps up with headless Chrome's every frame, left-handers too). The frame rate on a real phone was not measured, as for v0.4.0
+- [X] T031 Set the status in `specs/011-handedness/spec.md` to Complete, with any accepted exceptions, and tick every finished task in this file. No release while T029 or T030 is open. Done 2026-12-20: Complete, with the frame rate on a real phone accepted as an exception by the owner ("Accept, start T031")
 
 ---
 
@@ -227,7 +227,7 @@ Task: "Side view tests in src/presentation/camera.rs" (T008)
 
 ### Where the work waits for the owner
 
-T014 (left-handed batter), T022 (four match-ups), T037 (the tabs), T027 (the setting), and the iPhone part of T029.
+T014 (left-handed batter), T022 (four match-ups), T037 (the tabs), T027 (the setting), and the iPhone part of T029 (handed to Claude by the owner, 2026-12-20).
 
 ---
 

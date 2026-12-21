@@ -1059,7 +1059,7 @@ his left).
 Recorded 2026-12-19 on `011-handedness`, from the working tree after `f07f55d` (not committed yet). Steps from
 `Settings tabs (after US4)` in `specs/011-handedness/quickstart.md`.
 
-**Owner playtest (PC)**: not yet played.
+**Owner playtest (PC)**, 2026-12-19: "works good on pc", recorded at the end of this section.
 
 **Phone and tablet, checked by Claude only, emulated, no real device.** Headless Chromium 159 (Playwright 1.65.2),
 launched as `tests/e2e/playwright.config.js` does, with the release build in `target/e2e-dist`. The new Playwright
@@ -1099,3 +1099,141 @@ title at 1280x720, 960x540, 863x360 and 1024x640.
 
 Owner on the PC (2026-12-19): "works good on pc", after the preview moved to the Video tab and the controls lists changed.
 Browser, window size and input were not given.
+
+## Spec 011 User Story 3: the choice is kept (T027) - accepted by the owner on the PC, phone and tablet checked by Claude
+
+Recorded 2026-12-20 on `011-handedness`, from the working tree after `ef41cff` (not committed yet). Steps from
+`The setting (after US3)` in `specs/011-handedness/quickstart.md`.
+
+**Owner playtest (PC)**, 2026-12-20: "Works good on PC", given as one answer for the story's steps (both rows by keyboard and
+mouse, kept after a reload; the batter changed mid-round). The owner did not say which browser or window size.
+
+**Phone and tablet, checked by Claude only, emulated, no real device.** Headless Chromium (Playwright 1.65.2), launched as
+`tests/e2e/playwright.config.js` does, with the release build in `target/e2e-dist`. There were no page or console errors.
+
+- [x] Pixel 7 held sideways (863x360, 2.625x), by touch: Batter and Pitcher set to Left by their arrows are saved at once and
+      still Left after a reload, and the round has a left-handed batter. Paused mid-round, Batter changed to Left reads
+      "Left, next round"; the round keeps its right-handed batter to the last pitch; Play again has the left-hander, and
+      Settings then reads "Left". Every tab fits (the `Settings in tabs` test).
+- [x] Galaxy Tab S9 held sideways (1024x640), by touch: the same.
+- [x] Desktop (1280x720): the rows by keyboard and by mouse, the mid-round change by keyboard: the same.
+- [x] A v0.4.0 save (version 7), on all three: opens right against right, with every setting and the three best scores kept.
+- [x] 740x360 at Large, the tightest of the fit list: "Right, next round" takes two lines between its arrows, nothing cut off.
+- Not judged: how it feels, a real phone, and Safari on the owner's iPhone (T029).
+
+Before that, on the PC (T026, 2026-12-20): format, lints, `cargo test` (628 and 25 passed, 1 ignored), the wasm check, and
+Playwright (43 passed, 11 skipped). The release `.wasm` was 9,443,293 bytes (5,980 more than v0.4.0). After switching both
+hands to Left, the longest frame was 50 ms for the first pitch and for the second, and 50 ms for each swing, the first a hit
+(SC-004 allows 50 ms more than the second).
+
+## Spec 011 every browser (T029, computer part) - scripted runs, as the owner chose
+
+Recorded 2026-12-20. The owner chose "Script the PC browsers" for Chrome, Edge and Firefox, as was counted for spec 010's T035.
+**Checked by Claude only**, on the owner's PC (Windows 10, GTX 980), in headless Chrome 159, Edge 159 and Firefox 162, each with
+a fresh profile, from the working tree after `ef41cff` (not committed yet), with the release build Playwright used
+(`target/e2e-dist`, `.wasm` 9,443,293 bytes). Window 1280x720: viewport 1264x625 in Chrome, 1256x628 in Edge, 1280x635 in
+Firefox. A script in the page sent the keys and the mouse moves and clicks; nobody watched live. Each browser played four visits,
+each a reload of the one before in the same browser: (1) both hands set to Left by keyboard, then a round started by a click on
+Start; (2) the hands checked, then each tab shown by keyboard (Shift+Tab and Enter), a row changed in each, and Back by Enter
+from Audio; (3) both hands by their arrows, each tab clicked, a row changed in each, and Back clicked from every tab;
+(4) everything from visit 3 kept, and a round. The buttons were found by colour (`tests/e2e/settings-layout.js`), and the batter by
+the side of the screen his blue shirt is on.
+
+| Step of `Every browser, by hand` | Chrome 159 | Edge 159 | Firefox 162 |
+|---|---|---|---|
+| 1. Both hands to Left in Settings, by key, saved at once | Pass | Pass | Pass |
+| 1. First pitch, longest frame (second pitch) | 38 ms (17) | 48 ms (17) | 35 ms (19) |
+| 1. First swing, longest frame (second swing); the first a hit | 17 ms (17), home run | 17 ms (17), fly ball | 24 ms (20), line drive |
+| 1. Batter left-handed (on the right of the screen), pitcher left-handed (glove on his right hand) | Pass | Pass | Pass |
+| 2. Reload: both still Left; again after visit 3's changes by mouse, and the round has the left-hander | Pass | Pass | Pass |
+| 3. By key: General, Video and Audio shown, each with its rows (4, 5, 1), Back and Restore defaults in view | Pass | Pass | Pass |
+| 3. By key: Batter, Camera shake and Volume changed, each saved at once; Back leaves Settings | Pass | Pass | Pass |
+| 3. By mouse: each tab clicked, its rows and both buttons in view; Batter, Pitcher, Camera shake and Volume clicked, each saved at once | Pass | Pass | Pass |
+| 3. By mouse: Back leaves Settings from General, Video and Audio; Settings opens again on the tab it was left on | Pass | Pass | Pass |
+| 3. After a reload Settings opens on General | Pass | Pass | Pass |
+
+SC-004 allows the first pitch 50 ms more than the second. Firefox took 15 to 18 s to reach the title on each visit (spec 010's
+accepted exception). The second swing of each round was not timed to the pitch and did not always hit, which the check does not
+need. There were no page errors. Claude looked at every screenshot. Not judged: how it feels, and a real mouse and keyboard.
+Safari is in the next section.
+
+The first scripted run in Chrome had faults in the script, not the game: Shift+Tab was sent as one key, which the game reads as
+Shift held and then Tab, and the browser was closed hard between visits, losing what had just been saved. The runs above send
+Shift on its own and reload in the same browser, as a player does.
+
+## Spec 011 every browser (T029, iPhone part) - emulated iPhone in WebKit, as the owner chose
+
+Recorded 2026-12-20. Asked to check Safari on the iPhone by hand, the owner said: "I dont want to check the iphone, hoping its
+something you can do with playwright, I will trust you to test it". **Checked by Claude only, emulated, no real iPhone.**
+Playwright 1.65.2's WebKit (build 2388, Safari's engine on Linux, its system packages installed by the owner for this) under WSL,
+as Playwright's `iPhone 15 landscape`: viewport 734x343 at 3x, touch, an iPhone Safari user agent. From the working tree after
+`ef41cff` (not committed yet), with the release build (`target/e2e-dist`, `.wasm` 9,443,293 bytes). Every input was a tap.
+
+`DERBY_WEBKIT=1 npx playwright test --project=iphone`: 13 passed, 5 skipped (desktop only), none failed. Two of them are steps 2
+and 3: "the hands picked by key, click or tap are kept after a reload" and "Settings in tabs: each tab fits, a row changes in
+each, and Back leaves". Step 1's timing has no test of its own on a phone (T024's test runs on the desktop only), so Claude ran
+one more, by tap, from a scratch copy of `smoke.spec.js` that was deleted afterwards.
+
+| Step of `Every browser, by hand` | Emulated iPhone 15, WebKit |
+|---|---|
+| 1. Settings opens on General (5 rows with Touch zones); Batter and Pitcher tapped to Left, each saved at once; Back tapped | Pass |
+| 1. First pitch, longest frame (second pitch) | 104 ms (103) |
+| 1. First swing, longest frame (second swing); the first a hit | 102 ms (105), home run, Ideal |
+| 1. Batter left-handed (on the right of the screen), pitcher left-handed (glove on his right hand) | Pass |
+| 2. Reload: both still Left, and the round has the left-hander | Pass |
+| 3. By tap: General, Video and Audio shown, each with its rows, Back and Restore defaults in view; a row changed in each, saved at once; Back leaves Settings from every tab | Pass |
+
+The frames are long because WebKit draws without a graphics card here, at about 10 a second. They say nothing about a real
+phone, but the first pitch and swing are no slower than the second, which is what SC-004 asks. The second swing was too early,
+which the check does not need. There were no page errors. Claude looked at every screenshot. Not judged: a real iPhone (the
+notch, the moving address bar, its frame rate), and how it feels.
+
+## Spec 011 release gates (T030) - passed, run by Claude; no real phone
+
+Recorded 2026-12-20 on `011-handedness`, from the working tree after `ef41cff` (User Story 3, T028 and T029 not committed yet).
+v0.4.0 was built from its tag in a scratch folder with its own target, at the same settings, for the comparisons.
+
+- [x] Format, lints (`-D warnings`), the wasm check, and `cargo test`: 628 and 25 passed, 1 ignored (v0.4.0: 574 and 25). No
+      recorded value in `src/game/`, `tests/round_flow.rs` or the camera hash was edited; the lines changed there are the
+      mirror's code.
+- [x] `.wasm` (SC-006): 9,443,293 bytes, 5,980 more than v0.4.0's 9,437,313 (rebuilt from the tag, the same size as
+      released). The limit is 188,746.
+- [x] Playwright with WebKit (`DERBY_WEBKIT=1 npm test`): 69 passed, 21 skipped (tests for other devices), no retries, on
+      desktop, the Android phone and tablet, and the emulated iPhone and iPad. The first-swing checks: longest frames 67 and 67
+      ms at the camera changes, swings 50 and 67, pitches after switching to left-handers 67 and 67; no MISS on either first
+      swing.
+- [x] Opening time (SC-005), Windows Chrome 159 on the owner's PC with the graphics card, headless, 1280x720, a fresh profile
+      for each run, builds alternating, seconds until the title responds (spec 010's method, its script rebuilt from the old
+      session):
+
+      | 16 runs each, medians | v0.4.0 | Spec 011 | Longer | Allowed |
+      |---|---|---|---|---|
+      | First visit | 8.165 | 8.157 | -0.008 | 0.25 |
+      | Graphics data saved | 1.457 | 1.461 | 0.004 | 0.25 |
+
+- [x] Frame rate on a computer (SC-005), the same Chrome, a round of 10 swings, every frame time from the Start click to 2.5 s
+      after the last swing (35.7 s):
+
+      | | Frames | Frames a second | Median | 99% within | Longest | Over 20 ms (over 33) |
+      |---|---|---|---|---|---|---|
+      | v0.4.0, right-handers | 1993 | 55.8 | 18 ms | 18.2 ms | 42 ms | 2 (1) |
+      | Spec 011, right-handers | 1994 | 55.8 | 18 ms | 18.2 ms | 41 ms | 2 (1) |
+      | Spec 011, both Left | 1994 | 55.8 | 18 ms | 18.2 ms | 48 ms | 2 (1) |
+
+      An empty page in the same headless Chrome runs at 54.7 frames a second, median 18 ms: that pace is the headless
+      browser's, not the game's. The game keeps up with every frame it is given, the same as v0.4.0, with left-handers too.
+      The screenshots show the right-hander in the first round and the left-hander, with the left-handed pitcher, in the
+      second. Chrome with a window (60 a second) was not measured.
+- Not checked: the frame rate on a real phone, as for v0.4.0. The emulated phones draw without a graphics card (about 10
+  frames a second in WebKit), so they say nothing about it. To be named as an exception in T031 if the owner accepts it.
+
+## Spec 011 completion (T031) - accepted by the owner, with one exception
+
+Recorded 2026-12-20. Asked to accept the frame rate on a real phone as an exception and finish the spec, the owner answered
+"Accept, start T031":
+
+- The frame rate was not measured on a real phone. On the PC the game keeps up with every frame headless Chrome gives it (T030),
+  the same as v0.4.0, and the emulated phones draw without a graphics card, so they cannot say.
+
+Chosen by the owner earlier, not exceptions: Chrome, Edge and Firefox were checked by a script on the owner's PC, and Safari by
+Claude on an emulated iPhone in WebKit (T029).

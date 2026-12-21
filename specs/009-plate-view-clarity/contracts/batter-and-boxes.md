@@ -4,6 +4,10 @@ Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) an
 [pitch-view.md](../../008-pitch-variety/contracts/pitch-view.md). Numbers in [data-model.md](../data-model.md), reasons in
 [research.md](../research.md) R1 to R3.
 
+> **Changed by spec 011**: the batter can be left-handed. The numbers below are the right-hander's and have not changed. A
+> left-hander stands in the first-base box at the mirror of the same spot, and "inside" is then the first-base side. The tests
+> check that a left-hander is the exact reflection, stays in the box and meets the ball. See [mirror-figures.md](../../011-handedness/contracts/mirror-figures.md).
+
 ## The batter
 
 - Stands 1.03 from the pitch's line, at the same depth as before, in both views and every mode.

@@ -33,6 +33,9 @@ Data types in [data-model.md](../data-model.md).
 
 ## Touch wording
 
+> **Changed by spec 011**: the title and pause lists now read action then key or touch, for example `Swing` · `Right side`. The
+> words are the same (spec 011 [spec.md](../../011-handedness/spec.md) FR-017).
+
 | Place | Keyboard and mouse (unchanged) | Touch UI (LeftLoads; sides swap for RightLoads) |
 |-------|-------------------------------|-------------------------------------------------|
 | Controls reminder | `Space or click: swing  \|  Esc: pause` | `Left: load  \|  Right: swing  \|  Pause: top right` |
@@ -50,6 +53,8 @@ the same row or column are at least 8 logical pixels apart. Desktop sizes are un
 off.
 
 ## Touch zones row and settings version 4
+
+> **Changed by spec 011**: Touch zones is the last row of the General tab. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md).
 
 | Item | Rule |
 |------|------|
@@ -82,6 +87,9 @@ Migration: versions 1, 2 and 3 load with `touch_zones = "left_loads"` and every 
 | Desktop window of any shape | never shown |
 
 ## Compact layout (window height < 540 logical pixels)
+
+> **Changed by spec 011**: Settings is in tabs, and its two columns hold only the shown tab's rows. Focus goes through the three
+> tabs before the rows. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md).
 
 | Screen | Normal (unchanged) | Compact |
 |--------|--------------------|---------|

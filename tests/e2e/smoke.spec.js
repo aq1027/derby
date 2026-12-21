@@ -3,7 +3,7 @@
 
 const { test, expect } = require("./fixtures");
 const path = require("path");
-const { settingsLayout, titleSettingsButton } = require("./settings-layout");
+const { inkIn, pauseMenuButtons, settingsLayout, titleSettingsButton } = require("./settings-layout");
 
 const TOUCH_PRIMARY = "(hover: none) and (pointer: coarse)";
 
@@ -366,36 +366,79 @@ test("the loading screen covers the game until a Start works", async ({ page }, 
   expect(problems).toEqual([]);
 });
 
+/** The longest time between two frames from `from` (a `performance.now()`) until now. */
+function longestFrameSince(page, from) {
+  return page.evaluate((from) => {
+    const frames = window.loadingSeen.frames.filter((at) => at >= from - 100);
+    return Math.max(...frames.slice(1).map((at, index) => at - frames[index]));
+  }, from);
+}
+
+/** The longest time between two frames in the moments after pressing `key`. */
+async function longestAfter(page, key) {
+  const from = await page.evaluate(() => performance.now());
+  await page.keyboard.press(key);
+  await page.waitForTimeout(1_200);
+  return longestFrameSince(page, from);
+}
+
+/**
+ * Starts a round with Enter and swings at its first two pitches as they cross the plate: about 1.8
+ * seconds after Start, then after the first one's result. Returns the longest frame of each pitch
+ * on its way and of each swing, and each swing's MISS pixels.
+ */
+async function firstTwoPitches(page) {
+  const longest = { pitches: [], swings: [], missed: [] };
+  const now = () => page.evaluate(() => performance.now());
+  let from = await now();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(1_810);
+  longest.pitches.push(await longestFrameSince(page, from));
+  longest.swings.push(await longestAfter(page, "Space"));
+  longest.missed.push(await pixelsOfMiss(page));
+  await page.waitForTimeout(1_690);
+  from = await now();
+  await page.waitForTimeout(1_810);
+  longest.pitches.push(await longestFrameSince(page, from));
+  longest.swings.push(await longestAfter(page, "Space"));
+  longest.missed.push(await pixelsOfMiss(page));
+  return longest;
+}
+
 test("the first swing and the first change of camera are as smooth as the second", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one browser is enough");
   await watchLoading(page);
   const problems = await openGame(page);
-  /** The longest time between two frames in the moments after pressing `key`. */
-  const longestAfter = async (key) => {
-    const from = await page.evaluate(() => performance.now());
-    await page.keyboard.press(key);
-    await page.waitForTimeout(1_200);
-    return page.evaluate((from) => {
-      const frames = window.loadingSeen.frames.filter((at) => at >= from - 100);
-      return Math.max(...frames.slice(1).map((at, index) => at - frames[index]));
-    }, from);
-  };
-  const cameras = [await longestAfter("c"), await longestAfter("c")];
-  await page.keyboard.press("Enter");
-  // Swings as the first two pitches cross the plate: about 1.8 seconds after Start, then after the
-  // first one's result.
-  await page.waitForTimeout(1_810);
-  const swings = [await longestAfter("Space")];
-  const missed = [await pixelsOfMiss(page)];
-  await page.waitForTimeout(3_500);
-  swings.push(await longestAfter("Space"));
-  missed.push(await pixelsOfMiss(page));
+  const cameras = [await longestAfter(page, "c"), await longestAfter(page, "c")];
+  const { swings, missed } = await firstTwoPitches(page);
   console.log(
     `longest frame: cameras ${cameras.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
   );
   // A miss brings none of what a hit shows for the first time, so it would prove nothing.
   expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
   expect(cameras[0]).toBeLessThanOrEqual(cameras[1] + 50);
+  expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
+  expect(problems).toEqual([]);
+});
+
+// Spec 011 T024 (SC-004, FR-011): nothing about the left-handers is seen for the first time mid-pitch.
+test("after switching both hands to Left, the first pitch and swing are as smooth as the second", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await watchLoading(page);
+  const problems = await openGame(page);
+  await bothHandsByKeyboard(page, "left");
+  await key(page, "Escape");
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Escape leaves Settings" }).toBeNull();
+  // Focus is back on the title's Settings button; Start is the stop before it.
+  await key(page, "Shift+Tab");
+  const { pitches, swings, missed } = await firstTwoPitches(page);
+  console.log(
+    `left-handers' longest frame: pitches ${pitches.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
+  );
+  expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
+  expect(pitches[0]).toBeLessThanOrEqual(pitches[1] + 50);
   expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
   expect(problems).toEqual([]);
 });
@@ -718,5 +761,214 @@ test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, b
   await expect(page.locator("#loading")).toBeHidden({ timeout: 60_000 });
   await waitForSettledCanvas(page);
   await settingsTabsByPointer(page, testInfo, false, "tabs-mouse");
+  expect(problems).toEqual([]);
+});
+
+// --- Spec 011 User Story 3: the choice is kept (T023) -------------------------------------------
+
+/**
+ * Which side of the plate the batter stands on in the plate view, by the blue of their shirt and
+ * cap: "left" of the screen for a right-hander, "right" for a left-hander, null if not seen.
+ */
+async function batterSide(page) {
+  const png = (await page.screenshot({ ...SHOT, scale: "css" })).toString("base64");
+  const blue = await page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const { data: pixels, width } = context.getImageData(0, 0, image.width, image.height);
+    const sides = { left: 0, right: 0, all: pixels.length / 4 };
+    for (let i = 0; i < pixels.length; i += 4) {
+      const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
+      if (b > 130 && b > 2 * r && b > 1.8 * g) sides[(i / 4) % width < width / 2 ? "left" : "right"]++;
+    }
+    return sides;
+  }, png);
+  if (blue.left + blue.right < 0.002 * blue.all) return null;
+  return blue.left > blue.right ? "left" : "right";
+}
+
+/** Waits until the batter is seen, on `side` of the screen. */
+async function expectBatterOn(page, side, message) {
+  await expect.poll(() => batterSide(page), { message }).toBe(side);
+}
+
+/** Opens Settings from the title by keyboard and sets both hands, saved at once. */
+async function bothHandsByKeyboard(page, hand) {
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, 0);
+  // General, Video, Audio, then Batter and Pitcher.
+  for (let i = 0; i < 3; i++) await key(page, "Tab");
+  for (const field of ["batter_hand", "pitcher_hand"]) {
+    await key(page, "ArrowRight");
+    await expect.poll(async () => (await savedSettings(page))?.[field], { message: `${field} saved` }).toBe(hand);
+    await key(page, "Tab");
+  }
+}
+
+/** With Settings on General, presses Batter's and Pitcher's `arrow`, which saves `hand` at once. */
+async function bothHandsByPointer(page, arrow, hand, touch) {
+  const { controls } = await settingsOnTab(page, 0);
+  for (const [row, field] of ["batter_hand", "pitcher_hand"].entries()) {
+    await pressAt(page, controls[row][arrow], touch);
+    await expect.poll(async () => (await savedSettings(page))?.[field], { message: `${field} saved` }).toBe(hand);
+  }
+}
+
+async function reloadGame(page) {
+  await page.reload();
+  await expect(page.locator("#loading")).toBeHidden({ timeout: 60_000 });
+  await waitForSettledCanvas(page);
+}
+
+async function startRound(page, touch) {
+  if (touch) await tapPrimaryButton(page);
+  else await page.keyboard.press("Enter");
+}
+
+test("the hands picked by key, click or tap are kept after a reload", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  if (!touch) {
+    await bothHandsByKeyboard(page, "left");
+    await reloadGame(page);
+    await expectSettingsKept(page, await savedSettings(page), { batter_hand: "left", pitcher_hand: "left" });
+  }
+  await pressAt(page, await titleSettingsButton(page), touch);
+  if (!touch) await bothHandsByPointer(page, "previous", "right", touch);
+  await bothHandsByPointer(page, "next", "left", touch);
+  await shot(page, testInfo, "hands-left");
+
+  await reloadGame(page);
+  // Muting and unmuting saves what the game read, not what was already in the browser.
+  await expectSettingsKept(page, await savedSettings(page), { batter_hand: "left", pitcher_hand: "left" });
+  await startRound(page, touch);
+  await expectBatterOn(page, "right", "a left-handed batter after the reload");
+  await shot(page, testInfo, "hands-left-round");
+  expect(problems).toEqual([]);
+});
+
+/** What v0.4.0 saved (version 7), and its best scores; few of the settings are at their defaults. */
+const SAVED_BY_V0_4_0 = {
+  schema_version: 7,
+  sound_enabled: true,
+  reduced_motion: false,
+  theme: "ballpark",
+  volume_percent: 40,
+  ui_size: "small",
+  camera_shake: false,
+  timing_meter: false,
+  camera_view: "plate",
+  camera_height: "low",
+  ball_flight: "turbo",
+  touch_zones: "right_loads",
+  difficulty: "medium",
+};
+const BESTS_BY_V0_4_0 = {
+  "derby.record": { schema_version: 1, score: 2150, home_runs: 5, longest_hit: 441.5 },
+  "derby.record.medium": { schema_version: 1, score: 1320, home_runs: 3, longest_hit: 418.0 },
+  "derby.record.hard": { schema_version: 1, score: 640, home_runs: 1, longest_hit: 402.25 },
+};
+
+test("a v0.4.0 save opens right against right, with every setting and best score kept", async ({
+  page,
+}, testInfo) => {
+  const touch = testInfo.project.metadata.touch;
+  await page.addInitScript((saved) => {
+    if (localStorage.getItem("derby.settings")) return;
+    for (const [name, value] of Object.entries(saved)) localStorage.setItem(name, JSON.stringify(value));
+  }, { "derby.settings": SAVED_BY_V0_4_0, ...BESTS_BY_V0_4_0 });
+  const problems = await openGame(page);
+  await shot(page, testInfo, "v0-4-0-title");
+  await expectSettingsKept(page, SAVED_BY_V0_4_0, { schema_version: 8, batter_hand: "right", pitcher_hand: "right" });
+  await startRound(page, touch);
+  await expectBatterOn(page, "left", "a right-handed batter, as before");
+  await shot(page, testInfo, "v0-4-0-round");
+  for (const [name, best] of Object.entries(BESTS_BY_V0_4_0)) {
+    expect(await page.evaluate((name) => JSON.parse(localStorage.getItem(name)), name), name).toEqual(best);
+  }
+  expect(problems).toEqual([]);
+});
+
+/** Pauses the round and opens Settings on General, by key or by touch; returns its buttons. */
+async function pauseAndOpenSettings(page, touch) {
+  // The touch pause button is in the top-right corner, about 44 px across.
+  if (touch) await pressAt(page, { x: (await page.evaluate(() => innerWidth)) - 38, y: 38 }, true);
+  else await key(page, "Escape");
+  let buttons;
+  await expect.poll(async () => (buttons = await pauseMenuButtons(page)), { message: "the pause menu" }).not.toBeNull();
+  if (touch) await pressAt(page, buttons.settings, true);
+  else {
+    // Resume, Restart, Settings.
+    await key(page, "Tab");
+    await key(page, "Tab");
+    await key(page, "Enter");
+  }
+  return settingsOnTab(page, 0);
+}
+
+test("a batter changed mid-round waits for the next round, and Settings says so", async ({ page }, testInfo) => {
+  test.setTimeout(FULL_ROUND);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  await startRound(page, touch);
+  await expectBatterOn(page, "left", "a right-handed batter");
+
+  const settings = await pauseAndOpenSettings(page, touch);
+  const batter = settings.controls[0];
+  const reads = { before: await inkIn(page, batter.value) };
+  if (touch) await pressAt(page, batter.next, true);
+  else {
+    for (let i = 0; i < 3; i++) await key(page, "Tab");
+    await key(page, "ArrowRight");
+  }
+  await expect.poll(async () => (await savedSettings(page))?.batter_hand, { message: "saved at once" }).toBe("left");
+  await waitForSettledCanvas(page);
+  await shot(page, testInfo, "next-round-settings");
+  const changed = await settingsOnTab(page, 0);
+  reads.changed = await inkIn(page, changed.controls[0].value);
+  reads.pitcher = await inkIn(page, changed.controls[1].value);
+  console.log(`Batter's value draws ${reads.before} pixels, then ${reads.changed}; Pitcher's ${reads.pitcher}`);
+  expect(reads.changed, '"Left, next round" is longer than "Right"').toBeGreaterThan(1.8 * reads.before);
+  expect(reads.pitcher, "the pitcher, not changed, reads as before").toBeLessThan(1.3 * reads.before);
+
+  // Back, then on with the round.
+  if (touch) await pressAt(page, changed.back, true);
+  else await key(page, "Escape");
+  let menu;
+  await expect.poll(async () => (menu = await pauseMenuButtons(page)), { message: "the pause menu" }).not.toBeNull();
+  if (touch) await pressAt(page, menu.resume, true);
+  else await key(page, "Escape");
+
+  // The batter stays to the last pitch. The round's end writes the best score.
+  const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const sides = [];
+  const deadline = Date.now() + 150_000;
+  let ended = false;
+  while (Date.now() < deadline && !ended) {
+    const side = await batterSide(page);
+    if (side) sides.push(side);
+    if (touch) await page.touchscreen.tap(width * 0.75, height * 0.6);
+    else await page.keyboard.press("Space");
+    await page.waitForTimeout(300);
+    ended = await page.evaluate(() => localStorage.getItem("derby.record") !== null);
+  }
+  expect(ended, "the round ends").toBe(true);
+  expect(sides.length, "looks at the batter").toBeGreaterThan(10);
+  expect(sides.filter((side) => side !== "left"), "the round keeps its batter").toEqual([]);
+
+  // Play again: the new batter, and nothing left waiting.
+  await waitForSettledCanvas(page);
+  await startRound(page, touch);
+  await expectBatterOn(page, "right", "the next round's left-handed batter");
+  await shot(page, testInfo, "next-round-batter");
+  const after = await pauseAndOpenSettings(page, touch);
+  await shot(page, testInfo, "next-round-settings-after");
+  expect(await inkIn(page, after.controls[0].value), '"Left" alone').toBeLessThan(1.3 * reads.before);
   expect(problems).toEqual([]);
 });

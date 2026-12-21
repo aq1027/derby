@@ -80,6 +80,7 @@ async function blocksInPage(data) {
 const center = (block) => ({ x: (block.x0 + block.x1) / 2, y: (block.y0 + block.y1) / 2 });
 const tall = (block) => block.y1 - block.y0;
 const wide = (block) => block.x1 - block.x0;
+const between = (left, right) => ({ x0: left.x1, x1: right.x0, y0: left.y0, y1: left.y1 });
 
 /** Blocks whose middles share a line, top to bottom, each sorted left to right. */
 function rowsOf(blocks) {
@@ -95,8 +96,8 @@ function rowsOf(blocks) {
 /**
  * The Settings panel's buttons as the screen shows them, or `{ tabs: null }` when no tab line is
  * on the screen: `tabs` (General, Video, Audio) with `shown`, the index of the gold one; `back`
- * and `restore`; and `controls`, the shown rows' steppers (`previous`, `next`) and toggles (`at`)
- * in reading order (down the left column, then the right one on a compact screen).
+ * and `restore`; and `controls`, the shown rows' steppers (`previous`, `next`, and `value`, the box
+ * between them) and toggles (`at`) in reading order (down the left column, then the right one on a compact screen).
  */
 async function settingsLayout(page) {
   const png = (await page.screenshot({ timeout: 15_000, scale: "css" })).toString("base64");
@@ -130,7 +131,7 @@ async function settingsLayout(page) {
       const block = row[i];
       const control =
         square(block) && row[i + 1] && square(row[i + 1])
-          ? { kind: "stepper", previous: center(block), next: center(row[++i]) }
+          ? { kind: "stepper", value: between(block, row[i + 1]), previous: center(block), next: center(row[++i]) }
           : { kind: "toggle", at: center(block) };
       const column = compact && center(block).x >= viewport.width / 2 ? 1 : 0;
       cells.push({ column, y: center(block).y, control });
@@ -147,6 +148,49 @@ async function settingsLayout(page) {
     restore: actionRow ? center(actionRow[1]) : null,
     controls,
   };
+}
+
+/**
+ * How much is written in `box`: its pixels that are not its commonest color. The game's words cannot
+ * be read from the canvas, but "Left, next round" draws far more than "Left".
+ */
+async function inkIn(page, box) {
+  const png = (await page.screenshot({ timeout: 15_000, scale: "css" })).toString("base64");
+  return page.evaluate(
+    async ({ data, box }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0);
+      // Clear of the arrows' borders at either end.
+      const { data: pixels } = context.getImageData(box.x0 + 4, box.y0, box.x1 - box.x0 - 8, box.y1 - box.y0);
+      const colors = new Map();
+      for (let i = 0; i < pixels.length; i += 4) {
+        const color = (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2];
+        colors.set(color, (colors.get(color) ?? 0) + 1);
+      }
+      return pixels.length / 4 - Math.max(...colors.values());
+    },
+    { data: png, box },
+  );
+}
+
+/**
+ * The pause menu's buttons in reading order, Resume (gold), Restart, Settings and Title, or null
+ * while it is not on the screen.
+ */
+async function pauseMenuButtons(page) {
+  const png = (await page.screenshot({ timeout: 15_000, scale: "css" })).toString("base64");
+  const found = (await page.evaluate(blocksInPage, png)).filter((block) => tall(block) >= 14 && wide(block) >= 14);
+  const gold = found.filter((block) => block.kind === "gold");
+  if (gold.length !== 1) return null;
+  // The menu's own panel is raised navy too, and much taller.
+  const buttons = found.filter((block) => tall(block) < 1.5 * tall(gold[0]));
+  if (buttons.length !== 4) return null;
+  const [resume, restart, settings, title] = rowsOf(buttons).flat().map(center);
+  return { resume, restart, settings, title };
 }
 
 /**
@@ -168,4 +212,4 @@ async function titleSettingsButton(page) {
   return nearest ? center(nearest) : null;
 }
 
-module.exports = { blocksInPage, settingsLayout, titleSettingsButton };
+module.exports = { blocksInPage, inkIn, pauseMenuButtons, settingsLayout, titleSettingsButton };
