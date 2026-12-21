@@ -915,6 +915,9 @@ async function pauseAndOpenSettings(page, touch) {
 test("a batter changed mid-round waits for the next round, and Settings says so", async ({ page }, testInfo) => {
   test.setTimeout(FULL_ROUND);
   const touch = testInfo.project.metadata.touch;
+  // The camera turns after a hit to left field, which puts a right-hander on the right of the
+  // screen. With reduced motion it does not chase the ball, so the side is always the batter's own.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const problems = await openGame(page);
   await startRound(page, touch);
   await expectBatterOn(page, "left", "a right-handed batter");
