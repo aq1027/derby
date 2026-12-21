@@ -3605,4 +3605,156 @@ mod tests {
             }
         }
     }
+
+    // --- Spec 012 T011: every bat plays the same (FR-003, FR-015, SC-001) ---
+
+    use crate::platform::persistence::{AluminumColor, AluminumShape, BatMaterial, WoodColor};
+
+    /// A bat as the settings hold it.
+    type Bat = (BatMaterial, WoodColor, AluminumColor, AluminumShape);
+
+    fn pick_bat(app: &mut App, (bat, wood_color, aluminum_color, aluminum_shape): Bat) {
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        *settings = PlayerSettings {
+            bat,
+            wood_color,
+            aluminum_color,
+            aluminum_shape,
+            ..*settings
+        };
+    }
+
+    /// All there is to see of a round: the ball at every step, every pitch and swing, and the end.
+    #[derive(Debug, PartialEq)]
+    struct PlayedRound {
+        ball: Vec<(u64, BallPresentation)>,
+        pitches: Vec<PitchReview>,
+        flights: Vec<HitFlightCue>,
+        swings: Vec<SwingLogEntry>,
+        score: u32,
+        home_runs: u32,
+        longest_hit_feet: u32,
+    }
+
+    /// Plays a round in Hard from one seed, swinging early, on time and late, with loads and
+    /// without, letting some pitches go, with the figures drawn. It is paused with the sixth pitch
+    /// on its way, and `bat` becomes `then` there.
+    fn round_played_with(bat: Bat, then: Bat) -> PlayedRound {
+        use crate::presentation::figures::FiguresPlugin;
+        use bevy::prelude::{Assets, Mesh, StandardMaterial};
+        // Steps from the pitch's ideal contact, and how long the load was held.
+        const SWINGS: [Option<(i64, Option<u64>)>; 7] = [
+            Some((0, None)),
+            Some((-3, Some(12))),
+            None,
+            Some((2, Some(60))),
+            Some((0, Some(40))),
+            Some((9, None)),
+            Some((-6, None)),
+        ];
+        let mut app = build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin)
+            .insert_resource(FixedRoundSeed(11));
+        app.world_mut().remove_resource::<PitchScript>();
+        app.world_mut().resource_mut::<PlayerSettings>().difficulty = Difficulty::Hard;
+        pick_bat(&mut app, bat);
+        app.world_mut().write_message(AssetsReady);
+        app.update();
+        app.world_mut().write_message(StartRound);
+        app.update();
+
+        let mut played = PlayedRound {
+            ball: Vec::new(),
+            pitches: Vec::new(),
+            flights: Vec::new(),
+            swings: Vec::new(),
+            score: 0,
+            home_runs: 0,
+            longest_hit_feet: 0,
+        };
+        for thrown in 0.. {
+            assert!(thrown < 40, "the round ends");
+            run_fixed_until(&mut app, RoundState::PitchInFlight);
+            if thrown == 5 {
+                app.world_mut().write_message(PauseRequested);
+                app.update();
+                assert_eq!(state(&app), RoundState::Paused);
+                pick_bat(&mut app, then);
+                app.update();
+                app.world_mut().write_message(PauseRequested);
+                app.update();
+                assert_eq!(state(&app), RoundState::PitchInFlight);
+            }
+            let launched = step(&app);
+            let ideal = pitch_in_flight(&app).ideal_contact_step() as i64;
+            let swing = SWINGS[thrown % SWINGS.len()]
+                .map(|(offset, held)| (launched + (ideal + offset) as u64, held));
+            while !matches!(state(&app), RoundState::Ready | RoundState::Complete) {
+                if let Some((at, held)) = swing
+                    && step(&app) == at
+                    && state(&app) == RoundState::PitchInFlight
+                {
+                    app.world_mut().write_message(SwingRequested {
+                        fixed_step: at,
+                        load_started_step: held.map(|held| at - held),
+                    });
+                }
+                app.update();
+                app.world_mut().run_schedule(FixedUpdate);
+                played.ball.push((step(&app), ball(&app)));
+                if let Some(cue) = hit_cue(&app)
+                    && played.flights.last() != Some(&cue)
+                {
+                    played.flights.push(cue);
+                }
+                if let Some(pitch) = snapshot(&app).last_pitch
+                    && played.pitches.last() != Some(&pitch)
+                {
+                    played.pitches.push(pitch);
+                }
+            }
+            if state(&app) == RoundState::Complete {
+                break;
+            }
+        }
+        app.update();
+        let end = snapshot(&app);
+        played.swings = end.swing_log;
+        (played.score, played.home_runs) = (end.score, end.home_runs);
+        played.longest_hit_feet = end.longest_hit_feet;
+        played
+    }
+
+    #[test]
+    fn one_round_is_the_same_with_every_bat_and_with_the_bat_changed_in_the_middle() {
+        let default: Bat = Default::default();
+        let first = round_played_with(default, default);
+        assert_eq!(first.swings.len(), 10);
+        let hits = first.swings.iter().filter(|swing| swing.points > 0).count();
+        assert!(
+            hits >= 3,
+            "the round has hits to compare: {:?}",
+            first.swings
+        );
+        assert!(first.flights.len() >= hits);
+        assert!(first.pitches.len() > 10, "and pitches let go");
+
+        let woods = WoodColor::ALL.map(|color| (BatMaterial::Wood, color, default.2, default.3));
+        let metals = AluminumColor::ALL.into_iter().flat_map(|color| {
+            AluminumShape::ALL.map(|shape| (BatMaterial::Aluminum, default.1, color, shape))
+        });
+        let red = (
+            BatMaterial::Aluminum,
+            default.1,
+            AluminumColor::Red,
+            AluminumShape::TwoPiece,
+        );
+        for bat in woods.into_iter().chain(metals) {
+            assert!(round_played_with(bat, bat) == first, "{bat:?}");
+        }
+        assert!(round_played_with(default, red) == first, "to red metal");
+        assert!(round_played_with(red, default) == first, "to wood");
+    }
 }

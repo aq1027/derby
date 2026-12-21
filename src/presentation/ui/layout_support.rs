@@ -5,6 +5,7 @@ use bevy::camera::{ComputedCameraValues, RenderTargetInfo};
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowResolution};
 
+use super::settings::BatPicture;
 use super::{GameplayUiPlugin, UiScreen, screens::MenuScreen, widgets::UiButton};
 use crate::app::{AssetsReady, build_app};
 use crate::platform::persistence::PlayerSettings;
@@ -123,7 +124,7 @@ pub fn shown_descendants(world: &World, root: Entity) -> Vec<Entity> {
 }
 
 /// Checks that a menu's panel and everything in it is on the screen and that no two buttons or
-/// texts run into each other.
+/// texts, nor the bat's picture, run into each other.
 pub fn assert_menu_fits(app: &mut App, screen: UiScreen, context: &str) {
     let world = app.world_mut();
     let window = world.query::<&Window>().single(world).expect("a window");
@@ -151,6 +152,7 @@ pub fn assert_menu_fits(app: &mut App, screen: UiScreen, context: &str) {
         let name = match (&text, world.get::<UiButton>(entity)) {
             (Some(text), _) if !text.is_empty() && !in_button => text.clone(),
             (_, Some(button)) => format!("{:?}", button.action),
+            _ if world.get::<BatPicture>(entity).is_some() => "the bat's picture".to_owned(),
             _ => continue,
         };
         assert!(

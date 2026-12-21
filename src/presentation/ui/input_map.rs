@@ -1225,7 +1225,7 @@ mod tests {
         );
 
         // Enter activates Settings, whose General tab takes focus (spec 011); Down past the other
-        // two tabs to Batter, then Right steps it.
+        // tabs to Batter, then Right steps it.
         tap(&mut app, &[KeyCode::Enter]);
         assert!(app.world().resource::<SettingsOverlay>().open);
         app.update();
@@ -1233,7 +1233,7 @@ mod tests {
             focused_action(&mut app),
             Some(UiAction::ShowTab(SettingsTab::General))
         );
-        for _ in 0..3 {
+        for _ in SettingsTab::ALL {
             tap(&mut app, &[KeyCode::ArrowDown]);
         }
         tap(&mut app, &[KeyCode::ArrowRight]);

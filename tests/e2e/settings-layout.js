@@ -2,8 +2,8 @@
 // everything on one canvas, so its buttons are found by colour in a screenshot: in the default
 // Ballpark theme a primary button is gold and a secondary button, stepper arrow or toggle is the
 // raised navy. Where they are, one to another, says which is which: the tab line is the row of
-// three buttons with one gold (the tab shown), and Back and Restore defaults are the row of two
-// with gold on the left.
+// four buttons with one gold (the tab shown), and Back and Restore defaults are the row of two
+// with gold on the left. A wide pause menu is a row of four with one gold too, but has no Back row.
 
 /**
  * Runs in the page: the filled gold and raised-navy blocks of a PNG screenshot, as bounding boxes
@@ -94,8 +94,8 @@ function rowsOf(blocks) {
 }
 
 /**
- * The Settings panel's buttons as the screen shows them, or `{ tabs: null }` when no tab line is
- * on the screen: `tabs` (General, Video, Audio) with `shown`, the index of the gold one; `back`
+ * The Settings panel's buttons as the screen shows them, or `{ tabs: null }` when the tab line or
+ * the Back row is not on the screen: `tabs` (General, Customization, Video, Audio) with `shown`, the index of the gold one; `back`
  * and `restore`; and `controls`, the shown rows' steppers (`previous`, `next`, and `value`, the box
  * between them) and toggles (`at`) in reading order (down the left column, then the right one on a compact screen).
  */
@@ -107,14 +107,14 @@ async function settingsLayout(page) {
   );
   const rows = rowsOf(found);
   const tabRow = rows.find(
-    (row) => row.length === 3 && row.filter((block) => block.kind === "gold").length === 1,
+    (row) => row.length === 4 && row.filter((block) => block.kind === "gold").length === 1,
   );
-  if (!tabRow) return { tabs: null, viewport };
-  const buttonHeight = tall(tabRow[0]);
-  const like = (block) => tall(block) > 0.7 * buttonHeight && tall(block) < 1.4 * buttonHeight;
   const actionRow = rows.find(
     (row) => row !== tabRow && row.length === 2 && row[0].kind === "gold" && row[1].kind === "raised",
   );
+  if (!tabRow || !actionRow) return { tabs: null, viewport };
+  const buttonHeight = tall(tabRow[0]);
+  const like = (block) => tall(block) > 0.7 * buttonHeight && tall(block) < 1.4 * buttonHeight;
   // Compact (under 540 high): two label | control columns across the panel.
   const compact = viewport.height < 540;
   const below = rows
@@ -144,8 +144,8 @@ async function settingsLayout(page) {
     compact,
     tabs: tabRow.map(center),
     shown: tabRow.findIndex((block) => block.kind === "gold"),
-    back: actionRow ? center(actionRow[0]) : null,
-    restore: actionRow ? center(actionRow[1]) : null,
+    back: center(actionRow[0]),
+    restore: center(actionRow[1]),
     controls,
   };
 }
