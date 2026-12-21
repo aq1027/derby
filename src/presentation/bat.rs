@@ -1,11 +1,14 @@
 //! The batter's bat (spec 012 contracts/bat-look.md): a turned shape, made in code from a short list
-//! of widths along the bat.
+//! of widths along the bat, the finishes of every bat, and the picture of one that Settings shows.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
+use crate::platform::persistence::{AluminumColor, BatMaterial, PlayerSettings, WoodColor};
 
 /// How far the knob goes below the bottom hand's end of the bat, in lengths of the bat.
 pub const KNOB_DEPTH: f32 = 0.05;
@@ -77,6 +80,122 @@ pub fn one_piece() -> Vec<Width> {
     widths.push(width(1.0, 0.0));
     widths
 }
+
+/// The bat's radius at a distance along it, the wider where the list has two, and 0 past its ends.
+fn radius_at(widths: &[Width], along: f32) -> f32 {
+    widths
+        .windows(2)
+        .filter(|pair| (pair[0].along..=pair[1].along).contains(&along))
+        .map(|pair| {
+            let length = pair[1].along - pair[0].along;
+            if length == 0.0 {
+                return pair[0].radius.max(pair[1].radius);
+            }
+            let share = (along - pair[0].along) / length;
+            pair[0].radius + (pair[1].radius - pair[0].radius) * share
+        })
+        .fold(0.0, f32::max)
+}
+
+// --- The finishes (contracts/bat-look.md `Finish`) ---
+
+/// How one part of the bat takes the light. The same in every theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Finish {
+    pub color: Color,
+    /// 0 for wood and the grip, 1 for metal.
+    pub metallic: f32,
+    /// From a sharp line of light (0) to none (1).
+    pub roughness: f32,
+}
+
+impl Finish {
+    pub fn material(self) -> StandardMaterial {
+        StandardMaterial {
+            base_color: self.color,
+            metallic: self.metallic,
+            perceptual_roughness: self.roughness,
+            ..default()
+        }
+    }
+}
+
+/// The black tape round an aluminum bat's handle.
+const GRIP_TAPE: Finish = Finish {
+    color: Color::srgb(0.05, 0.05, 0.055),
+    metallic: 0.0,
+    roughness: 0.85,
+};
+
+/// A bat as it is drawn: its material, in that material's color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BatLook {
+    Wood(WoodColor),
+    Aluminum(AluminumColor),
+}
+
+impl BatLook {
+    pub const ALL: [BatLook; 10] = [
+        BatLook::Wood(WoodColor::Natural),
+        BatLook::Wood(WoodColor::Brown),
+        BatLook::Wood(WoodColor::Cherry),
+        BatLook::Wood(WoodColor::Mahogany),
+        BatLook::Wood(WoodColor::Walnut),
+        BatLook::Wood(WoodColor::Black),
+        BatLook::Aluminum(AluminumColor::Silver),
+        BatLook::Aluminum(AluminumColor::Black),
+        BatLook::Aluminum(AluminumColor::Blue),
+        BatLook::Aluminum(AluminumColor::Red),
+    ];
+
+    /// The bat picked in the settings.
+    pub fn of(settings: &PlayerSettings) -> Self {
+        match settings.bat {
+            BatMaterial::Wood => BatLook::Wood(settings.wood_color),
+            BatMaterial::Aluminum => BatLook::Aluminum(settings.aluminum_color),
+        }
+    }
+
+    /// The finish of the grip part and of the body: one wood from end to end, or tape and metal.
+    pub fn finishes(self) -> [Finish; 2] {
+        match self {
+            BatLook::Wood(color) => [wood(color); 2],
+            BatLook::Aluminum(color) => [GRIP_TAPE, aluminum(color)],
+        }
+    }
+}
+
+fn wood(color: WoodColor) -> Finish {
+    let (color, roughness) = match color {
+        WoodColor::Natural => (Color::srgb(0.86, 0.71, 0.46), 0.5),
+        WoodColor::Brown => (Color::srgb(0.42, 0.25, 0.12), 0.65),
+        WoodColor::Cherry => (Color::srgb(0.45, 0.13, 0.07), 0.65),
+        WoodColor::Mahogany => (Color::srgb(0.27, 0.08, 0.05), 0.7),
+        WoodColor::Walnut => (Color::srgb(0.20, 0.12, 0.07), 0.7),
+        WoodColor::Black => (Color::srgb(0.035, 0.035, 0.04), 0.7),
+    };
+    Finish {
+        color,
+        metallic: 0.0,
+        roughness,
+    }
+}
+
+fn aluminum(color: AluminumColor) -> Finish {
+    let color = match color {
+        AluminumColor::Silver => Color::srgb(0.80, 0.82, 0.85),
+        AluminumColor::Black => Color::srgb(0.12, 0.12, 0.14),
+        AluminumColor::Blue => Color::srgb(0.10, 0.28, 0.75),
+        AluminumColor::Red => Color::srgb(0.75, 0.08, 0.10),
+    };
+    Finish {
+        color,
+        metallic: 1.0,
+        roughness: 0.3,
+    }
+}
+
+// --- The meshes ---
 
 /// The bat's two meshes, along +Z of the `Grip` joint: the grip part, knob included, and the body.
 pub fn bat_meshes(widths: &[Width]) -> [Mesh; 2] {
@@ -152,6 +271,103 @@ fn turned(widths: &[Width], slopes: &[[Vec2; 2]]) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+// --- The picture (contracts/customization-tab.md `The picture`) ---
+
+/// The picture's size in dots: enough to be sharp on a large screen and on a phone's fine one.
+pub const PICTURE_SIZE: UVec2 = UVec2::new(960, 112);
+/// Dots to a length of the bat; the bat with its edge just fits, from the knob to the barrel's end.
+const PICTURE_SCALE: f32 = 900.0;
+/// The lighter edge all round, so that a black bat shows on a dark panel.
+const PICTURE_EDGE_DOTS: f32 = 4.0;
+const PICTURE_EDGE_COLOR: Vec3 = Vec3::new(0.62, 0.66, 0.72);
+/// Looks to a dot, each way, so that slopes and curves are smooth.
+const PICTURE_LOOKS: u32 = 3;
+
+/// Where a distance across the picture, in dots, is along the bat.
+fn picture_along(across: f32) -> f32 {
+    let middle = (1.0 - KNOB_DEPTH) * 0.5;
+    middle + (across - PICTURE_SIZE.x as f32 * 0.5) / PICTURE_SCALE
+}
+
+/// The color, from 0 to 1, of a finish lit from above. `down` goes from -1 at the top of the lying
+/// bat to 1 at the bottom.
+fn lit(finish: Finish, down: f32) -> Vec3 {
+    let toward = (1.0 - down * down).max(0.0).sqrt();
+    // One bright line on darker metal, a soft one on wood, next to none on the tape.
+    let (shade, sun, sharpness, strength) = if finish.metallic > 0.0 {
+        (0.3, 0.5, 24, 0.75)
+    } else {
+        (0.4, 0.6, 12, 0.35 * (1.0 - finish.roughness))
+    };
+    let light = shade + sun * (toward * 0.75 - down * 0.65).max(0.0);
+    let shine = (toward * 0.82 - down * 0.57).max(0.0).powi(sharpness) * strength;
+    let color = finish.color.to_srgba().to_vec3();
+    (color * light + shine).min(Vec3::ONE)
+}
+
+/// A picture of the bat lying down, knob to the left, on nothing. It is made from the same shape list
+/// and the same colors as the bat in the batter's hands, so the two cannot differ.
+pub fn bat_picture(look: BatLook) -> Image {
+    let widths = one_piece();
+    let looks = PICTURE_LOOKS as f32;
+    let columns = (PICTURE_SIZE.x * PICTURE_LOOKS) as usize;
+    let along = |column: usize| picture_along((column as f32 + 0.5) / looks);
+    let bat: Vec<f32> = (0..columns)
+        .map(|column| radius_at(&widths, along(column)) * PICTURE_SCALE)
+        .collect();
+    // The edge is as far from the bat everywhere: past its ends too.
+    let reach = (PICTURE_EDGE_DOTS * looks) as usize;
+    let edge: Vec<f32> = (0..columns)
+        .map(|column| {
+            let near = column.saturating_sub(reach)..(column + reach + 1).min(columns);
+            near.filter(|&other| bat[other] > 0.0)
+                .map(|other| {
+                    let apart = other.abs_diff(column) as f32 / looks;
+                    let left = PICTURE_EDGE_DOTS.powi(2) - apart * apart;
+                    bat[other] + left.max(0.0).sqrt()
+                })
+                .fold(0.0, f32::max)
+        })
+        .collect();
+
+    let [grip, body] = look.finishes();
+    let mut dots = Vec::with_capacity((PICTURE_SIZE.x * PICTURE_SIZE.y * 4) as usize);
+    for y in 0..PICTURE_SIZE.y {
+        for x in 0..PICTURE_SIZE.x {
+            let (mut color, mut covered) = (Vec3::ZERO, 0.0);
+            for look in 0..PICTURE_LOOKS * PICTURE_LOOKS {
+                let column = (x * PICTURE_LOOKS + look % PICTURE_LOOKS) as usize;
+                let across = y as f32 + ((look / PICTURE_LOOKS) as f32 + 0.5) / looks;
+                let down = across - PICTURE_SIZE.y as f32 * 0.5;
+                if down.abs() >= edge[column] {
+                    continue;
+                }
+                covered += 1.0;
+                color += if down.abs() >= bat[column] {
+                    PICTURE_EDGE_COLOR
+                } else {
+                    let finish = if along(column) < GRIP_END { grip } else { body };
+                    lit(finish, down / bat[column])
+                };
+            }
+            let color = (color / f32::max(covered, 1.0) * 255.0).round();
+            let cover = (covered / (looks * looks) * 255.0).round();
+            dots.extend([color.x as u8, color.y as u8, color.z as u8, cover as u8]);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width: PICTURE_SIZE.x,
+            height: PICTURE_SIZE.y,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        dots,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -171,22 +387,6 @@ mod tests {
     fn triangles(mesh: &Mesh) -> Vec<[usize; 3]> {
         let indices: Vec<usize> = mesh.indices().expect("indices").iter().collect();
         indices.chunks(3).map(|t| [t[0], t[1], t[2]]).collect()
-    }
-
-    /// The radius of the shape at a distance along the bat: the widest, where the list has two.
-    fn radius_at(widths: &[Width], along: f32) -> f32 {
-        widths
-            .windows(2)
-            .filter(|pair| (pair[0].along..=pair[1].along).contains(&along))
-            .map(|pair| {
-                let length = pair[1].along - pair[0].along;
-                if length == 0.0 {
-                    return pair[0].radius.max(pair[1].radius);
-                }
-                let share = (along - pair[0].along) / length;
-                pair[0].radius + (pair[1].radius - pair[0].radius) * share
-            })
-            .fold(0.0, f32::max)
     }
 
     // --- Spec 012 T002: the shape list (data-model.md `Bat look`) ---
@@ -343,5 +543,169 @@ mod tests {
         });
         assert_eq!(grip, (-KNOB_DEPTH, GRIP_END));
         assert_eq!(body, (GRIP_END, BAT_LENGTH));
+    }
+
+    // --- Spec 012 T008: the finishes (contracts/bat-look.md `Finish`) ---
+
+    #[test]
+    fn wood_is_one_dull_color_and_aluminum_is_shiny_metal_with_a_black_grip() {
+        for look in BatLook::ALL {
+            let [grip, body] = look.finishes();
+            match look {
+                BatLook::Wood(_) => {
+                    assert_eq!(grip, body, "{look:?}: one color");
+                    assert_eq!(body.metallic, 0.0, "{look:?}");
+                    assert!(body.roughness >= 0.5, "{look:?}: a dull shine");
+                }
+                BatLook::Aluminum(_) => {
+                    assert_eq!(body.metallic, 1.0, "{look:?}");
+                    assert!(body.roughness <= 0.35, "{look:?}: a bright line");
+                    assert_eq!(grip.metallic, 0.0);
+                    assert!(grip.roughness > 0.8, "no shine");
+                    assert!(grip.color.to_srgba().to_vec3().max_element() < 0.1, "black");
+                }
+            }
+        }
+        let default = BatLook::of(&PlayerSettings::default());
+        assert_eq!(default, BatLook::Wood(WoodColor::Natural));
+    }
+
+    #[test]
+    fn a_bats_look_is_its_own_materials_color() {
+        for wood_color in WoodColor::ALL {
+            for aluminum_color in AluminumColor::ALL {
+                let mut settings = PlayerSettings {
+                    wood_color,
+                    aluminum_color,
+                    ..PlayerSettings::default()
+                };
+                assert_eq!(BatLook::of(&settings), BatLook::Wood(wood_color));
+                settings.bat = BatMaterial::Aluminum;
+                assert_eq!(BatLook::of(&settings), BatLook::Aluminum(aluminum_color));
+            }
+        }
+    }
+
+    // --- Spec 012 T009: the picture (contracts/customization-tab.md `The picture`) ---
+
+    /// The picture's dots, by row and column, as color (0 to 1) and cover.
+    struct Dots(Vec<u8>);
+
+    impl Dots {
+        fn of(look: BatLook) -> Self {
+            let picture = bat_picture(look);
+            assert_eq!(picture.size(), PICTURE_SIZE);
+            Self(picture.data.expect("dots"))
+        }
+
+        fn at(&self, x: u32, y: u32) -> (Vec3, f32) {
+            let start = ((y * PICTURE_SIZE.x + x) * 4) as usize;
+            let part = |offset: usize| f32::from(self.0[start + offset]) / 255.0;
+            (Vec3::new(part(0), part(1), part(2)), part(3))
+        }
+
+        /// The dots of a column that are at least half covered.
+        fn height(&self, x: u32) -> usize {
+            let rows = 0..PICTURE_SIZE.y;
+            rows.filter(|&y| self.at(x, y).1 >= 0.5).count()
+        }
+    }
+
+    /// The column at a distance along the bat.
+    fn column(along: f32) -> u32 {
+        let near = |x: &u32| ((picture_along(*x as f32 + 0.5) - along).abs() * 1e6) as u32;
+        (0..PICTURE_SIZE.x).min_by_key(near).unwrap()
+    }
+
+    #[test]
+    fn the_picture_has_the_grips_color_in_the_grip_and_the_barrels_in_the_barrel() {
+        for look in BatLook::ALL {
+            let dots = Dots::of(look);
+            for (along, finish) in [0.15, 0.85].into_iter().zip(look.finishes()) {
+                // Below the middle, clear of the line of light.
+                let below = radius_at(&one_piece(), along) * PICTURE_SCALE * 0.6;
+                let y = (PICTURE_SIZE.y as f32 * 0.5 + below) as u32;
+                let (shown, cover) = dots.at(column(along), y);
+                assert_eq!(cover, 1.0, "{look:?} at {along}");
+                let color = finish.color.to_srgba().to_vec3();
+                let light = shown.dot(color) / color.length_squared();
+                assert!((0.4..1.0).contains(&light), "{look:?} at {along}: {light}");
+                assert!(
+                    shown.distance(color * light) < 0.015,
+                    "{look:?} at {along}: {shown}, not {color}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn metal_has_a_brighter_line_of_light_than_wood() {
+        let brightest = |look| {
+            let dots = Dots::of(look);
+            let rows = 20..PICTURE_SIZE.y - 20;
+            rows.map(|y| dots.at(column(0.85), y).0.min_element())
+                .fold(0.0, f32::max)
+        };
+        let metal = brightest(BatLook::Aluminum(AluminumColor::Black));
+        let wood = brightest(BatLook::Wood(WoodColor::Black));
+        assert!(metal > 0.6, "{metal}");
+        assert!(wood < 0.3, "{wood}");
+    }
+
+    #[test]
+    fn the_picture_lies_knob_to_the_left_with_round_ends() {
+        let dots = Dots::of(BatLook::Wood(WoodColor::Natural));
+        let [knob, handle, barrel] = [-0.035, 0.1, 0.85].map(|along| dots.height(column(along)));
+        assert!(handle < knob && knob < barrel, "{handle} {knob} {barrel}");
+        // The barrel closes a little more with every step to its end.
+        let end: Vec<usize> = [0.95, 0.97, 0.985, 0.995]
+            .map(|along| dots.height(column(along)))
+            .to_vec();
+        assert!(end.windows(2).all(|pair| pair[0] > pair[1]), "{end:?}");
+        assert!(*end.last().unwrap() < barrel * 3 / 4, "{end:?}");
+        let first = dots.height(column(-KNOB_DEPTH));
+        assert!(first < knob, "the knob is round too: {first} {knob}");
+        // The whole bat is in the picture, with nothing cut off.
+        let (last_x, last_y) = (PICTURE_SIZE.x - 1, PICTURE_SIZE.y - 1);
+        for x in 0..=last_x {
+            assert_eq!((dots.at(x, 0).1, dots.at(x, last_y).1), (0.0, 0.0), "{x}");
+        }
+        assert_eq!((dots.height(0), dots.height(last_x)), (0, 0));
+    }
+
+    /// Wherever the bat meets the panel, the lighter edge is between them.
+    #[test]
+    fn a_lighter_edge_goes_all_round() {
+        for look in BatLook::ALL {
+            let dots = Dots::of(look);
+            let is_edge = |x: u32, y: u32| {
+                let (color, cover) = dots.at(x, y);
+                cover > 0.0 && color.distance(PICTURE_EDGE_COLOR) < 0.01
+            };
+            let mut outermost = 0;
+            for y in 1..PICTURE_SIZE.y - 1 {
+                for x in 1..PICTURE_SIZE.x - 1 {
+                    let around = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
+                    let by_the_panel = around.iter().any(|&(x, y)| dots.at(x, y).1 == 0.0);
+                    if dots.at(x, y).1 > 0.0 && by_the_panel {
+                        outermost += 1;
+                        assert!(is_edge(x, y), "{look:?} at {x}, {y}");
+                    }
+                }
+            }
+            assert!(outermost > 2 * 940, "{look:?}: {outermost}");
+            // And it is only an edge: just inside it is the bat.
+            let top = (0..PICTURE_SIZE.y).filter(|&y| is_edge(column(0.85), y));
+            assert!((6..=12).contains(&top.count()), "{look:?}: top and bottom");
+        }
+    }
+
+    #[test]
+    fn every_bat_has_its_own_picture_the_same_every_time() {
+        let pictures = BatLook::ALL.map(|look| Dots::of(look).0);
+        for (index, picture) in pictures.iter().enumerate() {
+            assert!(pictures[index + 1..].iter().all(|other| other != picture));
+        }
+        assert!(Dots::of(BatLook::ALL[0]).0 == pictures[0]);
     }
 }

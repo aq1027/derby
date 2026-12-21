@@ -1251,3 +1251,42 @@ Recorded 2026-12-20 on `011-handedness` at `5ebe3fb` plus the version change to 
       start at Right (settings version 8). The title screen then loads with the server stopped. No console errors.
 - Not checked, known before release: the frame rate on a real phone (T031's accepted exception), and the iPhone freeze from
   spec 010 (T013 and T020), which only the published site can settle.
+
+## Spec 012 User Story 1: the bat (T013) - accepted by the owner on the PC, phone and tablet checked by Claude
+
+Recorded 2026-12-21 on `012-wood-aluminum-bats`, from the working tree after `34f1529` (not committed yet). Steps from
+`The bat (after US1)` in `specs/012-wood-aluminum-bats/quickstart.md`.
+
+**Owner playtest (PC)**, 2026-12-21: "looks good", given as one answer for all four steps. The owner did not say which browser,
+window size or input.
+
+**Phone, tablet and desktop, checked by Claude only, emulated, no real device.** Headless Chromium 159 (Playwright 1.65.2),
+launched as `tests/e2e/playwright.config.js` does, with the release build in `target/e2e-dist`. There were no page or console
+errors.
+
+- [x] Pixel 7 held sideways (863x360, 2.625x), by touch: Bat changed to Aluminum on the Customization tab is saved at once and
+      kept after a reload; the picture turns from wood to a silver barrel with a black grip, and so does the bat in the round.
+- [x] Galaxy Tab S9 held sideways (1024x640), by touch: the same.
+- [x] Desktop (1280x720), by keyboard and by mouse: the same.
+- [x] Changed while paused in a round (step 4), on all three, right-handed in the plate view and left-handed in the side view:
+      the new bat shows behind the open menu at once and is in the batter's hands on Resume.
+- [x] Both bats, both hands, on the desktop, frames looked at: stance, load, contact, follow-through, a miss and a pitch let go.
+      Round, held by the handle, bat on the ball, and the metal shines. With motion on, contact itself was caught at the middle
+      height and in the side view; at High and Low the camera follows the ball, so only the frames just after a hit show the bat.
+- [x] The tab fits on all nine screens of the fit list with the aluminum bat.
+- Not judged: a real phone. The two bats still sound the same (User Story 2).
+
+Before that, on the PC (T012, 2026-12-21): format, lints, `cargo test` (660 and 25 passed, 1 ignored), the wasm check, and no
+change in `src/game/`. The release `.wasm` was 9,456,700 bytes (13,018 more than v0.5.0; the sounds are unchanged). Playwright
+passes on the desktop, the Android phone and tablet, and the emulated iPhone 15 and iPad Pro 11 in WebKit. It was not one clean
+run: two tests failed at first, both by the tests' own fault, and those and every other test that uses the changed helpers were
+run again after the fix.
+
+- Desktop, `Settings in tabs`: the test let go of Shift+Tab after 40 ms. In a slow frame the game then sees Tab without Shift.
+  It now holds Shift until Tab is seen. The frame times are the same as v0.5.0's on the title and in Settings (median 50 ms).
+- iPad, `a batter changed mid-round`: the pause menu's four buttons in a line were taken for the four tabs. The finder now also
+  asks for the Back row, and the test checks that the pause menu is not taken for Settings.
+
+First pitch after picking Aluminum (FR-016, SC-007): in 8 timed runs the longest frame of the first and of the second pitch was
+50 or 67 ms, the same as 8 runs with wood. The test itself failed once in 5 runs, with one 133 ms frame on the first pitch
+(second pitch 67 ms, 117 allowed). It did not come back and has no known cause.

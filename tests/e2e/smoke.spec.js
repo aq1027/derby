@@ -222,6 +222,15 @@ const SAVED_BY_V0_2_0 = {
   touch_zones: "left_loads",
 };
 
+/** What a save from before version 9 gets when it is read: the natural wood bat (spec 012). */
+const VERSION_9 = {
+  schema_version: 9,
+  bat: "wood",
+  wood_color: "natural",
+  aluminum_color: "silver",
+  aluminum_shape: "one_piece",
+};
+
 /** Opens the game with `settings` saved before, and lets a few pitches go; `name` starts each shot's. */
 async function letPitchesGo(page, testInfo, settings, name) {
   await page.addInitScript((saved) => {
@@ -261,7 +270,7 @@ test("Medium, picked before: the title's picker, the strike zone box, and the re
 }, testInfo) => {
   const before = { ...SAVED_BY_V0_2_0, difficulty: "medium" };
   const problems = await letPitchesGo(page, testInfo, before, "medium");
-  await expectSettingsKept(page, before, { schema_version: 8, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
+  await expectSettingsKept(page, before, { ...VERSION_9, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
   expect(problems).toEqual([]);
 });
 
@@ -271,7 +280,7 @@ test("Hard, picked before: pitches let go, then ten swings to the results and Ha
   test.setTimeout(FULL_ROUND);
   const before = { ...SAVED_BY_V0_2_0, difficulty: "hard" };
   const problems = await letPitchesGo(page, testInfo, before, "hard");
-  await expectSettingsKept(page, before, { schema_version: 8, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
+  await expectSettingsKept(page, before, { ...VERSION_9, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
   const { width, height } = page.viewportSize() ?? (await page.evaluate(() => ({ width: innerWidth, height: innerHeight })));
   const deadline = Date.now() + 150_000;
   let swings = 0;
@@ -296,7 +305,7 @@ for (const height of ["high", "middle", "low"]) {
   test(`the camera height ${height}, saved before: pitches let go`, async ({ page }, testInfo) => {
     const before = { ...SAVED_BY_V0_2_0, schema_version: 6, difficulty: "medium", camera_height: height };
     const problems = await letPitchesGo(page, testInfo, before, `height-${height}`);
-    await expectSettingsKept(page, before, { schema_version: 8, ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
+    await expectSettingsKept(page, before, { ...VERSION_9, ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
     expect(problems).toEqual([]);
   });
 }
@@ -641,8 +650,13 @@ const savedSettings = (page) => page.evaluate(() => JSON.parse(localStorage.getI
 
 /** A key press, then a moment for the game to draw a frame (software drawing can be slow). */
 async function key(page, name) {
-  await page.keyboard.press(name, { delay: 40 });
+  // The game reads Shift as it is when the frame is drawn, so Shift stays down until Tab is seen,
+  // as a player's finger does: let go in the same slow frame, Shift+Tab would count as Tab.
+  const shifted = name.startsWith("Shift+");
+  if (shifted) await page.keyboard.down("Shift");
+  await page.keyboard.press(shifted ? name.slice("Shift+".length) : name, { delay: 40 });
   await page.waitForTimeout(250);
+  if (shifted) await page.keyboard.up("Shift");
 }
 
 /** A click or a tap at `point`. */
@@ -651,7 +665,10 @@ async function pressAt(page, point, touch) {
   else await page.mouse.click(point.x, point.y);
 }
 
-/** Waits for Settings to show tab `index` (0 General, 1 Video, 2 Audio) and returns its buttons. */
+/** The tabs' places in the tab line. */
+const [GENERAL, CUSTOMIZATION, VIDEO, AUDIO] = [0, 1, 2, 3];
+
+/** Waits for Settings to show tab `index` and returns its buttons. */
 async function settingsOnTab(page, index) {
   let layout;
   await expect
@@ -674,22 +691,23 @@ async function expectSavedChange(page, before, fields) {
 function tabControls(touch) {
   const general = ["stepper", "stepper", "stepper", "toggle"];
   if (touch) general.push("stepper");
-  return [general, ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
+  return [general, ["stepper"], ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
 }
 
 /**
  * By mouse or touch: Settings from the title, each tab picked by its button with every row, both
- * buttons and the tabs on the screen, a row changed in each (Batter, Camera, Volume) and saved at
- * once, then Back to the title.
+ * buttons and the tabs on the screen, a row changed in each (Batter, Bat, Camera, Volume) and saved
+ * at once, then Back to the title.
  */
 async function settingsTabsByPointer(page, testInfo, touch, name) {
   const kinds = tabControls(touch);
   const settings = await titleSettingsButton(page);
   expect(settings, "the title's Settings button").not.toBeNull();
   await pressAt(page, settings, touch);
-  let layout = await settingsOnTab(page, 0);
+  let layout = await settingsOnTab(page, GENERAL);
   const changes = [
     { row: 0, fields: ["batter_hand"] },
+    { row: 0, fields: ["bat"] },
     { row: 2, fields: ["camera_view", "camera_height"] },
     { row: 0, fields: ["volume_percent"] },
   ];
@@ -726,9 +744,9 @@ test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, b
   // By keyboard: Tab from Start to Settings; Settings opens on the General tab's button.
   await key(page, "Tab");
   await key(page, "Enter");
-  await settingsOnTab(page, 0);
-  // General, Video, Audio, then the rows: three Tabs reach Batter.
-  for (let i = 0; i < 3; i++) await key(page, "Tab");
+  await settingsOnTab(page, GENERAL);
+  // The four tabs, then the rows: four Tabs reach Batter.
+  for (let i = 0; i < 4; i++) await key(page, "Tab");
   let before = await savedSettings(page);
   await key(page, "ArrowRight");
   await expectSavedChange(page, before, ["batter_hand"]);
@@ -736,7 +754,7 @@ test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, b
   await key(page, "Shift+Tab");
   await key(page, "Shift+Tab");
   await key(page, "Enter");
-  await settingsOnTab(page, 1);
+  await settingsOnTab(page, VIDEO);
   for (let i = 0; i < 4; i++) await key(page, "Tab");
   before = await savedSettings(page);
   await key(page, "ArrowRight");
@@ -744,8 +762,8 @@ test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, b
   // Back up past Interface size and Theme to Audio and show it; Volume is next.
   for (let i = 0; i < 3; i++) await key(page, "Shift+Tab");
   await key(page, "Enter");
-  const audio = await settingsOnTab(page, 2);
-  expect(audio.controls.map((control) => control.kind)).toEqual(tabControls(false)[2]);
+  const audio = await settingsOnTab(page, AUDIO);
+  expect(audio.controls.map((control) => control.kind)).toEqual(tabControls(false)[AUDIO]);
   await shot(page, testInfo, "tabs-keyboard-audio");
   await key(page, "Tab");
   before = await savedSettings(page);
@@ -800,9 +818,9 @@ async function expectBatterOn(page, side, message) {
 async function bothHandsByKeyboard(page, hand) {
   await key(page, "Tab");
   await key(page, "Enter");
-  await settingsOnTab(page, 0);
-  // General, Video, Audio, then Batter and Pitcher.
-  for (let i = 0; i < 3; i++) await key(page, "Tab");
+  await settingsOnTab(page, GENERAL);
+  // The four tabs, then Batter and Pitcher.
+  for (let i = 0; i < 4; i++) await key(page, "Tab");
   for (const field of ["batter_hand", "pitcher_hand"]) {
     await key(page, "ArrowRight");
     await expect.poll(async () => (await savedSettings(page))?.[field], { message: `${field} saved` }).toBe(hand);
@@ -812,7 +830,7 @@ async function bothHandsByKeyboard(page, hand) {
 
 /** With Settings on General, presses Batter's and Pitcher's `arrow`, which saves `hand` at once. */
 async function bothHandsByPointer(page, arrow, hand, touch) {
-  const { controls } = await settingsOnTab(page, 0);
+  const { controls } = await settingsOnTab(page, GENERAL);
   for (const [row, field] of ["batter_hand", "pitcher_hand"].entries()) {
     await pressAt(page, controls[row][arrow], touch);
     await expect.poll(async () => (await savedSettings(page))?.[field], { message: `${field} saved` }).toBe(hand);
@@ -875,24 +893,54 @@ const BESTS_BY_V0_4_0 = {
   "derby.record.hard": { schema_version: 1, score: 640, home_runs: 1, longest_hit: 402.25 },
 };
 
-test("a v0.4.0 save opens right against right, with every setting and best score kept", async ({
-  page,
-}, testInfo) => {
+/**
+ * Opens the game with `settings` and `bests` saved by an older version: every field must be kept with
+ * `added` on top, the batter must stand on `side` of the screen, and every best score must be kept.
+ */
+async function olderSaveIsKept(page, testInfo, { settings, bests, added, side, name }) {
   const touch = testInfo.project.metadata.touch;
   await page.addInitScript((saved) => {
     if (localStorage.getItem("derby.settings")) return;
     for (const [name, value] of Object.entries(saved)) localStorage.setItem(name, JSON.stringify(value));
-  }, { "derby.settings": SAVED_BY_V0_4_0, ...BESTS_BY_V0_4_0 });
+  }, { "derby.settings": settings, ...bests });
   const problems = await openGame(page);
-  await shot(page, testInfo, "v0-4-0-title");
-  await expectSettingsKept(page, SAVED_BY_V0_4_0, { schema_version: 8, batter_hand: "right", pitcher_hand: "right" });
+  await shot(page, testInfo, `${name}-title`);
+  await expectSettingsKept(page, settings, added);
   await startRound(page, touch);
-  await expectBatterOn(page, "left", "a right-handed batter, as before");
-  await shot(page, testInfo, "v0-4-0-round");
-  for (const [name, best] of Object.entries(BESTS_BY_V0_4_0)) {
+  await expectBatterOn(page, side, "the batter's side, as before");
+  await shot(page, testInfo, `${name}-round`);
+  for (const [name, best] of Object.entries(bests)) {
     expect(await page.evaluate((name) => JSON.parse(localStorage.getItem(name)), name), name).toEqual(best);
   }
   expect(problems).toEqual([]);
+}
+
+test("a v0.4.0 save opens right against right, with every setting and best score kept", async ({
+  page,
+}, testInfo) => {
+  await olderSaveIsKept(page, testInfo, {
+    settings: SAVED_BY_V0_4_0,
+    bests: BESTS_BY_V0_4_0,
+    added: { ...VERSION_9, batter_hand: "right", pitcher_hand: "right" },
+    side: "left",
+    name: "v0-4-0",
+  });
+});
+
+/** What v0.5.0 saved (version 8), with a left-handed batter. */
+const SAVED_BY_V0_5_0 = { ...SAVED_BY_V0_4_0, schema_version: 8, batter_hand: "left", pitcher_hand: "right" };
+
+// Spec 012 T006 (FR-014): the bat is new, and nothing else changes.
+test("a v0.5.0 save opens with the natural wood bat, with every setting and best score kept", async ({
+  page,
+}, testInfo) => {
+  await olderSaveIsKept(page, testInfo, {
+    settings: SAVED_BY_V0_5_0,
+    bests: BESTS_BY_V0_4_0,
+    added: VERSION_9,
+    side: "right",
+    name: "v0-5-0",
+  });
 });
 
 /** Pauses the round and opens Settings on General, by key or by touch; returns its buttons. */
@@ -902,6 +950,7 @@ async function pauseAndOpenSettings(page, touch) {
   else await key(page, "Escape");
   let buttons;
   await expect.poll(async () => (buttons = await pauseMenuButtons(page)), { message: "the pause menu" }).not.toBeNull();
+  expect((await settingsLayout(page)).tabs, "the pause menu is not taken for Settings").toBeNull();
   if (touch) await pressAt(page, buttons.settings, true);
   else {
     // Resume, Restart, Settings.
@@ -909,7 +958,7 @@ async function pauseAndOpenSettings(page, touch) {
     await key(page, "Tab");
     await key(page, "Enter");
   }
-  return settingsOnTab(page, 0);
+  return settingsOnTab(page, GENERAL);
 }
 
 test("a batter changed mid-round waits for the next round, and Settings says so", async ({ page }, testInfo) => {
@@ -927,13 +976,13 @@ test("a batter changed mid-round waits for the next round, and Settings says so"
   const reads = { before: await inkIn(page, batter.value) };
   if (touch) await pressAt(page, batter.next, true);
   else {
-    for (let i = 0; i < 3; i++) await key(page, "Tab");
+    for (let i = 0; i < 4; i++) await key(page, "Tab");
     await key(page, "ArrowRight");
   }
   await expect.poll(async () => (await savedSettings(page))?.batter_hand, { message: "saved at once" }).toBe("left");
   await waitForSettledCanvas(page);
   await shot(page, testInfo, "next-round-settings");
-  const changed = await settingsOnTab(page, 0);
+  const changed = await settingsOnTab(page, GENERAL);
   reads.changed = await inkIn(page, changed.controls[0].value);
   reads.pitcher = await inkIn(page, changed.controls[1].value);
   console.log(`Batter's value draws ${reads.before} pixels, then ${reads.changed}; Pitcher's ${reads.pitcher}`);
@@ -973,5 +1022,106 @@ test("a batter changed mid-round waits for the next round, and Settings says so"
   const after = await pauseAndOpenSettings(page, touch);
   await shot(page, testInfo, "next-round-settings-after");
   expect(await inkIn(page, after.controls[0].value), '"Left" alone').toBeLessThan(1.3 * reads.before);
+  expect(problems).toEqual([]);
+});
+
+// --- Spec 012 User Story 1: the bat (T006) ------------------------------------------------------
+
+/** Opens Settings from the title by keyboard and sets Bat to `bat`, one step away, saved at once. */
+async function batByKeyboard(page, bat) {
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, GENERAL);
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, CUSTOMIZATION);
+  // Video, Audio, then Bat.
+  for (let i = 0; i < 3; i++) await key(page, "Tab");
+  await key(page, "ArrowRight");
+  await expect.poll(async () => (await savedSettings(page))?.bat, { message: "the bat saved" }).toBe(bat);
+}
+
+/** By mouse or touch: Settings from the title, the Customization tab, then its buttons. */
+async function customizationByPointer(page, touch) {
+  await pressAt(page, await titleSettingsButton(page), touch);
+  const { tabs } = await settingsOnTab(page, GENERAL);
+  await pressAt(page, tabs[CUSTOMIZATION], touch);
+  return settingsOnTab(page, CUSTOMIZATION);
+}
+
+test("the bat picked by key, click or tap is kept after a reload", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  const aluminum = { bat: "aluminum" };
+  if (!touch) {
+    await batByKeyboard(page, "aluminum");
+    await reloadGame(page);
+    await expectSettingsKept(page, await savedSettings(page), aluminum);
+  }
+  const { controls } = await customizationByPointer(page, touch);
+  await shot(page, testInfo, touch ? "bat-wood-picture" : "bat-aluminum-picture");
+  // Touch starts with wood; the mouse starts with the aluminum picked by keyboard and goes round.
+  const presses = touch
+    ? [["next", "aluminum"], ["previous", "wood"], ["previous", "aluminum"]]
+    : [["previous", "wood"], ["next", "aluminum"], ["next", "wood"], ["next", "aluminum"]];
+  for (const [arrow, bat] of presses) {
+    await pressAt(page, controls[0][arrow], touch);
+    await expect.poll(async () => (await savedSettings(page))?.bat, { message: `${arrow}: saved` }).toBe(bat);
+  }
+  await waitForSettledCanvas(page);
+  await shot(page, testInfo, "bat-picked");
+
+  await reloadGame(page);
+  await expectSettingsKept(page, await savedSettings(page), aluminum);
+  await startRound(page, touch);
+  await expectBatterOn(page, "left", "the round starts");
+  await shot(page, testInfo, "bat-aluminum-round");
+  expect(problems).toEqual([]);
+});
+
+test("the picture of the bat is never taken for a button", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  test.setTimeout(240_000);
+  const problems = await openGame(page);
+  const bats = [
+    { bat: "wood", wood_color: "natural" },
+    { bat: "wood", wood_color: "black" },
+    { bat: "aluminum", aluminum_color: "silver" },
+    { bat: "aluminum", aluminum_color: "black" },
+    { bat: "aluminum", aluminum_color: "blue" },
+    { bat: "aluminum", aluminum_color: "red" },
+  ];
+  for (const bat of bats) {
+    const name = Object.values(bat).join("-");
+    const saved = { ...SAVED_BY_V0_5_0, ...VERSION_9, ui_size: "medium", ...bat };
+    await page.evaluate((saved) => localStorage.setItem("derby.settings", JSON.stringify(saved)), saved);
+    await reloadGame(page);
+    const layout = await customizationByPointer(page, false);
+    await shot(page, testInfo, `picture-${name}`);
+    expect(layout.controls.map((control) => control.kind), name).toEqual(["stepper"]);
+    expect(layout.back, name).not.toBeNull();
+    expect(layout.restore, name).not.toBeNull();
+  }
+  expect(problems).toEqual([]);
+});
+
+// FR-016, SC-007: nothing about the aluminum bat is seen for the first time mid-pitch.
+test("after picking Aluminum, the first pitch and hit are as smooth as the second", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await watchLoading(page);
+  const problems = await openGame(page);
+  await batByKeyboard(page, "aluminum");
+  await key(page, "Escape");
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Escape leaves Settings" }).toBeNull();
+  // Focus is back on the title's Settings button; Start is the stop before it.
+  await key(page, "Shift+Tab");
+  const { pitches, swings, missed } = await firstTwoPitches(page);
+  console.log(
+    `aluminum's longest frame: pitches ${pitches.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
+  );
+  expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
+  expect(pitches[0]).toBeLessThanOrEqual(pitches[1] + 50);
+  expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
   expect(problems).toEqual([]);
 });

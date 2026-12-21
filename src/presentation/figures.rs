@@ -31,7 +31,7 @@ use crate::game::pitch::Pitch;
 use crate::game::pitching::{Difficulty, Hand, MatchUp, mirror_point};
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
-use crate::presentation::bat::{bat_meshes, one_piece};
+use crate::presentation::bat::{BatLook, Finish, bat_meshes, one_piece};
 use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
@@ -102,8 +102,6 @@ pub const PANTS_COLOR: Color = Color::srgb(0.86, 0.86, 0.82);
 pub const SKIN_COLOR: Color = Color::srgb(0.80, 0.60, 0.45);
 /// Shoes and gloves.
 pub const DARK_COLOR: Color = Color::srgb(0.13, 0.10, 0.09);
-/// The bat.
-pub const WOOD_COLOR: Color = Color::srgb(0.86, 0.71, 0.46);
 /// The swing streak, before its fade.
 pub const STREAK_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
 
@@ -2152,6 +2150,8 @@ impl Plugin for FiguresPlugin {
                 .after(crate::app::GameRulesSet),
         );
         app.add_systems(Update, show_catcher_for_view);
+        // After the settings change, which is before the rules, so a new bat shows on that frame.
+        app.add_systems(Update, show_picked_bat.after(crate::app::GameRulesSet));
     }
 }
 
@@ -2169,13 +2169,10 @@ struct PartMeshes {
     thigh: Handle<Mesh>,
     shin: Handle<Mesh>,
     foot: Handle<Mesh>,
-    bat_grip: Handle<Mesh>,
-    bat_body: Handle<Mesh>,
 }
 
 impl PartMeshes {
     fn new(meshes: &mut Assets<Mesh>) -> Self {
-        let [bat_grip, bat_body] = bat_meshes(&one_piece()).map(|mesh| meshes.add(mesh));
         Self {
             head: meshes.add(Cuboid::from_length(HEAD_SIZE)),
             cap: meshes.add(Cuboid::from_size(CAP_SIZE)),
@@ -2189,8 +2186,6 @@ impl PartMeshes {
             thigh: meshes.add(Cuboid::new(LEG_THICKNESS, THIGH_LENGTH, LEG_THICKNESS)),
             shin: meshes.add(Cuboid::new(LEG_THICKNESS, SHIN_LENGTH, LEG_THICKNESS)),
             foot: meshes.add(Cuboid::from_size(FOOT_SIZE)),
-            bat_grip,
-            bat_body,
         }
     }
 }
@@ -2200,8 +2195,75 @@ struct PartMaterials {
     pants: Handle<StandardMaterial>,
     skin: Handle<StandardMaterial>,
     dark: Handle<StandardMaterial>,
-    wood: Handle<StandardMaterial>,
     mitt: Handle<StandardMaterial>,
+}
+
+/// The two parts of the batter's bat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
+pub enum BatPart {
+    /// The handle, knob included.
+    Grip,
+    Body,
+}
+
+/// Every bat's meshes and materials, made with the figures, so that changing the bat makes nothing
+/// new (spec 012 research R3).
+#[derive(Resource)]
+struct BatParts {
+    /// The grip part and the body.
+    meshes: [Handle<Mesh>; 2],
+    /// Each look's materials, for the grip part and the body.
+    materials: Vec<(BatLook, [Handle<StandardMaterial>; 2])>,
+}
+
+impl BatParts {
+    fn new(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> Self {
+        // The tape is the same on every aluminum bat, and wood is the same from end to end.
+        let mut made: Vec<(Finish, Handle<StandardMaterial>)> = Vec::new();
+        let mut material = |finish: Finish| {
+            if let Some((_, handle)) = made.iter().find(|(other, _)| *other == finish) {
+                return handle.clone();
+            }
+            let handle = materials.add(finish.material());
+            made.push((finish, handle.clone()));
+            handle
+        };
+        Self {
+            meshes: bat_meshes(&one_piece()).map(|mesh| meshes.add(mesh)),
+            materials: BatLook::ALL
+                .map(|look| (look, look.finishes().map(&mut material)))
+                .to_vec(),
+        }
+    }
+
+    /// What `part` of a bat is drawn with.
+    fn of(&self, look: BatLook, part: BatPart) -> (&Handle<Mesh>, &Handle<StandardMaterial>) {
+        let index = part as usize;
+        let (_, materials) = self
+            .materials
+            .iter()
+            .find(|(other, _)| *other == look)
+            .expect("every look is made");
+        (&self.meshes[index], &materials[index])
+    }
+}
+
+/// Puts the settings' bat in the batter's hands, at once, in a round too (contracts/bat-look.md
+/// `Changing it`). Only what the two parts point at changes.
+fn show_picked_bat(
+    settings: Res<PlayerSettings>,
+    bats: Res<BatParts>,
+    mut parts: Query<(&BatPart, &mut Mesh3d, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    let look = BatLook::of(&settings);
+    for (part, mut drawn_mesh, mut drawn_material) in &mut parts {
+        let (mesh, material) = bats.of(look, *part);
+        drawn_mesh.set_if_neq(Mesh3d(mesh.clone()));
+        drawn_material.set_if_neq(MeshMaterial3d(material.clone()));
+    }
 }
 
 pub fn spawn_figures(
@@ -2215,13 +2277,22 @@ pub fn spawn_figures(
         pants: materials.add(PANTS_COLOR),
         skin: materials.add(SKIN_COLOR),
         dark: materials.add(DARK_COLOR),
-        wood: materials.add(WOOD_COLOR),
         mitt: materials.add(MITT_COLOR),
     };
+    let bats = BatParts::new(&mut meshes, &mut materials);
     for kind in FigureKind::ALL {
         let team = materials.add(kind.team_color());
-        spawn_figure(&mut commands, kind, poses.get(kind), &parts, &shared, &team);
+        spawn_figure(
+            &mut commands,
+            kind,
+            poses.get(kind),
+            &parts,
+            &shared,
+            &team,
+            &bats,
+        );
     }
+    commands.insert_resource(bats);
     commands.spawn((
         SwingStreak,
         Mesh3d(meshes.add(strip_mesh(&[]))),
@@ -2245,6 +2316,7 @@ fn spawn_figure(
     parts: &PartMeshes,
     shared: &PartMaterials,
     team: &Handle<StandardMaterial>,
+    bats: &BatParts,
 ) {
     let root = commands
         .spawn((Figure(kind), posed.anchor, Visibility::default()))
@@ -2339,9 +2411,19 @@ fn spawn_figure(
         );
     }
     if kind.holds_bat() {
-        // Both are drawn from the bottom hand's end of the bat (contracts/bat-look.md).
-        part(Joint::Grip, &parts.bat_grip, &shared.wood, Vec3::ZERO);
-        part(Joint::Grip, &parts.bat_body, &shared.wood, Vec3::ZERO);
+        // Both are drawn from the bottom hand's end of the bat (contracts/bat-look.md). The default
+        // bat, until `show_picked_bat` runs, before anything is drawn.
+        let look = BatLook::of(&PlayerSettings::default());
+        for part in [BatPart::Grip, BatPart::Body] {
+            let (mesh, material) = bats.of(look, part);
+            commands.spawn((
+                part,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::IDENTITY,
+                ChildOf(joints[Joint::Grip.index()]),
+            ));
+        }
     }
 }
 
@@ -4719,6 +4801,175 @@ mod tests {
         }
         assert!(counted >= 3 * 16, "{counted} parts");
         assert_eq!(round, 2, "only the bat is round, in its two parts");
+    }
+
+    // --- Spec 012 T004: the bat follows the settings (contracts/bat-look.md) ---
+
+    use crate::platform::persistence::BatMaterial;
+
+    /// The drawn mesh and material of the bat's grip part and body.
+    fn drawn_bat(app: &mut App) -> [(AssetId<Mesh>, AssetId<StandardMaterial>); 2] {
+        let world = app.world_mut();
+        let mut parts = world.query::<(&BatPart, &Mesh3d, &MeshMaterial3d<StandardMaterial>)>();
+        [BatPart::Grip, BatPart::Body].map(|wanted| {
+            let mut found = parts.iter(world).filter(|(part, ..)| **part == wanted);
+            let (_, mesh, material) = found.next().expect("the bat's part");
+            assert!(found.next().is_none(), "one {wanted:?}");
+            (mesh.id(), material.id())
+        })
+    }
+
+    /// How many meshes and materials there are.
+    fn made(app: &App) -> (usize, usize) {
+        let world = app.world();
+        let meshes = world.resource::<Assets<Mesh>>().len();
+        (meshes, world.resource::<Assets<StandardMaterial>>().len())
+    }
+
+    /// Checks that the drawn bat is `look`'s: the shape's two meshes in its two finishes.
+    fn assert_bat_drawn(app: &mut App, look: BatLook, context: &str) {
+        let drawn = drawn_bat(app);
+        let world = app.world();
+        let positions = |mesh: &Mesh| {
+            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            points.as_float3().unwrap().to_vec()
+        };
+        for (((mesh, material), shape), finish) in drawn
+            .into_iter()
+            .zip(bat_meshes(&one_piece()))
+            .zip(look.finishes())
+        {
+            let mesh = world.resource::<Assets<Mesh>>().get(mesh).unwrap();
+            assert_eq!(positions(mesh), positions(&shape), "{context}: {look:?}");
+            let material = world
+                .resource::<Assets<StandardMaterial>>()
+                .get(material)
+                .unwrap();
+            let shown = Finish {
+                color: material.base_color,
+                metallic: material.metallic,
+                roughness: material.perceptual_roughness,
+            };
+            assert_eq!(shown, finish, "{context}: {look:?}");
+        }
+    }
+
+    #[test]
+    fn the_bat_follows_the_settings_on_the_next_frame_wherever_the_game_is() {
+        use crate::app::{AssetsReady, build_app};
+        use crate::game::state::RoundState;
+        use crate::game::{PauseRequested, StartRound};
+        for hand in Hand::ALL {
+            let mut app = build_app();
+            app.init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<StandardMaterial>>()
+                .add_plugins(FiguresPlugin);
+            app.world_mut().resource_mut::<PlayerSettings>().batter_hand = hand;
+            app.world_mut().write_message(AssetsReady);
+            app.update();
+            let all_made = made(&app);
+            for state in [RoundState::Title, RoundState::Ready, RoundState::Paused] {
+                match state {
+                    RoundState::Ready => {
+                        app.world_mut().write_message(StartRound);
+                    }
+                    RoundState::Paused => {
+                        app.world_mut().write_message(PauseRequested);
+                    }
+                    _ => {}
+                }
+                app.update();
+                assert_eq!(round_state(&app), state);
+                for material in [BatMaterial::Aluminum, BatMaterial::Wood] {
+                    app.world_mut().resource_mut::<PlayerSettings>().bat = material;
+                    app.update();
+                    let settings = *app.world().resource::<PlayerSettings>();
+                    let context = format!("{hand:?} {state:?}");
+                    assert_bat_drawn(&mut app, BatLook::of(&settings), &context);
+                    assert_eq!(made(&app), all_made, "{context}: nothing new is made");
+                }
+            }
+            // The round goes on with the bat changed, a swing included.
+            app.world_mut().write_message(PauseRequested);
+            app.world_mut().resource_mut::<PlayerSettings>().bat = BatMaterial::Aluminum;
+            app.update();
+            swing_in(&mut app, PITCH_IDEAL_CONTACT_STEP);
+            let settings = *app.world().resource::<PlayerSettings>();
+            assert_bat_drawn(&mut app, BatLook::of(&settings), "after a swing");
+            assert_eq!(made(&app), all_made, "the swing");
+        }
+    }
+
+    #[test]
+    fn every_bat_draws_with_things_made_once() {
+        let mut app = app_with_figures();
+        let all_made = made(&app);
+        let mut looks = Vec::new();
+        for look in BatLook::ALL {
+            let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+            match look {
+                BatLook::Wood(color) => {
+                    (settings.bat, settings.wood_color) = (BatMaterial::Wood, color);
+                }
+                BatLook::Aluminum(color) => {
+                    (settings.bat, settings.aluminum_color) = (BatMaterial::Aluminum, color);
+                }
+            }
+            app.update();
+            assert_bat_drawn(&mut app, look, "in turn");
+            let [grip, body] = drawn_bat(&mut app);
+            // Wood is one color from end to end; aluminum has its grip.
+            let one_material = grip.1 == body.1;
+            assert_eq!(one_material, matches!(look, BatLook::Wood(_)), "{look:?}");
+            looks.push(body.1);
+        }
+        looks.sort();
+        looks.dedup();
+        assert_eq!(looks.len(), BatLook::ALL.len(), "each its own material");
+        assert_eq!(made(&app), all_made);
+    }
+
+    #[test]
+    fn a_saved_aluminum_bat_is_drawn_from_the_first_frame() {
+        use crate::app::build_app;
+        let mut app = build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin);
+        app.world_mut().resource_mut::<PlayerSettings>().bat = BatMaterial::Aluminum;
+        app.update();
+        let settings = *app.world().resource::<PlayerSettings>();
+        assert_bat_drawn(&mut app, BatLook::of(&settings), "the first frame");
+    }
+
+    /// The black grip is seen between the hands and the barrel, in every part of the swing.
+    #[test]
+    fn the_grip_shows_above_the_top_hand() {
+        use crate::presentation::bat::GRIP_END;
+        let contact = batter_contact_pose(pitched_ball(PITCH_IDEAL_CONTACT_STEP));
+        for (name, pose) in [
+            ("stance", batter_stance()),
+            ("load", batter_coil()),
+            ("contact", contact.pose),
+            ("follow-through", batter_follow_through(&contact, 200.0)),
+        ] {
+            let joints = forward_kinematics(FigureKind::Batter.anchor(), &pose);
+            let grip = joints[Joint::Grip.index()].to_matrix().inverse();
+            let mut highest = f32::MIN;
+            for side in Side::BOTH {
+                let elbow = joints[side.elbow().index()];
+                for corner in 0..8 {
+                    let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
+                    let offset = Vec3::new(sign(0), sign(1), sign(2)) * HAND_SIZE;
+                    let at = elbow.transform_point(Vec3::NEG_Y * HAND_REACH + offset);
+                    highest = highest.max(grip.transform_point3(at).z);
+                }
+            }
+            assert!(
+                GRIP_END - highest > 0.03,
+                "{name}: the hands reach {highest}, the grip {GRIP_END}"
+            );
+        }
     }
 
     // --- Spec 011 T016: the left-handed pitcher (contracts/mirror-figures.md) ---

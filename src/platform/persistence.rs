@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::pitching::{Difficulty, Hand, MatchUp};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 8;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 9;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -262,6 +262,131 @@ impl TouchZones {
     }
 }
 
+/// What the batter's bat is made of (spec 012); serialized as lowercase strings. Only how the bat
+/// looks and sounds: every bat hits the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BatMaterial {
+    #[default]
+    Wood,
+    Aluminum,
+}
+
+impl BatMaterial {
+    /// Stepper order; Left/Right wrap around.
+    pub const ALL: [BatMaterial; 2] = [BatMaterial::Wood, BatMaterial::Aluminum];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            BatMaterial::Wood => "Wood",
+            BatMaterial::Aluminum => "Aluminum",
+        }
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "wood" => Some(BatMaterial::Wood),
+            "aluminum" => Some(BatMaterial::Aluminum),
+            _ => None,
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+}
+
+/// A wood bat's color (spec 012); serialized as lowercase strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WoodColor {
+    #[default]
+    Natural,
+    Brown,
+    Cherry,
+    Mahogany,
+    Walnut,
+    Black,
+}
+
+impl WoodColor {
+    /// In the order of spec 012's `data-model.md`.
+    pub const ALL: [WoodColor; 6] = [
+        WoodColor::Natural,
+        WoodColor::Brown,
+        WoodColor::Cherry,
+        WoodColor::Mahogany,
+        WoodColor::Walnut,
+        WoodColor::Black,
+    ];
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "natural" => Some(WoodColor::Natural),
+            "brown" => Some(WoodColor::Brown),
+            "cherry" => Some(WoodColor::Cherry),
+            "mahogany" => Some(WoodColor::Mahogany),
+            "walnut" => Some(WoodColor::Walnut),
+            "black" => Some(WoodColor::Black),
+            _ => None,
+        }
+    }
+}
+
+/// An aluminum bat's barrel color (spec 012); serialized as lowercase strings. The grip is black.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AluminumColor {
+    #[default]
+    Silver,
+    Black,
+    Blue,
+    Red,
+}
+
+impl AluminumColor {
+    /// In the order of spec 012's `data-model.md`.
+    pub const ALL: [AluminumColor; 4] = [
+        AluminumColor::Silver,
+        AluminumColor::Black,
+        AluminumColor::Blue,
+        AluminumColor::Red,
+    ];
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "silver" => Some(AluminumColor::Silver),
+            "black" => Some(AluminumColor::Black),
+            "blue" => Some(AluminumColor::Blue),
+            "red" => Some(AluminumColor::Red),
+            _ => None,
+        }
+    }
+}
+
+/// How an aluminum bat is built (spec 012); serialized as `"one_piece"` or `"two_piece"`. A wood bat
+/// is always one piece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AluminumShape {
+    #[default]
+    OnePiece,
+    /// With a lip where the barrel meets the handle.
+    TwoPiece,
+}
+
+impl AluminumShape {
+    pub const ALL: [AluminumShape; 2] = [AluminumShape::OnePiece, AluminumShape::TwoPiece];
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "one_piece" => Some(AluminumShape::OnePiece),
+            "two_piece" => Some(AluminumShape::TwoPiece),
+            _ => None,
+        }
+    }
+}
+
 fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) -> T {
     let len = values.len() as i32;
     let index = values
@@ -271,10 +396,11 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 8 (spec 002's `contracts/settings-storage.md`, extended by
+/// Player settings, schema version 9 (spec 002's `contracts/settings-storage.md`, extended by
 /// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md`, spec 008's
 /// `contracts/round-and-modes.md`, spec 009's `contracts/camera-height.md`, spec 010's
-/// `contracts/glide.md` and spec 011's `contracts/settings-rows.md`).
+/// `contracts/glide.md`, spec 011's `contracts/settings-rows.md` and spec 012's
+/// `contracts/customization-tab.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -307,6 +433,14 @@ pub struct PlayerSettings {
     /// The pitcher's hand for the next round; versions 1 to 7 load as right.
     #[serde(serialize_with = "serialize_hand")]
     pub pitcher_hand: Hand,
+    /// The bat in the batter's hands, in the round in progress too; versions 1 to 8 load as wood.
+    pub bat: BatMaterial,
+    /// The wood bat's color, kept while the bat is aluminum; versions 1 to 8 load as Natural.
+    pub wood_color: WoodColor,
+    /// The aluminum bat's color, kept while the bat is wood; versions 1 to 8 load as Silver.
+    pub aluminum_color: AluminumColor,
+    /// The aluminum bat's shape, kept while the bat is wood; versions 1 to 8 load as one-piece.
+    pub aluminum_shape: AluminumShape,
 }
 
 impl Default for PlayerSettings {
@@ -327,12 +461,16 @@ impl Default for PlayerSettings {
             difficulty: Difficulty::Starter,
             batter_hand: Hand::Right,
             pitcher_hand: Hand::Right,
+            bat: BatMaterial::Wood,
+            wood_color: WoodColor::Natural,
+            aluminum_color: AluminumColor::Silver,
+            aluminum_shape: AluminumShape::OnePiece,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 8; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 9; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -346,7 +484,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=8)) {
+        if !matches!(version, Some(1..=9)) {
             return defaults;
         }
 
@@ -364,7 +502,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=8)) {
+        if matches!(version, Some(2..=9)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -378,38 +516,52 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3..=8)) {
+        if matches!(version, Some(3..=9)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if matches!(version, Some(4..=8)) {
+        if matches!(version, Some(4..=9)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
         }
-        if matches!(version, Some(5..=8)) {
+        if matches!(version, Some(5..=9)) {
             settings.difficulty = text_field("difficulty")
                 .and_then(difficulty_from_storage_name)
                 .unwrap_or(defaults.difficulty);
         }
-        if matches!(version, Some(6..=8)) {
+        if matches!(version, Some(6..=9)) {
             settings.camera_height = text_field("camera_height")
                 .and_then(CameraHeight::from_storage_name)
                 .unwrap_or(defaults.camera_height);
         }
-        if matches!(version, Some(7 | 8)) {
+        if matches!(version, Some(7..=9)) {
             settings.ball_flight = text_field("ball_flight")
                 .and_then(BallFlight::from_storage_name)
                 .unwrap_or(defaults.ball_flight);
         }
-        if version == Some(8) {
+        if matches!(version, Some(8 | 9)) {
             settings.batter_hand = text_field("batter_hand")
                 .and_then(hand_from_storage_name)
                 .unwrap_or(defaults.batter_hand);
             settings.pitcher_hand = text_field("pitcher_hand")
                 .and_then(hand_from_storage_name)
                 .unwrap_or(defaults.pitcher_hand);
+        }
+        if version == Some(9) {
+            settings.bat = text_field("bat")
+                .and_then(BatMaterial::from_storage_name)
+                .unwrap_or(defaults.bat);
+            settings.wood_color = text_field("wood_color")
+                .and_then(WoodColor::from_storage_name)
+                .unwrap_or(defaults.wood_color);
+            settings.aluminum_color = text_field("aluminum_color")
+                .and_then(AluminumColor::from_storage_name)
+                .unwrap_or(defaults.aluminum_color);
+            settings.aluminum_shape = text_field("aluminum_shape")
+                .and_then(AluminumShape::from_storage_name)
+                .unwrap_or(defaults.aluminum_shape);
         }
         settings
     }
@@ -778,9 +930,9 @@ mod storage {
 #[cfg(test)]
 mod tests {
     use super::{
-        BallFlight, CameraHeight, CameraView, LocalBest, LocalRecord, PlayerSettings,
-        RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, ThemeId, TouchZones, UiSize, record_key,
-        records_to_save,
+        AluminumColor, AluminumShape, BallFlight, BatMaterial, CameraHeight, CameraView, LocalBest,
+        LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, ThemeId,
+        TouchZones, UiSize, WoodColor, record_key, records_to_save,
     };
     use crate::game::pitching::{Difficulty, Hand};
 
@@ -878,6 +1030,10 @@ mod tests {
             difficulty: Difficulty::Medium,
             batter_hand: Hand::Left,
             pitcher_hand: Hand::Left,
+            bat: BatMaterial::Aluminum,
+            wood_color: WoodColor::Cherry,
+            aluminum_color: AluminumColor::Blue,
+            aluminum_shape: AluminumShape::TwoPiece,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -918,13 +1074,13 @@ mod tests {
     }
 
     #[test]
-    fn version_eight_is_written_with_every_field() {
+    fn version_nine_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 8,
+                "schema_version": 9,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -938,7 +1094,11 @@ mod tests {
                 "touch_zones": "left_loads",
                 "difficulty": "starter",
                 "batter_hand": "right",
-                "pitcher_hand": "right"
+                "pitcher_hand": "right",
+                "bat": "wood",
+                "wood_color": "natural",
+                "aluminum_color": "silver",
+                "aluminum_shape": "one_piece"
             })
         );
     }
@@ -965,7 +1125,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 8, "always held and written as 8");
+        assert_eq!(migrated.schema_version, 9, "always held and written as 9");
     }
 
     #[test]
@@ -1080,7 +1240,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 8, "always held and written as 8");
+            assert_eq!(migrated.schema_version, 9, "always held and written as 9");
         }
     }
 
@@ -1190,7 +1350,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 8,
+                schema_version: 9,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1205,6 +1365,7 @@ mod tests {
                 difficulty: Difficulty::Hard,
                 batter_hand: Hand::Right,
                 pitcher_hand: Hand::Right,
+                ..PlayerSettings::default()
             }
         );
     }
@@ -1240,7 +1401,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 8, "always held and written as 8");
+        assert_eq!(migrated.schema_version, 9, "always held and written as 9");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -1332,7 +1493,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 8,
+                schema_version: 9,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1347,6 +1508,7 @@ mod tests {
                 difficulty: Difficulty::Hard,
                 batter_hand: Hand::Right,
                 pitcher_hand: Hand::Right,
+                ..PlayerSettings::default()
             }
         );
         for version in 1..=6 {
@@ -1369,7 +1531,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":9,"sound_enabled":false,"batter_hand":"left"}"#),
+            Some(r#"{"schema_version":10,"sound_enabled":false,"bat":"aluminum"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -1415,7 +1577,7 @@ mod tests {
             )));
             assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
             assert!(!settings.sound_enabled, "{version}");
-            assert_eq!(settings.schema_version, 8, "{version}");
+            assert_eq!(settings.schema_version, 9, "{version}");
         }
         let v4 = stored_v4(
             r#""theme":"arcade","volume_percent":20,"camera_view":"side",
@@ -1590,6 +1752,10 @@ mod tests {
             touch_zones: TouchZones::RightLoads,
             batter_hand: Hand::Left,
             pitcher_hand: Hand::Left,
+            bat: BatMaterial::Aluminum,
+            wood_color: WoodColor::Walnut,
+            aluminum_color: AluminumColor::Blue,
+            aluminum_shape: AluminumShape::TwoPiece,
             ..PlayerSettings::default()
         };
         settings.restore_defaults();
@@ -1607,7 +1773,7 @@ mod tests {
         assert_eq!(
             settings,
             PlayerSettings {
-                schema_version: 8,
+                schema_version: 9,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1622,14 +1788,18 @@ mod tests {
                 difficulty: Difficulty::Hard,
                 batter_hand: Hand::Right,
                 pitcher_hand: Hand::Right,
+                ..PlayerSettings::default()
             }
         );
         let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
         let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_4_0).unwrap();
         let mut expected = before.as_object().unwrap().clone();
-        expected.insert("schema_version".into(), 8.into());
+        expected.insert("schema_version".into(), 9.into());
         expected.insert("batter_hand".into(), "right".into());
         expected.insert("pitcher_hand".into(), "right".into());
+        for (name, value) in DEFAULT_BAT {
+            expected.insert(name.into(), value.into());
+        }
         assert_eq!(saved, serde_json::Value::Object(expected), "written back");
     }
 
@@ -1748,5 +1918,179 @@ mod tests {
         assert_eq!(settings.reduced_motion, Some(false));
         settings.toggle_reduced_motion(true);
         assert_eq!(settings.reduced_motion, Some(true));
+    }
+
+    // --- Spec 012 T007: the bat (contracts/customization-tab.md `Storage`) ---
+
+    /// The bat's four fields as saved when nothing was picked.
+    const DEFAULT_BAT: [(&str, &str); 4] = [
+        ("bat", "wood"),
+        ("wood_color", "natural"),
+        ("aluminum_color", "silver"),
+        ("aluminum_shape", "one_piece"),
+    ];
+
+    /// What v0.5.0 saved, field for field, with nothing at its default.
+    const SAVED_BY_V0_5_0: &str = r#"{"schema_version":8,"sound_enabled":false,"reduced_motion":true,"theme":"arcade","volume_percent":70,"ui_size":"large","camera_shake":false,"timing_meter":false,"camera_view":"side","camera_height":"low","ball_flight":"turbo","touch_zones":"right_loads","difficulty":"hard","batter_hand":"left","pitcher_hand":"left"}"#;
+
+    fn stored_v9(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":9,{fields}}}"#)))
+    }
+
+    #[test]
+    fn settings_saved_by_v0_5_0_keep_every_field_and_start_with_the_natural_wood_bat() {
+        let settings = PlayerSettings::from_storage_value(Some(SAVED_BY_V0_5_0));
+        let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
+        let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_5_0).unwrap();
+        let mut expected = before.as_object().unwrap().clone();
+        expected.insert("schema_version".into(), 9.into());
+        for (name, value) in DEFAULT_BAT {
+            expected.insert(name.into(), value.into());
+        }
+        assert_eq!(saved, serde_json::Value::Object(expected));
+    }
+
+    #[test]
+    fn versions_one_to_eight_start_with_the_default_bat_and_ignore_a_stray_one() {
+        for version in 1..=8 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"bat":"aluminum","wood_color":"black","aluminum_color":"red","aluminum_shape":"two_piece"}}"#
+            )));
+            assert_eq!(
+                settings,
+                PlayerSettings {
+                    sound_enabled: false,
+                    ..PlayerSettings::default()
+                },
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn version_nine_reads_every_bat_and_writes_it_back() {
+        let woods = ["natural", "brown", "cherry", "mahogany", "walnut", "black"];
+        let metals = ["silver", "black", "blue", "red"];
+        for (bat, material) in ["wood", "aluminum"].into_iter().zip(BatMaterial::ALL) {
+            for (wood, wood_color) in woods.into_iter().zip(WoodColor::ALL) {
+                for (metal, aluminum_color) in metals.into_iter().zip(AluminumColor::ALL) {
+                    for (shape, aluminum_shape) in ["one_piece", "two_piece"]
+                        .into_iter()
+                        .zip(AluminumShape::ALL)
+                    {
+                        let settings = stored_v9(&format!(
+                            r#""bat":"{bat}","wood_color":"{wood}","aluminum_color":"{metal}","aluminum_shape":"{shape}""#
+                        ));
+                        let expected = PlayerSettings {
+                            bat: material,
+                            wood_color,
+                            aluminum_color,
+                            aluminum_shape,
+                            ..PlayerSettings::default()
+                        };
+                        assert_eq!(settings, expected, "{bat} {wood} {metal} {shape}");
+                        let written = settings.to_storage_value();
+                        assert_eq!(
+                            PlayerSettings::from_storage_value(Some(&written)),
+                            settings,
+                            "{written}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_missing_bat_field_falls_back_on_its_own() {
+        // One of each, none at its default, and what is expected without that one.
+        let fields = [
+            ("bat", "aluminum"),
+            ("wood_color", "walnut"),
+            ("aluminum_color", "red"),
+            ("aluminum_shape", "two_piece"),
+        ];
+        let others = r#""theme":"minimal","difficulty":"medium","batter_hand":"left""#;
+        let kept = PlayerSettings {
+            theme: ThemeId::Minimal,
+            difficulty: Difficulty::Medium,
+            batter_hand: Hand::Left,
+            bat: BatMaterial::Aluminum,
+            wood_color: WoodColor::Walnut,
+            aluminum_color: AluminumColor::Red,
+            aluminum_shape: AluminumShape::TwoPiece,
+            ..PlayerSettings::default()
+        };
+        let defaults = PlayerSettings::default();
+        let without = [
+            PlayerSettings {
+                bat: defaults.bat,
+                ..kept
+            },
+            PlayerSettings {
+                wood_color: defaults.wood_color,
+                ..kept
+            },
+            PlayerSettings {
+                aluminum_color: defaults.aluminum_color,
+                ..kept
+            },
+            PlayerSettings {
+                aluminum_shape: defaults.aluminum_shape,
+                ..kept
+            },
+        ];
+        for (broken, expected) in without.into_iter().enumerate() {
+            for value in [
+                Some(r#""gold""#),
+                Some(r#""ALUMINUM""#),
+                Some("1"),
+                Some("null"),
+                None,
+            ] {
+                let stored: Vec<String> = fields
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (name, picked))| {
+                        if index == broken {
+                            value.map(|value| format!(r#""{name}":{value}"#))
+                        } else {
+                            Some(format!(r#""{name}":"{picked}""#))
+                        }
+                    })
+                    .collect();
+                assert_eq!(
+                    stored_v9(&format!("{others},{}", stored.join(","))),
+                    expected,
+                    "{} as {value:?}",
+                    fields[broken].0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_bat_leaves_the_best_scores_alone() {
+        let settings = PlayerSettings {
+            bat: BatMaterial::Aluminum,
+            wood_color: WoodColor::Black,
+            aluminum_color: AluminumColor::Red,
+            aluminum_shape: AluminumShape::TwoPiece,
+            ..PlayerSettings::default()
+        };
+        let written = settings.to_storage_value();
+        for key in ["score", "home_runs", "longest_hit", "record"] {
+            assert!(!written.contains(key), "{key} in {written}");
+        }
+        assert_eq!(RECORD_SCHEMA_VERSION, 1, "the records are as they were");
+    }
+
+    #[test]
+    fn the_bat_steps_both_ways_and_wraps() {
+        for direction in [-1, 1] {
+            let other = BatMaterial::Wood.stepped(direction);
+            assert_eq!(other, BatMaterial::Aluminum);
+            assert_eq!(other.stepped(direction), BatMaterial::Wood);
+        }
     }
 }

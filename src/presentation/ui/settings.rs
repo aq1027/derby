@@ -19,6 +19,7 @@ use crate::app::{Initialization, PresentationSnapshot};
 use crate::game::pitching::MatchUp;
 use crate::game::state::RoundState;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::presentation::bat::{BatLook, PICTURE_SIZE, bat_picture};
 use crate::presentation::theme::{ButtonKind, TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
 
@@ -44,6 +45,8 @@ pub enum SettingRow {
     Batter,
     /// The pitcher's hand, from the next round (spec 011).
     Pitcher,
+    /// What the bat is made of, at once, in a round too (spec 012).
+    Bat,
     CameraShake,
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
@@ -54,14 +57,15 @@ pub enum SettingRow {
 }
 
 impl SettingRow {
-    /// The panel's rows, tab by tab (General, Video, Audio), each tab's in its focus order
+    /// The panel's rows, tab by tab (General, Customization, Video, Audio), each tab's in its focus order
     /// (spec 011 contracts/settings-rows.md `The tabs`).
-    pub const ALL: [SettingRow; 11] = [
+    pub const ALL: [SettingRow; 12] = [
         SettingRow::Batter,
         SettingRow::Pitcher,
         SettingRow::BallFlight,
         SettingRow::TimingMeter,
         SettingRow::TouchZones,
+        SettingRow::Bat,
         SettingRow::Theme,
         SettingRow::InterfaceSize,
         SettingRow::Camera,
@@ -87,18 +91,25 @@ impl SettingRow {
 pub enum SettingsTab {
     #[default]
     General,
+    /// The bat, with its picture (spec 012).
+    Customization,
     Video,
     Audio,
 }
 
 impl SettingsTab {
     /// The tabs, in the order of the tab line.
-    pub const ALL: [SettingsTab; 3] =
-        [SettingsTab::General, SettingsTab::Video, SettingsTab::Audio];
+    pub const ALL: [SettingsTab; 4] = [
+        SettingsTab::General,
+        SettingsTab::Customization,
+        SettingsTab::Video,
+        SettingsTab::Audio,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             SettingsTab::General => "General",
+            SettingsTab::Customization => "Customization",
             SettingsTab::Video => "Video",
             SettingsTab::Audio => "Audio",
         }
@@ -114,6 +125,7 @@ impl SettingsTab {
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
             ],
+            SettingsTab::Customization => &[SettingRow::Bat],
             SettingsTab::Video => &[
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
@@ -168,6 +180,7 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         SettingRow::BallFlight => settings.ball_flight = settings.ball_flight.stepped(direction),
         SettingRow::Batter => settings.batter_hand = settings.batter_hand.stepped(direction),
         SettingRow::Pitcher => settings.pitcher_hand = settings.pitcher_hand.stepped(direction),
+        SettingRow::Bat => settings.bat = settings.bat.stepped(direction),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -187,6 +200,7 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::BallFlight
         | SettingRow::Batter
         | SettingRow::Pitcher
+        | SettingRow::Bat
         | SettingRow::TouchZones
         | SettingRow::Difficulty => {}
     }
@@ -203,6 +217,7 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::BallFlight => "Ball flight",
         SettingRow::Batter => "Batter",
         SettingRow::Pitcher => "Pitcher",
+        SettingRow::Bat => "Bat",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
@@ -238,6 +253,7 @@ pub fn row_value(
         SettingRow::BallFlight => settings.ball_flight.display_name().to_owned(),
         SettingRow::Batter => settings.batter_hand.name().to_owned(),
         SettingRow::Pitcher => settings.pitcher_hand.name().to_owned(),
+        SettingRow::Bat => settings.bat.display_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -309,6 +325,11 @@ pub struct SettingsActions;
 /// The volume bar, hidden on phones, where the percentage says enough.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VolumeBar;
+
+/// The picture of the picked bat under the Customization tab's rows (spec 012
+/// contracts/customization-tab.md `The picture`). It holds the look it was last drawn for.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BatPicture(Option<BatLook>);
 
 /// The labels | controls grid of rows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -513,6 +534,9 @@ fn preview(parent: &mut ChildSpawnerCommands) {
     });
 }
 
+/// How wide the bat's picture is where the panel has the room, in node pixels.
+const BAT_PICTURE_WIDTH_PX: f32 = 480.0;
+
 pub fn spawn_settings(mut commands: Commands) {
     menu_frame(
         &mut commands,
@@ -561,6 +585,18 @@ pub fn spawn_settings(mut commands: Commands) {
                 });
                 preview(content);
             });
+            panel.spawn((
+                BatPicture::default(),
+                ImageNode::default(),
+                Node {
+                    display: Display::None,
+                    width: Val::Px(BAT_PICTURE_WIDTH_PX),
+                    max_width: Val::Percent(zones::FULL),
+                    aspect_ratio: Some(PICTURE_SIZE.x as f32 / PICTURE_SIZE.y as f32),
+                    align_self: AlignSelf::Center,
+                    ..default()
+                },
+            ));
             action_row(
                 panel,
                 &[
@@ -836,6 +872,36 @@ pub fn show_preview_where_it_fits(
             preview.display = display;
         }
     }
+}
+
+/// Shows the bat's picture on the Customization tab only, and draws it again when it is up and the
+/// bat is not the one in it.
+pub fn update_bat_picture(
+    settings: Res<PlayerSettings>,
+    overlay: Option<Res<SettingsOverlay>>,
+    images: Option<ResMut<Assets<Image>>>,
+    mut pictures: Query<(&mut BatPicture, &mut ImageNode, &mut Node)>,
+) {
+    let Ok((mut picture, mut image, mut node)) = pictures.single_mut() else {
+        return;
+    };
+    let on_tab = shown_tab(overlay.as_deref()) == SettingsTab::Customization;
+    let display = if on_tab { Display::Flex } else { Display::None };
+    if node.display != display {
+        node.display = display;
+    }
+    let look = BatLook::of(&settings);
+    let Some(mut images) = images.filter(|_| on_tab && picture.0 != Some(look)) else {
+        return;
+    };
+    // The first drawing makes the image, and the others are drawn over it.
+    if picture.0.is_none() {
+        image.image = images.add(bat_picture(look));
+    } else {
+        // The handle is live (the node holds it), so the insert cannot fail.
+        let _ = images.insert(image.image.id(), bat_picture(look));
+    }
+    picture.0 = Some(look);
 }
 
 /// The line that holds the heading and the buttons on a phone: a touch button and a little room.
@@ -1209,7 +1275,7 @@ mod tests {
             "the camera row is a stepper, not a toggle"
         );
 
-        // Spec 011: the rows go tab by tab, General, Video, Audio; Camera is just before Camera
+        // Spec 011: the rows go tab by tab, General, Customization, Video, Audio; Camera is just before Camera
         // shake in Video.
         assert_eq!(
             SettingRow::ALL,
@@ -1219,6 +1285,7 @@ mod tests {
                 SettingRow::BallFlight,
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
+                SettingRow::Bat,
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
                 SettingRow::Camera,
@@ -1442,6 +1509,7 @@ mod tests {
         // Back, Restore defaults), written out so a new stop fails this guard.
         let expected = [
             UiAction::ShowTab(SettingsTab::General),
+            UiAction::ShowTab(SettingsTab::Customization),
             UiAction::ShowTab(SettingsTab::Video),
             UiAction::ShowTab(SettingsTab::Audio),
             UiAction::StepSetting(SettingRow::Batter, Step::Next),
@@ -1553,6 +1621,7 @@ mod tests {
         // The General tab with touch UI (spec 011).
         let expected = [
             UiAction::ShowTab(SettingsTab::General),
+            UiAction::ShowTab(SettingsTab::Customization),
             UiAction::ShowTab(SettingsTab::Video),
             UiAction::ShowTab(SettingsTab::Audio),
             UiAction::StepSetting(SettingRow::Batter, Step::Next),
@@ -1765,8 +1834,8 @@ mod tests {
         }
 
         // Focus still runs down the left column, then the right: the rows' own order, after the
-        // three tabs.
-        for _ in 0..3 {
+        // tabs.
+        for _ in SettingsTab::ALL {
             press(&mut app, KeyCode::Tab);
         }
         let mut visited = vec![focused_action(&mut app)];
@@ -2232,6 +2301,7 @@ mod tests {
                                 "{width}x{height} {theme:?} {ui_size:?} {tab:?} turn {turn}"
                             );
                             assert_menu_fits(&mut app, UiScreen::Settings, &context);
+                            assert_picture_where_it_belongs(&mut app, tab, &context);
                             let world = app.world_mut();
                             let buttons: Vec<_> = world
                                 .query::<(Entity, &UiButton, &ComputedNode)>()
@@ -2346,11 +2416,11 @@ mod tests {
     }
 
     #[test]
-    fn the_three_tabs_hold_their_rows_in_order_and_every_row_is_in_one_tab() {
+    fn the_four_tabs_hold_their_rows_in_order_and_every_row_is_in_one_tab() {
         use SettingRow as R;
         assert_eq!(
             SettingsTab::ALL.map(SettingsTab::label),
-            ["General", "Video", "Audio"]
+            ["General", "Customization", "Video", "Audio"]
         );
         assert_eq!(
             SettingsTab::General.rows(),
@@ -2362,6 +2432,7 @@ mod tests {
                 R::TouchZones
             ]
         );
+        assert_eq!(SettingsTab::Customization.rows(), [R::Bat]);
         assert_eq!(
             SettingsTab::Video.rows(),
             [
@@ -2401,7 +2472,14 @@ mod tests {
                     .collect();
                 assert_eq!(shown_rows(&mut app), expected, "{tab:?} touch {touch}");
                 let texts = shown_texts(&mut app);
-                for label in ["General", "Video", "Audio", "Back", "Restore defaults"] {
+                for label in [
+                    "General",
+                    "Customization",
+                    "Video",
+                    "Audio",
+                    "Back",
+                    "Restore defaults",
+                ] {
                     assert!(
                         texts.iter().any(|text| text == label),
                         "{label:?} on {tab:?} touch {touch}"
@@ -2488,6 +2566,7 @@ mod tests {
                 R::ReducedMotion,
             ];
             for (tab, rows) in [
+                (SettingsTab::Customization, &[R::Bat][..]),
                 (SettingsTab::Video, &video[..]),
                 (SettingsTab::Audio, &[R::Volume]),
             ] {
@@ -2513,6 +2592,17 @@ mod tests {
                 desktop_ui_app(1280, 720)
             };
             open_settings(&mut app);
+            press(&mut app, KeyCode::Tab);
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(
+                app.world().resource::<SettingsOverlay>().tab,
+                SettingsTab::Customization
+            );
+            assert_eq!(
+                focused_action(&mut app),
+                UiAction::ShowTab(SettingsTab::Customization)
+            );
+            assert_eq!(shown_rows(&mut app), SettingsTab::Customization.rows());
             press(&mut app, KeyCode::Tab);
             press(&mut app, KeyCode::Enter);
             assert_eq!(
@@ -2558,8 +2648,10 @@ mod tests {
             app.world().resource::<SettingsOverlay>().tab,
             SettingsTab::General
         );
-        press(&mut app, KeyCode::Tab);
-        press(&mut app, KeyCode::Tab);
+        // Past Customization and Video to Audio.
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Tab);
+        }
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Tab);
         assert_eq!(focused_action(&mut app), row_stop(SettingRow::Volume));
@@ -2647,7 +2739,7 @@ mod tests {
         open_settings(&mut app);
         // (tab, [(row, grid row, label column)]).
         type Case = (SettingsTab, &'static [(SettingRow, i16, i16)]);
-        let cases: [Case; 3] = [
+        let cases: [Case; 4] = [
             (
                 SettingsTab::General,
                 &[
@@ -2658,6 +2750,7 @@ mod tests {
                     (R::TouchZones, 2, 3),
                 ],
             ),
+            (SettingsTab::Customization, &[(R::Bat, 1, 1)]),
             (
                 SettingsTab::Video,
                 &[
@@ -2684,13 +2777,14 @@ mod tests {
     #[test]
     fn the_preview_shows_on_the_video_tab_only_where_the_rows_leave_it_room() {
         use crate::presentation::ui::layout_support::{laid_out_app, settle};
-        use SettingsTab::{Audio, General, Video};
+        use SettingsTab::{Audio, Customization, General, Video};
 
         // (width, height, touch, size, tab, shown): only Video holds Theme and Interface size, the
         // two settings the preview shows. A tablet at the Large size has no room beside Video's
         // rows; the smaller tablet and the desktop have room.
         let cases = [
             (1280, 720, false, UiSize::Medium, General, false),
+            (1280, 720, false, UiSize::Medium, Customization, false),
             (1280, 720, false, UiSize::Medium, Video, true),
             (1280, 720, false, UiSize::Medium, Audio, false),
             (1194, 834, true, UiSize::Large, Video, false),
@@ -2761,6 +2855,229 @@ mod tests {
                 (grid - row).abs() <= 1.0,
                 "{width}x{height} {ui_size:?} {tab:?}: rows at {grid}, panel middle at {row}"
             );
+        }
+    }
+
+    // --- Spec 012 T005: the Customization tab (contracts/customization-tab.md) ---
+
+    use super::BatPicture;
+    use crate::platform::persistence::BatMaterial;
+    use crate::presentation::bat::{BatLook, PICTURE_SIZE, bat_picture};
+
+    fn bat(app: &App) -> BatMaterial {
+        app.world().resource::<PlayerSettings>().bat
+    }
+
+    #[test]
+    fn the_bat_row_steps_both_ways_and_restore_defaults_puts_it_back() {
+        assert!(SettingRow::Bat.is_stepper());
+        let mut settings = PlayerSettings::default();
+        assert_eq!(row_text(SettingRow::Bat, &settings, false), "Bat: Wood");
+        for first in [Step::Next, Step::Previous] {
+            let mut step = |step| {
+                apply_step(&mut settings, SettingRow::Bat, step, false);
+                row_text(SettingRow::Bat, &settings, false)
+            };
+            assert_eq!(step(first), "Bat: Aluminum", "{first:?}");
+            assert_eq!(step(first), "Bat: Wood", "{first:?}: two values wrap");
+            assert_eq!(step(first), "Bat: Aluminum", "{first:?}");
+            let mut toggled = settings;
+            apply_toggle(&mut toggled, SettingRow::Bat);
+            assert_eq!(toggled, settings, "a stepper, not a toggle");
+            settings.restore_defaults();
+            assert_eq!(settings, PlayerSettings::default());
+        }
+    }
+
+    #[test]
+    fn the_bat_row_changes_by_key_and_by_its_arrows_and_saves_at_once() {
+        // By its arrows: a click and a tap both send the row's step.
+        for mut app in [desktop_ui_app(1280, 720), touch_ui_app(1280, 720)] {
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+            for (step, expected, name) in [
+                (Step::Next, BatMaterial::Aluminum, "Aluminum"),
+                (Step::Previous, BatMaterial::Wood, "Wood"),
+                (Step::Previous, BatMaterial::Aluminum, "Aluminum"),
+            ] {
+                act(&mut app, UiAction::StepSetting(SettingRow::Bat, step));
+                assert_eq!(bat(&app), expected, "changed (and so saved) at once");
+                assert!(shown_texts(&mut app).iter().any(|text| text == name));
+            }
+            act(&mut app, UiAction::RestoreDefaults);
+            assert_eq!(bat(&app), BatMaterial::Wood);
+        }
+        // By key: the tab, then its row, then Right and Left.
+        let mut app = desktop_ui_app(1280, 720);
+        open_settings(&mut app);
+        press(&mut app, KeyCode::Tab);
+        press(&mut app, KeyCode::Enter);
+        while focused_action(&mut app) != row_stop(SettingRow::Bat) {
+            press(&mut app, KeyCode::Tab);
+        }
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(bat(&app), BatMaterial::Aluminum);
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(bat(&app), BatMaterial::Wood);
+    }
+
+    /// The bat changes in the round in progress, so its row never waits (FR-015).
+    #[test]
+    fn a_bat_changed_while_paused_does_not_say_next_round() {
+        let mut app = desktop_ui_app(1280, 720);
+        pause_a_round_in_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        act(&mut app, UiAction::StepSetting(SettingRow::Bat, Step::Next));
+        assert_eq!(value_shown(&mut app, SettingRow::Bat), "Aluminum");
+        assert_eq!(
+            app.world().resource::<Initialization>().state(),
+            RoundState::Paused
+        );
+    }
+
+    fn picture(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        world
+            .query_filtered::<Entity, With<BatPicture>>()
+            .single(world)
+            .expect("one picture")
+    }
+
+    /// The dots of the picture that is up.
+    fn picture_dots(app: &mut App) -> Vec<u8> {
+        let picture = picture(app);
+        let world = app.world();
+        let node = world.get::<ImageNode>(picture).expect("an image");
+        let images = world.resource::<Assets<Image>>();
+        let image = images.get(&node.image).expect("the picture is drawn");
+        image.data.clone().expect("its dots")
+    }
+
+    /// On the Customization tab, under the rows, in the middle, whole and big enough to see; on
+    /// the others, not at all.
+    fn assert_picture_where_it_belongs(app: &mut App, tab: SettingsTab, context: &str) {
+        use crate::presentation::ui::layout_support::drawn_rect;
+
+        let entity = picture(app);
+        let world = app.world_mut();
+        let on_tab = tab == SettingsTab::Customization;
+        assert_eq!(shown(world, entity), on_tab, "{context}: the picture");
+        if !on_tab {
+            return;
+        }
+        let grid = world
+            .query_filtered::<Entity, With<SettingsGrid>>()
+            .single(world)
+            .unwrap();
+        // The rows' line, as wide as the panel inside its borders.
+        let line = world.get::<ChildOf>(grid).unwrap().parent();
+        let panel = drawn_rect(world, line);
+        let (rows, rect) = (drawn_rect(world, grid), drawn_rect(world, entity));
+        assert!(
+            rect.min.y >= rows.max.y - 0.5,
+            "{context}: {rect:?} is under the rows, {rows:?}"
+        );
+        assert!(
+            (rect.center().x - panel.center().x).abs() <= 1.0,
+            "{context}: {rect:?} in the middle of {panel:?}"
+        );
+        let size = rect.size();
+        assert!(size.x >= 300.0 && size.y >= 34.0, "{context}: {size}");
+        let drawn = PICTURE_SIZE.as_vec2();
+        let stretched = size.x / size.y / (drawn.x / drawn.y);
+        assert!((stretched - 1.0).abs() < 0.04, "{context}: {size}");
+    }
+
+    #[test]
+    fn the_picture_is_the_picked_bat_and_changes_on_the_same_frame_as_the_row() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+
+        let mut app = laid_out_app(1280, 720, false, PlayerSettings::default());
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        let drawn = |bat| {
+            let settings = PlayerSettings {
+                bat,
+                ..PlayerSettings::default()
+            };
+            bat_picture(BatLook::of(&settings)).data.expect("dots")
+        };
+        let (wood, aluminum) = (drawn(BatMaterial::Wood), drawn(BatMaterial::Aluminum));
+        assert!(wood != aluminum);
+        assert!(picture_dots(&mut app) == wood, "up with the tab");
+        let images = app.world().resource::<Assets<Image>>().len();
+        for expected in [&aluminum, &wood, &aluminum] {
+            act(&mut app, UiAction::StepSetting(SettingRow::Bat, Step::Next));
+            assert!(picture_dots(&mut app) == *expected, "on the same frame");
+        }
+        // Drawn over, not one more for each change.
+        assert_eq!(app.world().resource::<Assets<Image>>().len(), images);
+        // Restore defaults on another tab, then back.
+        act(&mut app, UiAction::ShowTab(SettingsTab::Audio));
+        act(&mut app, UiAction::RestoreDefaults);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        assert!(picture_dots(&mut app) == wood, "right when it is back");
+        // A theme changes nothing of it.
+        app.world_mut().resource_mut::<PlayerSettings>().theme = ThemeId::Arcade;
+        settle(&mut app);
+        assert!(picture_dots(&mut app) == wood);
+        let entity = picture(&mut app);
+        let node = app.world().get::<ImageNode>(entity).unwrap();
+        assert_eq!(node.color, Color::WHITE);
+    }
+
+    #[test]
+    fn the_picture_is_drawn_again_only_when_the_bat_changes() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+
+        #[derive(Resource, Default)]
+        struct Redrawn(usize);
+        let mut app = laid_out_app(1280, 720, false, PlayerSettings::default());
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        settle(&mut app);
+        let entity = picture(&mut app);
+        let watched = app.world().get::<ImageNode>(entity).unwrap().image.id();
+        app.init_resource::<Redrawn>().add_systems(
+            Last,
+            move |mut events: MessageReader<AssetEvent<Image>>, mut redrawn: ResMut<Redrawn>| {
+                let is_it = |event: &&AssetEvent<Image>| event.is_modified(watched);
+                redrawn.0 += events.read().filter(is_it).count();
+            },
+        );
+        settle(&mut app);
+        app.world_mut().resource_mut::<Redrawn>().0 = 0;
+        let redrawn = |app: &mut App, action| {
+            act(app, action);
+            settle(app);
+            std::mem::take(&mut app.world_mut().resource_mut::<Redrawn>().0)
+        };
+        let volume = UiAction::StepSetting(SettingRow::Volume, Step::Next);
+        let bat = UiAction::StepSetting(SettingRow::Bat, Step::Next);
+        assert_eq!(redrawn(&mut app, volume), 0, "another setting");
+        assert_eq!(redrawn(&mut app, bat), 1, "the bat");
+        for tab in [SettingsTab::Video, SettingsTab::Customization] {
+            assert_eq!(redrawn(&mut app, UiAction::ShowTab(tab)), 0, "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn the_picture_is_not_a_button_and_not_a_focus_stop() {
+        use crate::presentation::ui::widgets::UiButton;
+
+        for mut app in [desktop_ui_app(1280, 720), touch_ui_app(844, 390)] {
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+            let entity = picture(&mut app);
+            assert!(shown(app.world(), entity));
+            assert!(app.world().get::<UiButton>(entity).is_none());
+            assert!(app.world().get::<Focusable>(entity).is_none());
+            // From the row, the next stop is Back.
+            while focused_action(&mut app) != row_stop(SettingRow::Bat) {
+                press(&mut app, KeyCode::Tab);
+            }
+            press(&mut app, KeyCode::Tab);
+            assert_eq!(focused_action(&mut app), UiAction::CloseSettings);
         }
     }
 }
