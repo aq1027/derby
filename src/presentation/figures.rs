@@ -31,6 +31,7 @@ use crate::game::pitch::Pitch;
 use crate::game::pitching::{Difficulty, Hand, MatchUp, mirror_point};
 use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
 use crate::presentation::animation::flight_scene_position;
+use crate::presentation::bat::{bat_meshes, one_piece};
 use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
@@ -59,9 +60,9 @@ pub const LEG_THICKNESS: f32 = 0.18;
 pub const FOOT_SIZE: Vec3 = Vec3::new(0.16, 0.08, 0.26);
 /// Bat length, knob to end.
 pub const BAT_LENGTH: f32 = 1.0;
-/// Bat handle thickness.
+/// Thickness of the box the round handle is measured by (`bat.rs` draws it inside).
 pub const BAT_HANDLE_THICKNESS: f32 = 0.06;
-/// Bat barrel thickness.
+/// Thickness of the box the round barrel is measured by.
 pub const BAT_BARREL_THICKNESS: f32 = 0.11;
 /// Share of the bat's length that is handle; the rest is barrel.
 pub const BAT_HANDLE_SHARE: f32 = 0.4;
@@ -1780,30 +1781,36 @@ pub fn figure_points(kind: FigureKind, anchor: Transform, pose: &Pose) -> Vec<Ve
     points
 }
 
-/// The eight corners of every block drawn for the posed batter, its bat included (world). Checked
-/// against the spawned figure by `the_batters_part_corners_are_the_drawn_ones`.
+/// The boxes the bat is measured by, as (size, center) from the `Grip` joint: the knob, the handle
+/// and the barrel. The drawn bat is round and inside them (spec 012 research R1).
+#[cfg(test)]
+fn bat_boxes() -> [(Vec3, Vec3); 3] {
+    use crate::presentation::bat::{KNOB_DEPTH, KNOB_RADIUS};
+    let handle = BAT_LENGTH * BAT_HANDLE_SHARE;
+    let along = |thickness: f32, from: f32, to: f32| {
+        let size = Vec3::new(thickness, thickness, to - from);
+        (size, Vec3::Z * (from + to) * 0.5)
+    };
+    [
+        along(KNOB_RADIUS * 2.0, -KNOB_DEPTH, 0.0),
+        along(BAT_HANDLE_THICKNESS, 0.0, handle),
+        along(BAT_BARREL_THICKNESS, handle, BAT_LENGTH),
+    ]
+}
+
+/// The eight corners of every block drawn for the posed batter, and of the boxes round its bat
+/// (world). Checked against the spawned figure by `the_batters_part_corners_are_the_drawn_ones`.
 #[cfg(test)]
 pub(crate) fn batter_part_corners(pose: &Pose) -> Vec<[Vec3; 8]> {
     let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
-    let handle = BAT_LENGTH * BAT_HANDLE_SHARE;
-    let bat = |thickness: f32, length: f32| Vec3::new(thickness, thickness, length);
     let cap = HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03);
     let mut parts = vec![
         (Joint::Pelvis, PELVIS_BLOCK_SIZE, Vec3::ZERO),
         (Joint::Spine, TORSO_SIZE, Vec3::Y * TORSO_SIZE.y * 0.5),
         (Joint::Neck, Vec3::splat(HEAD_SIZE), HEAD_CENTER),
         (Joint::Neck, CAP_SIZE, cap),
-        (
-            Joint::Grip,
-            bat(BAT_HANDLE_THICKNESS, handle),
-            Vec3::Z * handle * 0.5,
-        ),
-        (
-            Joint::Grip,
-            bat(BAT_BARREL_THICKNESS, BAT_LENGTH - handle),
-            Vec3::Z * (handle + BAT_LENGTH) * 0.5,
-        ),
     ];
+    parts.extend(bat_boxes().map(|(size, at)| (Joint::Grip, size, at)));
     let limb = |thickness: f32, length: f32| {
         let size = Vec3::new(thickness, length, thickness);
         (size, Vec3::NEG_Y * length * 0.5)
@@ -2162,13 +2169,13 @@ struct PartMeshes {
     thigh: Handle<Mesh>,
     shin: Handle<Mesh>,
     foot: Handle<Mesh>,
-    bat_handle: Handle<Mesh>,
-    bat_barrel: Handle<Mesh>,
+    bat_grip: Handle<Mesh>,
+    bat_body: Handle<Mesh>,
 }
 
 impl PartMeshes {
     fn new(meshes: &mut Assets<Mesh>) -> Self {
-        let handle_length = BAT_LENGTH * BAT_HANDLE_SHARE;
+        let [bat_grip, bat_body] = bat_meshes(&one_piece()).map(|mesh| meshes.add(mesh));
         Self {
             head: meshes.add(Cuboid::from_length(HEAD_SIZE)),
             cap: meshes.add(Cuboid::from_size(CAP_SIZE)),
@@ -2182,16 +2189,8 @@ impl PartMeshes {
             thigh: meshes.add(Cuboid::new(LEG_THICKNESS, THIGH_LENGTH, LEG_THICKNESS)),
             shin: meshes.add(Cuboid::new(LEG_THICKNESS, SHIN_LENGTH, LEG_THICKNESS)),
             foot: meshes.add(Cuboid::from_size(FOOT_SIZE)),
-            bat_handle: meshes.add(Cuboid::new(
-                BAT_HANDLE_THICKNESS,
-                BAT_HANDLE_THICKNESS,
-                handle_length,
-            )),
-            bat_barrel: meshes.add(Cuboid::new(
-                BAT_BARREL_THICKNESS,
-                BAT_BARREL_THICKNESS,
-                BAT_LENGTH - handle_length,
-            )),
+            bat_grip,
+            bat_body,
         }
     }
 }
@@ -2340,19 +2339,9 @@ fn spawn_figure(
         );
     }
     if kind.holds_bat() {
-        let handle_length = BAT_LENGTH * BAT_HANDLE_SHARE;
-        part(
-            Joint::Grip,
-            &parts.bat_handle,
-            &shared.wood,
-            Vec3::Z * handle_length * 0.5,
-        );
-        part(
-            Joint::Grip,
-            &parts.bat_barrel,
-            &shared.wood,
-            Vec3::Z * (handle_length + BAT_LENGTH) * 0.5,
-        );
+        // Both are drawn from the bottom hand's end of the bat (contracts/bat-look.md).
+        part(Joint::Grip, &parts.bat_grip, &shared.wood, Vec3::ZERO);
+        part(Joint::Grip, &parts.bat_body, &shared.wood, Vec3::ZERO);
     }
 }
 
@@ -2861,6 +2850,7 @@ mod tests {
         let mut app = app_with_figures();
         let world = app.world_mut();
         let mut drawn = Vec::new();
+        let mut bat = Vec::new();
         let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
         let meshes = world.resource::<Assets<Mesh>>();
         let pose = world.resource::<FigurePoses>().get(FigureKind::Batter).pose;
@@ -2874,19 +2864,49 @@ mod tests {
             }
             let vertices = meshes.get(&mesh.0).unwrap();
             let vertices = vertices.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let vertices: Vec<Vec3> = vertices
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|&vertex| at.transform_point(vertex.into()))
+                .collect();
+            if joint.joint == Joint::Grip {
+                bat.push(vertices);
+                continue;
+            }
+            let place = joints[joint.joint.index()];
             drawn.push(
                 vertices
-                    .as_float3()
-                    .unwrap()
                     .iter()
-                    .map(|&vertex| at.transform_point(vertex.into()))
-                    .map(|vertex| joints[joint.joint.index()].transform_point(vertex))
+                    .map(|&vertex| place.transform_point(vertex))
                     .collect::<Vec<Vec3>>(),
             );
         }
+        // The bat is round, so it is measured by the boxes it is inside (spec 012 T003).
+        assert_eq!(bat.len(), 2, "the grip part and the body");
+        for &point in bat.iter().flatten() {
+            let inside = bat_boxes().iter().any(|&(size, at)| {
+                let limit = size * 0.5 + Vec3::splat(1e-6);
+                (point - at).abs().cmple(limit).all()
+            });
+            assert!(inside, "outside the bat's boxes: {point}");
+        }
+        let across = |points: &[Vec3]| points.iter().map(|p| p.xy().length()).fold(0.0, f32::max);
+        assert!(
+            bat.iter()
+                .all(|part| part.len() > 24 && across(part) > 0.02)
+        );
         let corners = batter_part_corners(&pose);
-        assert_eq!(corners.len(), drawn.len());
-        for part in &corners {
+        assert_eq!(corners.len(), drawn.len() + bat_boxes().len());
+        let grip = joints[Joint::Grip.index()];
+        let is_bat = |part: &[Vec3; 8]| {
+            let middle = part.iter().sum::<Vec3>() / 8.0;
+            bat_boxes()
+                .iter()
+                .any(|&(_, at)| grip.transform_point(at).distance(middle) < EPSILON)
+        };
+        assert_eq!(corners.iter().filter(|part| is_bat(part)).count(), 3);
+        for part in corners.iter().filter(|part| !is_bat(part)) {
             let same = |vertices: &Vec<Vec3>| {
                 let near = |a: &Vec3, b: &Vec3| a.distance(*b) < EPSILON;
                 vertices.iter().all(|v| part.iter().any(|c| near(v, c)))
@@ -4654,20 +4674,23 @@ mod tests {
         }
     }
 
-    /// Every part is a box centered on its joint's line, so a reflected figure is drawn by the same
-    /// meshes: nothing new to get ready (research R2).
+    /// Every part is a box centered on its joint's line, or the round bat, so a reflected figure is
+    /// drawn by the same meshes: nothing new to get ready (research R2; spec 012 T003).
     #[test]
-    fn every_figure_part_is_a_box_its_own_mirror() {
+    fn every_figure_part_is_its_own_mirror() {
         let mut app = app_with_figures();
         let world = app.world_mut();
         let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
         let meshes = world.resource::<Assets<Mesh>>();
         let mut counted = 0;
+        let mut round = 0;
         for (mesh, at, parent) in parts.iter(world) {
-            if world.get::<FigureJoint>(parent.parent()).is_none() {
+            let Some(joint) = world.get::<FigureJoint>(parent.parent()) else {
                 continue;
-            }
+            };
+            let is_bat = joint.joint == Joint::Grip;
             counted += 1;
+            round += usize::from(is_bat);
             assert_eq!(at.translation.x, 0.0, "on the joint's line: {at:?}");
             assert_eq!(at.rotation, Quat::IDENTITY);
             let mesh = meshes.get(&mesh.0).unwrap();
@@ -4676,14 +4699,14 @@ mod tests {
                 .unwrap()
                 .as_float3()
                 .unwrap();
-            assert_eq!(positions.len(), 24, "a box's 24 vertices");
+            assert_eq!(positions.len() == 24, !is_bat, "a box's 24 vertices");
             let half = positions
                 .iter()
                 .fold(Vec3::ZERO, |most, &p| most.max(Vec3::from(p).abs()));
             for &position in positions {
                 let position = Vec3::from(position);
                 assert!(
-                    near(position.abs(), half, 1e-6),
+                    is_bat || near(position.abs(), half, 1e-6),
                     "a box's corner: {position}"
                 );
                 let mirror = mirror_point(position);
@@ -4695,6 +4718,7 @@ mod tests {
             }
         }
         assert!(counted >= 3 * 16, "{counted} parts");
+        assert_eq!(round, 2, "only the bat is round, in its two parts");
     }
 
     // --- Spec 011 T016: the left-handed pitcher (contracts/mirror-figures.md) ---
