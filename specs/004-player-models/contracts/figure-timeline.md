@@ -5,6 +5,10 @@ When each figure moves, relative to the rules' steps (120 Hz). Implemented in
 a pure function of rule steps, so it freezes when the game is paused or suspended and resumes where it stopped
 (FR-013).
 
+> **Changed by spec 011**: the batter and the pitcher can each be left-handed. Every step below is the same for both hands: a
+> left-hander is posed as the right-hander, then reflected across the pitch line, so a left-handed pitcher throws with the left
+> hand. The catcher is never reflected and reaches for the ball where it really is. See [mirror-figures.md](../../011-handedness/contracts/mirror-figures.md).
+
 ## Pre-pitch pause and windup (FR-003 to FR-006)
 
 `READY_DWELL_STEPS` = 150 (was 90). `p` = steps since the pre-pitch pause began.

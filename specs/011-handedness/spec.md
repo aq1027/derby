@@ -4,7 +4,10 @@
 
 **Created**: 2026-12-18
 
-**Status**: Draft
+**Status**: Complete (2026-12-20; all tasks done, release gates pass (wasm +5,980 bytes, within budget; opening time the same as
+v0.4.0), and the owner played and accepted User Stories 1 to 4 on the PC, recorded in `tests/browser-smoke.md`. Chrome, Edge and
+Firefox were checked by a script and Safari by Claude on an emulated iPhone, as the owner chose. Exception accepted by the owner:
+the frame rate was not measured on a real phone, only in headless Chrome on the PC, where the game keeps up with every frame.)
 
 **Input**: User description: "Player picks a left- or right-handed hitter, and a left- or right-handed pitcher." (owner, 2026-12-16,
 in the wishlist after v0.3.0) and "let's do handedness as spec 011" (owner, 2026-12-18).

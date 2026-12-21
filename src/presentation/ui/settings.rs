@@ -15,6 +15,9 @@ use super::roles::{
 use super::screens::{action_row, menu_frame};
 use super::widgets::{self, SettingValue, UiButton};
 use super::{SettingsOverlay, UiScreen};
+use crate::app::{Initialization, PresentationSnapshot};
+use crate::game::pitching::MatchUp;
+use crate::game::state::RoundState;
 use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
 use crate::presentation::theme::{ButtonKind, TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
@@ -245,6 +248,28 @@ pub fn row_value(
         SettingRow::TimingMeter => on_off(settings.timing_meter).to_owned(),
         SettingRow::TouchZones => settings.touch_zones.display_name().to_owned(),
         SettingRow::Difficulty => settings.difficulty.name().to_owned(),
+    }
+}
+
+/// The value a row's control shows in the panel: [`row_value`], and for a hand unlike the paused
+/// round's, when it applies. `paused_round` is the paused round's match-up, or `None` outside one
+/// (spec 011 contracts/settings-rows.md `The round's match-up`).
+pub fn panel_value(
+    row: SettingRow,
+    settings: &PlayerSettings,
+    system_reduced_motion: bool,
+    paused_round: Option<MatchUp>,
+) -> String {
+    let value = row_value(row, settings, system_reduced_motion);
+    let waits = paused_round.is_some_and(|round| match row {
+        SettingRow::Batter => settings.batter_hand != round.batter,
+        SettingRow::Pitcher => settings.pitcher_hand != round.pitcher,
+        _ => false,
+    });
+    if waits {
+        format!("{value}, next round")
+    } else {
+        value
     }
 }
 
@@ -564,6 +589,8 @@ pub fn update_settings_panel(
     system_motion: Option<Res<SystemMotionPreference>>,
     mode: Option<Res<InputMode>>,
     overlay: Option<Res<SettingsOverlay>>,
+    initialization: Option<Res<Initialization>>,
+    snapshot: Option<Res<PresentationSnapshot>>,
     mut values: Query<(&SettingValue, &mut Text)>,
     mut segments: Query<(&VolumeSegment, &mut SurfaceRole)>,
     mut cells: Query<(&SettingCell, &mut Node)>,
@@ -595,8 +622,12 @@ pub fn update_settings_panel(
         }
     }
     let system_reduced_motion = system_motion.is_some_and(|pref| pref.prefers_reduced_motion);
+    let paused_round = initialization
+        .is_some_and(|initialization| initialization.state() == RoundState::Paused)
+        .then(|| snapshot.map(|snapshot| snapshot.match_up))
+        .flatten();
     for (value, mut text) in &mut values {
-        let shown = row_value(value.0, &settings, system_reduced_motion);
+        let shown = panel_value(value.0, &settings, system_reduced_motion, paused_round);
         if text.0 != shown {
             text.0 = shown;
         }
@@ -909,7 +940,7 @@ pub fn apply_compact_settings_frame(
 mod tests {
     use bevy::prelude::*;
 
-    use super::{SettingRow, Step, apply_step, apply_toggle, row_text, row_value};
+    use super::{SettingRow, Step, apply_step, apply_toggle, panel_value, row_text, row_value};
     use crate::app::{AssetsReady, Initialization, PresentationSnapshot, RuleClock, build_app};
     use crate::game::state::RoundState;
     use crate::game::{PauseRequested, StartRound};
@@ -1860,7 +1891,7 @@ mod tests {
 
     // --- Spec 011 T012: the Batter row ---
 
-    use crate::game::pitching::Hand;
+    use crate::game::pitching::{Hand, MatchUp};
 
     #[test]
     fn the_batter_row_steps_both_ways_and_restore_defaults_puts_it_back() {
@@ -1993,6 +2024,181 @@ mod tests {
             app.world().resource::<PlayerSettings>().pitcher_hand,
             Hand::Right
         );
+    }
+
+    // --- Spec 011 T025: a hand changed mid-round waits for the next round ---
+
+    /// The text a row's control shows.
+    fn value_shown(app: &mut App, row: SettingRow) -> String {
+        let world = app.world_mut();
+        world
+            .query::<(&SettingValue, &Text)>()
+            .iter(world)
+            .find(|(value, _)| value.0 == row)
+            .map(|(_, text)| text.0.clone())
+            .expect("the row's value")
+    }
+
+    /// Starts a round with the settings' hands, pauses it and opens Settings.
+    fn pause_a_round_in_settings(app: &mut App) {
+        app.world_mut().write_message(StartRound);
+        app.update();
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Initialization>().state(),
+            RoundState::Paused
+        );
+        open_settings(app);
+    }
+
+    #[test]
+    fn only_a_hand_unlike_the_paused_rounds_reads_next_round() {
+        for batter in Hand::ALL {
+            for pitcher in Hand::ALL {
+                for round_batter in Hand::ALL {
+                    for round_pitcher in Hand::ALL {
+                        let settings = PlayerSettings {
+                            batter_hand: batter,
+                            pitcher_hand: pitcher,
+                            ..PlayerSettings::default()
+                        };
+                        let round = Some(MatchUp {
+                            batter: round_batter,
+                            pitcher: round_pitcher,
+                        });
+                        for (row, hand, rounds) in [
+                            (SettingRow::Batter, batter, round_batter),
+                            (SettingRow::Pitcher, pitcher, round_pitcher),
+                        ] {
+                            let plain = hand.name().to_owned();
+                            let expected = if hand == rounds {
+                                plain.clone()
+                            } else {
+                                format!("{plain}, next round")
+                            };
+                            assert_eq!(panel_value(row, &settings, false, round), expected);
+                            assert_eq!(panel_value(row, &settings, false, None), plain);
+                        }
+                        for row in SettingRow::ALL {
+                            if !matches!(row, SettingRow::Batter | SettingRow::Pitcher) {
+                                assert_eq!(
+                                    panel_value(row, &settings, false, round),
+                                    row_value(row, &settings, false),
+                                    "{row:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_changed_while_paused_says_next_round_until_it_is_put_back_or_the_next_round_starts() {
+        let mut app = desktop_ui_app(1280, 720);
+        let step = |app: &mut App, row| {
+            act(app, UiAction::StepSetting(row, Step::Next));
+        };
+        let hands = |app: &mut App| {
+            [SettingRow::Batter, SettingRow::Pitcher].map(|row| value_shown(app, row))
+        };
+        // On the title a change is already the next round's.
+        open_settings(&mut app);
+        step(&mut app, SettingRow::Pitcher);
+        assert_eq!(hands(&mut app), ["Right", "Left"], "the title");
+        act(&mut app, UiAction::CloseSettings);
+
+        pause_a_round_in_settings(&mut app);
+        assert_eq!(hands(&mut app), ["Right", "Left"], "as the round's");
+        step(&mut app, SettingRow::Batter);
+        assert_eq!(hands(&mut app), ["Left, next round", "Left"]);
+        step(&mut app, SettingRow::Pitcher);
+        assert_eq!(hands(&mut app), ["Left, next round", "Right, next round"]);
+        step(&mut app, SettingRow::Batter);
+        assert_eq!(hands(&mut app), ["Right", "Right, next round"], "put back");
+
+        // Restarting is the next round.
+        act(&mut app, UiAction::CloseSettings);
+        act(&mut app, UiAction::Restart);
+        app.world_mut().write_message(PauseRequested);
+        app.update();
+        open_settings(&mut app);
+        assert_eq!(hands(&mut app), ["Right", "Right"], "the next round");
+    }
+
+    #[test]
+    fn next_round_fits_between_its_arrows_on_every_screen_theme_and_size() {
+        use crate::presentation::ui::UiScreen;
+        use crate::presentation::ui::layout_support::{
+            FIT_LIST, assert_menu_fits, drawn_rect, laid_out_app, settle,
+        };
+        use bevy::text::TextLayoutInfo;
+
+        for (width, height, touch) in FIT_LIST {
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    // Both rounds, so both words are measured.
+                    for hand in Hand::ALL {
+                        let settings = PlayerSettings {
+                            theme,
+                            ui_size,
+                            batter_hand: hand,
+                            pitcher_hand: hand,
+                            ..PlayerSettings::default()
+                        };
+                        let mut app = laid_out_app(width, height, touch, settings);
+                        pause_a_round_in_settings(&mut app);
+                        for row in [SettingRow::Batter, SettingRow::Pitcher] {
+                            act(&mut app, UiAction::StepSetting(row, Step::Next));
+                        }
+                        settle(&mut app);
+                        let context = format!("{width}x{height} {theme:?} {ui_size:?} {hand:?}");
+                        assert_menu_fits(&mut app, UiScreen::Settings, &context);
+                        for row in [SettingRow::Batter, SettingRow::Pitcher] {
+                            assert!(
+                                value_shown(&mut app, row).ends_with(", next round"),
+                                "{context}"
+                            );
+                            let world = app.world_mut();
+                            let value = world
+                                .query::<(Entity, &SettingValue)>()
+                                .iter(world)
+                                .find(|(_, value)| value.0 == row)
+                                .map(|(entity, _)| entity)
+                                .expect("the row's value");
+                            let world = app.world();
+                            let text = drawn_rect(world, value);
+                            // The letters, not the layout's width: a small phone wraps the value,
+                            // and its width then counts the space the line broke at.
+                            let laid_out = world.get::<TextLayoutInfo>(value).unwrap();
+                            assert!(!laid_out.glyphs.is_empty(), "{context}");
+                            for glyph in &laid_out.glyphs {
+                                let half = glyph.atlas_info.rect.width() / 2.0;
+                                assert!(
+                                    glyph.position.x - half >= -0.5
+                                        && glyph.position.x + half <= text.width() + 0.5,
+                                    "{context}: a letter at {} in {text:?}",
+                                    glyph.position
+                                );
+                            }
+                            assert!(
+                                laid_out.size.y <= text.height() + 0.5,
+                                "{context}: {} in {text:?}",
+                                laid_out.size
+                            );
+                            // The row is no taller than its arrows, so nothing moves as it changes.
+                            let stepper = world.get::<ChildOf>(value).unwrap().parent();
+                            let arrow = world.get::<Children>(stepper).unwrap()[0];
+                            let [row, arrow] =
+                                [stepper, arrow].map(|part| drawn_rect(world, part).height());
+                            assert!(row <= arrow + 0.5, "{context}: {row} tall, arrow {arrow}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

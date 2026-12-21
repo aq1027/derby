@@ -6,6 +6,10 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 
 ## The setting
 
+> **Changed by spec 011**: settings version 8 went to the batter's and pitcher's hands, so `hit_view` takes version 9 when this is
+> built: versions 1 to 8 then read as `follow`. Settings is also in tabs now, with Camera in Video and Ball flight in General, so
+> the row can no longer sit between them and a tab has to be picked for it. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md).
+
 - Row "After a hit": `Follow camera` or `Side view`, between Camera and Ball flight. It steps both ways and wraps, by keyboard, mouse and touch.
 - Follow camera by default and after Restore defaults.
 - It can be changed while the side view is used for everything. It then shows its value and does nothing until the plate view is back.
@@ -19,6 +23,9 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 | Version 0 or above 8, or not readable | All defaults |
 
 ## The view, with Side view chosen and the plate view used
+
+> **Changed by spec 011**: for a left-handed batter the side view is seen from the mirror of its spot, on the third-base side, so it
+> still faces the batter's front. See [mirror-figures.md](../../011-handedness/contracts/mirror-figures.md).
 
 | Moment | Shown |
 |--------|-------|
@@ -41,6 +48,10 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 - After the last swing the hit is shown the same way, then the results.
 
 ## Settings on a short screen
+
+> **Changed by spec 011**: the two columns now hold only the shown tab's rows: three and two for General with touch and for Video,
+> one for Audio. Focus goes through the three tabs first, then the rows as below. The fit is checked on nine screens, not four.
+> See [settings-rows.md](../../011-handedness/contracts/settings-rows.md).
 
 Under 540 high:
 - The heading is at the left of the top line, with Back and Restore defaults at its right.
