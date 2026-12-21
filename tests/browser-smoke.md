@@ -1237,3 +1237,17 @@ Recorded 2026-12-20. Asked to accept the frame rate on a real phone as an except
 
 Chosen by the owner earlier, not exceptions: Chrome, Edge and Firefox were checked by a script on the owner's PC, and Safari by
 Claude on an emulated iPhone in WebKit (T029).
+
+## Release v0.5.0 (spec 011) - checks passed, run by Claude
+
+Recorded 2026-12-20 on `011-handedness` at `5ebe3fb` plus the version change to 0.5.0. No real phone was used.
+
+- [x] The CI checks and the rest of the release gates: T030 above, on the same code.
+- [x] The release build at 0.5.0: `.wasm` 9,443,682 bytes (the version string adds 389), 6,369 more than v0.4.0, within spec
+      011's 188,746. Playwright on desktop: 17 passed, 1 skipped (the touch round), no retries.
+- [x] Updating from v0.4.0 (desktop Chromium, both builds stamped as the deploy stamps them, on one local address): the first
+      visit loads v0.5.0 and replaces v0.4.0's offline copy. The settings v0.4.0 wrote (Arcade, Hard, 40% volume, small
+      interface, no camera shake, no timing meter, low camera, Turbo, Right loads) and the Hard best are kept, and both hands
+      start at Right (settings version 8). The title screen then loads with the server stopped. No console errors.
+- Not checked, known before release: the frame rate on a real phone (T031's accepted exception), and the iPhone freeze from
+  spec 010 (T013 and T020), which only the published site can settle.
