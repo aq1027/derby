@@ -1459,3 +1459,20 @@ Recorded 2026-12-21.
   objected, and did not object. On the PC the game keeps up with every frame headless Chrome gives it, the same as v0.5.0 (T030).
 
 The owner's playtest answers were one for all steps each time, without browser, window size or input.
+
+## Release v0.6.0 (spec 012) - checks passed, run by Claude
+
+Recorded 2026-12-21 on `012-wood-aluminum-bats` at `3e7c266` plus the version change to 0.6.0. No real phone was used.
+
+- [x] The CI checks on this version: format, lints (`-D warnings`), the wasm check, and `cargo test`: 681 and 25 passed, 1 ignored.
+      The rest of the release gates: T030 above, on the same code.
+- [x] The release build at 0.6.0: `.wasm` 9,458,659 bytes and the sounds 122,066, together 27,855 more than v0.5.0, within spec 012's
+      188,873. Playwright on desktop: 22 passed, 1 skipped (the touch round), no retries. With a red two-piece bat the longest frames
+      were 50 and 67 ms for the first and second pitch, and 50 for each swing.
+- [x] Updating from v0.5.0 (desktop Chromium, both builds stamped as the deploy stamps them, on one local address): the first
+      visit loads v0.6.0 and replaces v0.5.0's offline copy. The settings v0.5.0 wrote (Arcade, Hard, 40% volume, small
+      interface, no camera shake, no timing meter, low camera, Turbo, both hands Left, Right loads) and the Starter and Hard bests are
+      kept, and the bat starts as natural wood (settings version 9). The title screen then loads with the server stopped. No
+      console errors.
+- Not checked, known before release: the frame rate on a real phone and the ten hits without looking (T031's exceptions), and the
+  iPhone freeze from spec 010 (T013 and T020), which only the published site can settle.
