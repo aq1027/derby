@@ -123,6 +123,9 @@ Nothing below is started apart from T021 and T023, which shipped with T010. Pick
 > [settings-rows.md](../011-handedness/contracts/settings-rows.md) and
 > [mirror-figures.md](../011-handedness/contracts/mirror-figures.md).
 
+> **Changed by spec 012**: version 9 went to the bat, so T024 now adds `hit_view` as **version 10**, reads versions 1 to 9, and tests
+> versions 0 and 11 as the unreadable ones. See [customization-tab.md](../012-wood-aluminum-bats/contracts/customization-tab.md).
+
 **Goal**: A Settings choice that shows hits from the side and pitches from behind the plate, on a Settings panel that fits every
 phone.
 

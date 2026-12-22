@@ -18,7 +18,7 @@ use super::{SettingsOverlay, UiScreen};
 use crate::app::{Initialization, PresentationSnapshot};
 use crate::game::pitching::MatchUp;
 use crate::game::state::RoundState;
-use crate::platform::persistence::{PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{BatMaterial, PlayerSettings, SystemMotionPreference};
 use crate::presentation::bat::{BatLook, PICTURE_SIZE, bat_picture};
 use crate::presentation::theme::{ButtonKind, TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
@@ -47,6 +47,10 @@ pub enum SettingRow {
     Pitcher,
     /// What the bat is made of, at once, in a round too (spec 012).
     Bat,
+    /// The picked material's color; each material keeps its own (spec 012).
+    BatColor,
+    /// How an aluminum bat is built; shown only while the bat is aluminum (spec 012).
+    BatShape,
     CameraShake,
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
@@ -59,13 +63,15 @@ pub enum SettingRow {
 impl SettingRow {
     /// The panel's rows, tab by tab (General, Customization, Video, Audio), each tab's in its focus order
     /// (spec 011 contracts/settings-rows.md `The tabs`).
-    pub const ALL: [SettingRow; 12] = [
+    pub const ALL: [SettingRow; 14] = [
         SettingRow::Batter,
         SettingRow::Pitcher,
         SettingRow::BallFlight,
         SettingRow::TimingMeter,
         SettingRow::TouchZones,
         SettingRow::Bat,
+        SettingRow::BatColor,
+        SettingRow::BatShape,
         SettingRow::Theme,
         SettingRow::InterfaceSize,
         SettingRow::Camera,
@@ -77,6 +83,12 @@ impl SettingRow {
     /// Rows shown only while touch UI shows (`Display::None` and no focus stop otherwise).
     pub fn touch_only(self) -> bool {
         self == SettingRow::TouchZones
+    }
+
+    /// Rows shown only while the bat is aluminum. Their place is kept, empty, for wood, so that
+    /// changing Bat moves nothing (spec 012 contracts/customization-tab.md `The tab`).
+    pub fn aluminum_only(self) -> bool {
+        self == SettingRow::BatShape
     }
 
     /// Steppers take Left/Right; toggles flip on activate.
@@ -115,7 +127,8 @@ impl SettingsTab {
         }
     }
 
-    /// The tab's rows, in order (Touch zones shows only while touch UI shows).
+    /// The tab's rows, in order (Touch zones shows only while touch UI shows, Bat shape only for
+    /// aluminum).
     pub fn rows(self) -> &'static [SettingRow] {
         match self {
             SettingsTab::General => &[
@@ -125,7 +138,9 @@ impl SettingsTab {
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
             ],
-            SettingsTab::Customization => &[SettingRow::Bat],
+            SettingsTab::Customization => {
+                &[SettingRow::Bat, SettingRow::BatColor, SettingRow::BatShape]
+            }
             SettingsTab::Video => &[
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
@@ -137,12 +152,18 @@ impl SettingsTab {
         }
     }
 
-    /// The tab's rows that show: all of them but Touch zones without touch UI.
-    pub fn shown_rows(self, touch_ui: bool) -> impl Iterator<Item = SettingRow> {
+    /// The tab's rows that have a place: all of them but Touch zones without touch UI.
+    fn placed_rows(self, touch_ui: bool) -> impl Iterator<Item = SettingRow> {
         self.rows()
             .iter()
             .copied()
             .filter(move |row| touch_ui || !row.touch_only())
+    }
+
+    /// The rows that show: those with a place, but Bat shape for a wood bat, whose place is empty.
+    pub fn shown_rows(self, touch_ui: bool, bat: BatMaterial) -> impl Iterator<Item = SettingRow> {
+        self.placed_rows(touch_ui)
+            .filter(move |row| bat == BatMaterial::Aluminum || !row.aluminum_only())
     }
 }
 
@@ -181,6 +202,15 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         SettingRow::Batter => settings.batter_hand = settings.batter_hand.stepped(direction),
         SettingRow::Pitcher => settings.pitcher_hand = settings.pitcher_hand.stepped(direction),
         SettingRow::Bat => settings.bat = settings.bat.stepped(direction),
+        SettingRow::BatColor => match settings.bat {
+            BatMaterial::Wood => settings.wood_color = settings.wood_color.stepped(direction),
+            BatMaterial::Aluminum => {
+                settings.aluminum_color = settings.aluminum_color.stepped(direction);
+            }
+        },
+        SettingRow::BatShape => {
+            settings.aluminum_shape = settings.aluminum_shape.stepped(direction);
+        }
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -201,6 +231,8 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::Batter
         | SettingRow::Pitcher
         | SettingRow::Bat
+        | SettingRow::BatColor
+        | SettingRow::BatShape
         | SettingRow::TouchZones
         | SettingRow::Difficulty => {}
     }
@@ -218,6 +250,8 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::Batter => "Batter",
         SettingRow::Pitcher => "Pitcher",
         SettingRow::Bat => "Bat",
+        SettingRow::BatColor => "Bat color",
+        SettingRow::BatShape => "Bat shape",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
@@ -254,6 +288,11 @@ pub fn row_value(
         SettingRow::Batter => settings.batter_hand.name().to_owned(),
         SettingRow::Pitcher => settings.pitcher_hand.name().to_owned(),
         SettingRow::Bat => settings.bat.display_name().to_owned(),
+        SettingRow::BatColor => match settings.bat {
+            BatMaterial::Wood => settings.wood_color.display_name().to_owned(),
+            BatMaterial::Aluminum => settings.aluminum_color.display_name().to_owned(),
+        },
+        SettingRow::BatShape => settings.aluminum_shape.display_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -400,7 +439,7 @@ fn setting_row(grid: &mut ChildSpawnerCommands, row: SettingRow) {
     // Rows start as the first tab shows them without touch UI; `update_settings_panel` keeps them
     // in step with the tab shown and touch UI.
     let hidden = !SettingsTab::default()
-        .shown_rows(false)
+        .placed_rows(false)
         .any(|shown| shown == row);
     let display = if hidden {
         Display::None
@@ -618,7 +657,8 @@ fn shown_tab(overlay: Option<&SettingsOverlay>) -> SettingsTab {
 }
 
 /// Shows the current value in every row, lights the volume bar, shows the shown tab's rows (the
-/// touch-only ones only while touch UI shows), and fills the shown tab's button.
+/// touch-only ones only while touch UI shows, the aluminum-only ones as an empty place for wood),
+/// and fills the shown tab's button.
 #[allow(clippy::too_many_arguments)]
 pub fn update_settings_panel(
     settings: Res<PlayerSettings>,
@@ -629,13 +669,13 @@ pub fn update_settings_panel(
     snapshot: Option<Res<PresentationSnapshot>>,
     mut values: Query<(&SettingValue, &mut Text)>,
     mut segments: Query<(&VolumeSegment, &mut SurfaceRole)>,
-    mut cells: Query<(&SettingCell, &mut Node)>,
+    mut cells: Query<(&SettingCell, &mut Node, &mut Visibility)>,
     mut buttons: Query<(&UiButton, &mut ButtonRole)>,
 ) {
     let touch_ui = mode.is_some_and(|mode| mode.touch_controls());
     let tab = shown_tab(overlay.as_deref());
-    for (cell, mut node) in &mut cells {
-        let display = if tab.shown_rows(touch_ui).any(|row| row == cell.row) {
+    for (cell, mut node, mut visibility) in &mut cells {
+        let display = if tab.placed_rows(touch_ui).any(|row| row == cell.row) {
             Display::DEFAULT
         } else {
             Display::None
@@ -643,6 +683,14 @@ pub fn update_settings_panel(
         if node.display != display {
             node.display = display;
         }
+        let shown = tab
+            .shown_rows(touch_ui, settings.bat)
+            .any(|row| row == cell.row);
+        visibility.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
     for (button, mut role) in &mut buttons {
         let UiAction::ShowTab(each) = button.action else {
@@ -684,7 +732,7 @@ pub fn update_settings_panel(
 type GridQuery<'w, 's> =
     Query<'w, 's, &'static mut Node, (With<SettingsGrid>, Without<SettingCell>)>;
 
-/// Where a cell sits: auto-placed normally; compact, the first half of the shown tab's rows,
+/// Where a cell sits: auto-placed normally; compact, the first half of the shown tab's places,
 /// rounded up, fill the left label | control pair top to bottom and the rest the right pair, so
 /// the left column is read first (contracts/touch-ui.md `Compact layout`, spec 011 `The tabs`).
 fn cell_placement(
@@ -694,13 +742,13 @@ fn cell_placement(
     touch_ui: bool,
 ) -> (GridPlacement, GridPlacement) {
     let Some(index) = tab
-        .shown_rows(touch_ui)
+        .placed_rows(touch_ui)
         .position(|row| row == cell.row)
         .filter(|_| compact)
     else {
         return (GridPlacement::DEFAULT, GridPlacement::DEFAULT);
     };
-    let per_column = tab.shown_rows(touch_ui).count().div_ceil(2);
+    let per_column = tab.placed_rows(touch_ui).count().div_ceil(2);
     let (line, first_column) = if index < per_column {
         (index, 1)
     } else {
@@ -1286,6 +1334,8 @@ mod tests {
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
                 SettingRow::Bat,
+                SettingRow::BatColor,
+                SettingRow::BatShape,
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
                 SettingRow::Camera,
@@ -2432,7 +2482,10 @@ mod tests {
                 R::TouchZones
             ]
         );
-        assert_eq!(SettingsTab::Customization.rows(), [R::Bat]);
+        assert_eq!(
+            SettingsTab::Customization.rows(),
+            [R::Bat, R::BatColor, R::BatShape]
+        );
         assert_eq!(
             SettingsTab::Video.rows(),
             [
@@ -2469,6 +2522,8 @@ mod tests {
                     .iter()
                     .copied()
                     .filter(|row| touch || !row.touch_only())
+                    // The default bat is wood (spec 012).
+                    .filter(|row| !row.aluminum_only())
                     .collect();
                 assert_eq!(shown_rows(&mut app), expected, "{tab:?} touch {touch}");
                 let texts = shown_texts(&mut app);
@@ -2566,7 +2621,7 @@ mod tests {
                 R::ReducedMotion,
             ];
             for (tab, rows) in [
-                (SettingsTab::Customization, &[R::Bat][..]),
+                (SettingsTab::Customization, &[R::Bat, R::BatColor][..]),
                 (SettingsTab::Video, &video[..]),
                 (SettingsTab::Audio, &[R::Volume]),
             ] {
@@ -2602,7 +2657,10 @@ mod tests {
                 focused_action(&mut app),
                 UiAction::ShowTab(SettingsTab::Customization)
             );
-            assert_eq!(shown_rows(&mut app), SettingsTab::Customization.rows());
+            assert_eq!(
+                shown_rows(&mut app),
+                [SettingRow::Bat, SettingRow::BatColor]
+            );
             press(&mut app, KeyCode::Tab);
             press(&mut app, KeyCode::Enter);
             assert_eq!(
@@ -2750,7 +2808,10 @@ mod tests {
                     (R::TouchZones, 2, 3),
                 ],
             ),
-            (SettingsTab::Customization, &[(R::Bat, 1, 1)]),
+            (
+                SettingsTab::Customization,
+                &[(R::Bat, 1, 1), (R::BatColor, 2, 1)],
+            ),
             (
                 SettingsTab::Video,
                 &[
@@ -3072,12 +3133,270 @@ mod tests {
             assert!(shown(app.world(), entity));
             assert!(app.world().get::<UiButton>(entity).is_none());
             assert!(app.world().get::<Focusable>(entity).is_none());
-            // From the row, the next stop is Back.
-            while focused_action(&mut app) != row_stop(SettingRow::Bat) {
+            // From the last row, the next stop is Back.
+            while focused_action(&mut app) != row_stop(SettingRow::BatColor) {
                 press(&mut app, KeyCode::Tab);
             }
             press(&mut app, KeyCode::Tab);
             assert_eq!(focused_action(&mut app), UiAction::CloseSettings);
+        }
+    }
+
+    // --- Spec 012 T022: Bat color and Bat shape (contracts/customization-tab.md `The tab`) ---
+
+    use crate::platform::persistence::{AluminumColor, AluminumShape, WoodColor};
+
+    /// What a row reads after each of `count` steps the same way.
+    fn steps_read(
+        settings: &mut PlayerSettings,
+        row: SettingRow,
+        step: Step,
+        count: usize,
+    ) -> Vec<String> {
+        (0..count)
+            .map(|_| {
+                apply_step(settings, row, step, false);
+                row_value(row, settings, false)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bat_color_steps_through_the_picked_materials_colors_both_ways_and_wraps() {
+        let woods = ["Natural", "Brown", "Cherry", "Mahogany", "Walnut", "Black"];
+        let metals = ["Silver", "Black", "Blue", "Red"];
+        for (bat, names) in [
+            (BatMaterial::Wood, &woods[..]),
+            (BatMaterial::Aluminum, &metals[..]),
+        ] {
+            let start = PlayerSettings {
+                bat,
+                ..PlayerSettings::default()
+            };
+            assert_eq!(
+                row_text(SettingRow::BatColor, &start, false),
+                format!("Bat color: {}", names[0])
+            );
+            let mut settings = start;
+            let mut forward = names[1..].to_vec();
+            forward.push(names[0]);
+            let row = SettingRow::BatColor;
+            let count = names.len();
+            assert_eq!(steps_read(&mut settings, row, Step::Next, count), forward);
+            assert_eq!(settings, start, "only the color changed, and it came round");
+            let backward: Vec<_> = names.iter().rev().copied().collect();
+            assert_eq!(
+                steps_read(&mut settings, row, Step::Previous, count),
+                backward
+            );
+            assert_eq!(settings, start);
+            apply_toggle(&mut settings, row);
+            assert_eq!(settings, start, "a stepper, not a toggle");
+        }
+    }
+
+    #[test]
+    fn bat_shape_steps_both_ways_and_wraps() {
+        let start = PlayerSettings {
+            bat: BatMaterial::Aluminum,
+            ..PlayerSettings::default()
+        };
+        let row = SettingRow::BatShape;
+        assert_eq!(row_text(row, &start, false), "Bat shape: One-piece");
+        for step in [Step::Next, Step::Previous] {
+            let mut settings = start;
+            assert_eq!(
+                steps_read(&mut settings, row, step, 2),
+                ["Two-piece", "One-piece"]
+            );
+            assert_eq!(settings, start);
+            apply_toggle(&mut settings, row);
+            assert_eq!(settings, start, "a stepper, not a toggle");
+        }
+    }
+
+    #[test]
+    fn each_materials_color_and_the_shape_are_back_after_switching_and_back() {
+        let mut app = desktop_ui_app(1280, 720);
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        let step = |app: &mut App, row, step| act(app, UiAction::StepSetting(row, step));
+        // A walnut bat, then a red two-piece aluminum one.
+        for _ in 0..4 {
+            step(&mut app, SettingRow::BatColor, Step::Next);
+        }
+        step(&mut app, SettingRow::Bat, Step::Next);
+        assert_eq!(value_shown(&mut app, SettingRow::BatColor), "Silver");
+        step(&mut app, SettingRow::BatColor, Step::Previous);
+        step(&mut app, SettingRow::BatShape, Step::Next);
+        for _ in 0..2 {
+            step(&mut app, SettingRow::Bat, Step::Next);
+            assert_eq!(value_shown(&mut app, SettingRow::BatColor), "Walnut");
+            step(&mut app, SettingRow::Bat, Step::Next);
+            assert_eq!(value_shown(&mut app, SettingRow::BatColor), "Red");
+            assert_eq!(value_shown(&mut app, SettingRow::BatShape), "Two-piece");
+        }
+        let expected = PlayerSettings {
+            bat: BatMaterial::Aluminum,
+            wood_color: WoodColor::Walnut,
+            aluminum_color: AluminumColor::Red,
+            aluminum_shape: AluminumShape::TwoPiece,
+            ..PlayerSettings::default()
+        };
+        assert_eq!(*app.world().resource::<PlayerSettings>(), expected);
+    }
+
+    #[test]
+    fn bat_shape_is_seen_and_is_a_stop_only_for_aluminum() {
+        use SettingRow as R;
+        for touch in [false, true] {
+            for (width, height) in [(1280, 720), (863, 360)] {
+                let mut app = if touch {
+                    touch_ui_app(width, height)
+                } else {
+                    desktop_ui_app(width, height)
+                };
+                open_settings(&mut app);
+                act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+                for bat in [
+                    BatMaterial::Wood,
+                    BatMaterial::Aluminum,
+                    BatMaterial::Wood,
+                    BatMaterial::Aluminum,
+                ] {
+                    app.world_mut().resource_mut::<PlayerSettings>().bat = bat;
+                    app.update();
+                    let context = format!("{bat:?} {width}x{height} touch {touch}");
+                    let mut rows = vec![R::Bat, R::BatColor];
+                    if bat == BatMaterial::Aluminum {
+                        rows.push(R::BatShape);
+                    }
+                    assert_eq!(shown_rows(&mut app), rows, "{context}");
+                    let texts = shown_texts(&mut app);
+                    for word in ["Bat shape", "One-piece"] {
+                        assert_eq!(
+                            texts.iter().any(|text| text == word),
+                            bat == BatMaterial::Aluminum,
+                            "{context}: {word}"
+                        );
+                    }
+                    let mut stops = tab_cycle(&mut app);
+                    let first = UiAction::ShowTab(SettingsTab::General);
+                    let start = stops.iter().position(|stop| *stop == first).unwrap();
+                    stops.rotate_left(start);
+                    assert_eq!(stops, tabbed_order(&rows), "{context}");
+                }
+                // On another tab it is not there, for aluminum either.
+                act(&mut app, UiAction::ShowTab(SettingsTab::Audio));
+                app.update();
+                assert_eq!(shown_rows(&mut app), [R::Volume]);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_customization_has_the_shape_alone_on_the_right() {
+        use SettingRow as R;
+        let mut app = touch_ui_app(863, 360);
+        app.world_mut().resource_mut::<PlayerSettings>().bat = BatMaterial::Aluminum;
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        app.update();
+        assert_eq!(
+            shown_placements(&mut app),
+            [
+                (R::Bat, Some(1), Some(1)),
+                (R::BatColor, Some(2), Some(1)),
+                (R::BatShape, Some(1), Some(3)),
+            ]
+        );
+    }
+
+    #[test]
+    fn restore_defaults_from_every_tab_puts_the_bat_back() {
+        for tab in SettingsTab::ALL {
+            let mut app = desktop_ui_app(1280, 720);
+            {
+                let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+                settings.bat = BatMaterial::Aluminum;
+                settings.wood_color = WoodColor::Cherry;
+                settings.aluminum_color = AluminumColor::Blue;
+                settings.aluminum_shape = AluminumShape::TwoPiece;
+            }
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(tab));
+            act(&mut app, UiAction::RestoreDefaults);
+            assert_eq!(
+                *app.world().resource::<PlayerSettings>(),
+                PlayerSettings::default(),
+                "{tab:?}"
+            );
+        }
+    }
+
+    /// Every bat, on every screen: it fits, and nothing the player presses moves as the bat changes.
+    #[test]
+    fn customization_fits_with_every_bat_and_nothing_moves_as_it_changes() {
+        use crate::presentation::ui::UiScreen;
+        use crate::presentation::ui::layout_support::{
+            FIT_LIST, assert_menu_fits, drawn_rect, laid_out_app, settle,
+        };
+        use crate::presentation::ui::widgets::UiButton;
+
+        for (width, height, touch) in FIT_LIST {
+            for theme in ThemeId::ALL {
+                for ui_size in UiSize::ALL {
+                    let settings = PlayerSettings {
+                        theme,
+                        ui_size,
+                        ..PlayerSettings::default()
+                    };
+                    let mut app = laid_out_app(width, height, touch, settings);
+                    open_settings(&mut app);
+                    act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+                    // Where each button of the panel is, the kept place of Bat shape included.
+                    let places = |app: &mut App| {
+                        let world = app.world_mut();
+                        let buttons: Vec<_> = world
+                            .query::<(Entity, &UiButton, &ComputedNode)>()
+                            .iter(world)
+                            .filter(|(.., node)| node.size().x > 0.0)
+                            .map(|(entity, button, _)| (entity, button.action))
+                            .collect();
+                        let mut places: Vec<_> = buttons
+                            .into_iter()
+                            .map(|(entity, action)| {
+                                (format!("{action:?}"), drawn_rect(world, entity))
+                            })
+                            .collect();
+                        places.sort_by(|a, b| a.0.cmp(&b.0));
+                        places
+                    };
+                    let mut before = None;
+                    for look in BatLook::all() {
+                        look.pick(&mut app.world_mut().resource_mut::<PlayerSettings>());
+                        settle(&mut app);
+                        let context = format!("{width}x{height} {theme:?} {ui_size:?} {look:?}");
+                        assert_menu_fits(&mut app, UiScreen::Settings, &context);
+                        assert_picture_where_it_belongs(
+                            &mut app,
+                            SettingsTab::Customization,
+                            &context,
+                        );
+                        let now = places(&mut app);
+                        assert!(now.len() > 8, "{context}: {now:?}");
+                        let before = before.get_or_insert_with(|| now.clone());
+                        for ((name, was), (same, is)) in before.iter().zip(&now) {
+                            assert_eq!(name, same, "{context}");
+                            let moved = (was.min - is.min).abs().max((was.max - is.max).abs());
+                            assert!(
+                                moved.max_element() < 0.5,
+                                "{context}: {name} went from {was:?} to {is:?}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -72,6 +72,11 @@ duller finish and by having no grip or lip.
 
 Wood uses its one material for both parts; aluminum uses the grip material and the metal.
 
+**Tuned in T024** (2026-12-21), on one sheet of all fourteen bats in the batter's hands: deeper colors and more roughness were not
+enough. What washed the woods out was the light that bounces off before it takes the color (`reflectance`, 0.5 unless set). At 0.15 for
+wood and the grip, each wood keeps its color. Black wood takes 0.05 and a deeper black, because at 0.15 it was the same gray as the
+dark backdrop. The metals stay as in the trial. The lip is at 0.42, a step from 0.0285 to 0.037, as in R1.
+
 ## R3. Nothing to build at the first pitch (FR-016, SC-007)
 
 **Decision**: Every bat mesh (one grip part, two bodies) and every material (six woods, four metals, one grip) is made when the figures

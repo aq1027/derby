@@ -1336,3 +1336,126 @@ longest frame was 67 ms for the first pitch and 50 for the second, and 50 for ea
 `.wasm` is 9,456,855 bytes and the sounds 122,066: together 26,051 bytes more than v0.5.0, of 188,873 allowed. Playwright, with
 WebKit, on emulated devices: 81 passed, none failed or retried. The longest frames of the first and second pitch with Aluminum were 67 and
 50 ms, and of the swings 67 and 67.
+
+## Spec 012 User Story 3: colors and shape (T026, T027) - accepted
+
+Recorded 2026-12-21 on `012-wood-aluminum-bats`, from the working tree (not committed yet). Steps from `Colors and shape (after US3)`
+in `specs/012-wood-aluminum-bats/quickstart.md`.
+
+**Owner playtest (PC)**, 2026-12-21: "Looks good", one answer for all three steps. Browser, window size and input not given.
+
+**Checked by Claude, emulated**, in headless Chromium and WebKit (Playwright 1.65.2), with the release build in `target/e2e-dist`:
+
+- Every bat (six woods, four metals in both shapes), at 1280x720 on the desktop, in the plate view, the side view and the picture, in
+  all four themes: each looks like its name and is told from the others. The closest two are cherry and mahogany. The lip shows in the
+  picture and in the batter's hands in the plate view; in the side view the bat is too small to see it. Both black bats are clear of the
+  batter and the field.
+- By touch on a phone (Android and iPhone, sideways) and a tablet (Android and iPad), and by key and mouse on the desktop: a red
+  two-piece aluminum bat from the title and back in 5.6 to 15.7 s (20 allowed), kept after a reload; wood hides Bat shape, a press on its
+  empty place does nothing, and going back to aluminum brings back red and two-piece.
+
+**Gates** (2026-12-21): format, lints, `cargo test` (681 and 25 passed, 1 ignored), the wasm check, and no change in `src/game/`. The
+release `.wasm` is 9,459,206 bytes and the sounds 122,066: together 28,402 bytes more than v0.5.0, of 188,873 allowed. Playwright, with
+WebKit: 84 passed and 2 failed, both on the Android tablet, twice each, with three browsers running at once: a round did not end
+within the test's 150 s, and picking the bat took 20.5 and 22.5 s. Run again with nothing beside them, both passed the first time, and
+picking the bat took 8.9 s. With a red two-piece bat the longest frames were 67 ms for the first and second pitch, and 67 for each swing.
+
+## Spec 012 every browser (T029, computer part) - scripted runs, as the owner chose for spec 011
+
+Recorded 2026-12-21. **Checked by Claude only**, on the owner's PC (Windows 10, GTX 980), in headless Chrome 159, Edge 159 and
+Firefox 162, each with a fresh profile, from the working tree after `1a535db` (User Stories 2 and 3 not committed yet), with the
+release build Playwright used (`target/e2e-dist`, `.wasm` 9,459,206 bytes; the owner's playtest of T027 was on the same bytes).
+Window 1280x720: viewport 1264x625 in Chrome, 1256x628 in Edge, 1280x635 in Firefox. A script in the page sent the keys and the mouse
+moves and clicks; nobody watched live. The three browsers ran at the same time. Each played four visits, each a reload of the one
+before: (1) a red two-piece aluminum bat picked by keyboard, then a round; (2) the bat checked, then each tab by keyboard
+(Shift+Tab and Enter), a row changed in each; (3) the same by clicks, with the bat to Wood and back; (4) the bat checked, and a
+round. The game's sound was recorded as it was sent to the speakers: how long 2,250 Hz, the ping's note, rings.
+
+| Step of `Every browser` | Chrome 159 | Edge 159 | Firefox 162 |
+|---|---|---|---|
+| 1. Aluminum, Red and Two-piece by key, each saved at once | Pass | Pass | Pass |
+| 1. First pitch, longest frame (second pitch) | 44 ms (17) | 53 ms (17) | 31 ms (21) |
+| 1. First swing, longest frame (second swing); the first a hit | 17 ms (17), home run | 17 ms (17), home run | 20 ms (19), line drive |
+| 1. The first hit pings: rings for | 220 ms | 220 ms | 220 ms |
+| 2. Reload: the same bat, in the save, the rows, the picture and the batter's hands | Pass | Pass | Pass |
+| 3. By key: General, Customization, Video and Audio, each with its rows (4, 3, 5, 1), Back and Restore defaults in view | Pass | Pass | Pass |
+| 3. The picture in view, by key, after a reload and by mouse | Pass | Pass | Pass |
+| 3. By key: Batter, Bat color, Camera shake and Volume changed, each saved at once; Back leaves Settings | Pass | Pass | Pass |
+| 3. By mouse: each tab clicked, a row changed in each, Back from every tab | Pass | Pass | Pass |
+| 3. By mouse: Bat to Wood: a crack with no ping, no Bat shape row, and a click on its empty place does nothing | Pass | Pass | Pass |
+| 3. By mouse: Bat back to Aluminum: the ping, and still red and two-piece | Pass | Pass | Pass |
+
+SC-007 allows the first pitch and hit 50 ms more than the second. The first pitch's longest frame includes the click on Start, as
+in spec 011. The second swing was not timed to the pitch and did not always hit, which the check does not need. There were no page
+errors. Claude looked at every screenshot. Not judged: how it sounds and feels, and a real mouse and keyboard.
+
+One check failed in a first run in Chrome through a fault in the script: it called the ping over below a fixed loudness, after the
+script itself had turned the volume down. It now measures against the ping's own strength.
+
+## Spec 012 every browser (T029, iPhone part) - emulated iPhone in WebKit, as the owner chose for spec 011
+
+Recorded 2026-12-21. **Checked by Claude only, emulated, no real iPhone.** Playwright 1.65.2's WebKit (Safari's engine on Linux)
+as `iPhone 15 landscape`: viewport 734x343 at 3x, touch, on the same release build (`.wasm` 9,459,206 bytes). Every input was a
+tap. The whole iPhone suite: 16 passed, 7 skipped (desktop only), none failed or retried. Step 1's round has no test of its own on a
+phone, so Claude ran one more, from a scratch copy of `smoke.spec.js` that was deleted afterwards.
+
+| Step of `Every browser` | Emulated iPhone 15, WebKit |
+|---|---|
+| 1. Aluminum, Red and Two-piece by tap, each saved at once, from the title and back in 4.0 s | Pass |
+| 1. First pitch, longest frame (second pitch) | 109 ms (102) |
+| 1. First swing, longest frame (second swing); the first a hit | 106 ms (108), fly ball |
+| 1. The first hit pings: rings for | 220 ms |
+| 2. Reload: the same bat | Pass |
+| 3. By tap: the four tabs, each with its rows, Back and Restore defaults in view, a row changed in each; the picture in view | Pass |
+
+The frames are long because WebKit draws without a graphics card here. They say nothing about a real phone, but the first pitch and
+hit are no more than 50 ms slower than the second, as SC-007 asks. There were no page errors. Claude looked at the screenshots. Not
+judged: a real iPhone, and how it sounds and feels.
+
+## Spec 012 release gates (T030) - passed, run by Claude; no real phone
+
+Recorded 2026-12-21 on `012-wood-aluminum-bats`, from the working tree after `1a535db` (User Stories 2 and 3, T028 and T029 not
+committed yet). v0.5.0 was built from its tag at the same settings, for the comparisons.
+
+- [x] Format, lints (`-D warnings`), the wasm check, and `cargo test`: 681 and 25 passed, 1 ignored. No change in `src/game/`.
+- [x] Size (SC-008): `.wasm` 9,459,206 bytes and the sounds 122,066, together 28,402 more than v0.5.0, of 188,873 allowed.
+- [x] Playwright with WebKit, on the same build: 84 passed. The other 2, on the Android tablet, failed with three browsers running at
+      once and passed the first time when run alone (User Story 3's record above).
+- [x] Opening time (SC-008), Windows Chrome 159 on the owner's PC with the graphics card, headless, 1280x720, a fresh profile for
+      each run, builds alternating, seconds until the title responds:
+
+      | 10 runs each, medians | v0.5.0 | Spec 012 | Longer | Allowed |
+      |---|---|---|---|---|
+      | First visit | 8.097 | 8.076 | -0.021 | 0.25 |
+      | Graphics data saved | 1.411 | 1.410 | -0.001 | 0.25 |
+
+- [x] As smooth as v0.5.0 (SC-008), the same Chrome, a round of 10 swings, every frame from the Start click to 2.5 s after the last
+      swing (35.7 s):
+
+      | | Frames | Frames a second | Median | 99% within | Longest | Over 20 ms (over 33) |
+      |---|---|---|---|---|---|---|
+      | v0.5.0 | 1990 | 55.7 | 18 ms | 18.1 ms | 116 ms | 2 (2) |
+      | Spec 012, natural wood | 1994 | 55.8 | 18 ms | 18.1 ms | 47 ms | 2 (1) |
+      | Spec 012, red two-piece aluminum | 1994 | 55.8 | 18 ms | 18.2 ms | 41 ms | 1 (1) |
+
+      That pace is the headless browser's own (spec 011's T030). In runs shortly before, Chrome gave 60 a second and both builds kept
+      up as well (v0.5.0 2144 frames, longest 30 ms; spec 012 2143, longest 38 ms); the red bat's round of those runs did not count,
+      because the script's save was not valid and the game opened with the wood bat.
+- [x] Updating from v0.5.0 (desktop Chromium, both builds stamped as the deploy stamps them, on one local address): the first visit
+      loads the new build and replaces v0.5.0's offline copy. The settings v0.5.0 wrote (Arcade, Hard, 40% volume, small interface,
+      no camera shake, no timing meter, low camera, Turbo, both hands Left, Right loads) and the Starter and Hard bests are kept, and
+      the bat is natural wood (settings version 9). The title then loads with the server stopped. No console errors.
+- Not checked: the frame rate on a real phone, as for v0.5.0.
+- SC-002, the ten hits without looking, was not done: see the completion below.
+
+## Spec 012 completion (T031) - two exceptions
+
+Recorded 2026-12-21.
+
+- SC-002, naming the bat of ten hits without looking, was not done. Asked for the score, the owner answered "Skip the test", told that it
+  would then be listed as an accepted exception. The owner had accepted the sounds by ear in T020 ("much better, keep the classic
+  ping").
+- The frame rate was not measured on a real phone. The owner accepted this for spec 011, was told it would be listed again unless they
+  objected, and did not object. On the PC the game keeps up with every frame headless Chrome gives it, the same as v0.5.0 (T030).
+
+The owner's playtest answers were one for all steps each time, without browser, window size or input.

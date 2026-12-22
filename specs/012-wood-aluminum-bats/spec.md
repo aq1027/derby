@@ -4,7 +4,11 @@
 
 **Created**: 2026-12-21
 
-**Status**: Draft
+**Status**: Complete (2026-12-21; all tasks done, release gates pass (`.wasm` and sounds +28,402 bytes, within budget; opening time
+and smoothness the same as v0.5.0), and the owner played and accepted User Stories 1 to 3 on the PC, recorded in
+`tests/browser-smoke.md`. Chrome, Edge and Firefox were checked by a script and Safari by Claude on an emulated iPhone, as the owner
+chose for spec 011. Exceptions: SC-002, the ten hits without looking, was skipped by the owner, who had accepted the sounds by ear;
+and the frame rate was not measured on a real phone, as for spec 011, only in headless Chrome on the PC.)
 
 **Input**: User description: "start spec 012 for wood and aluminum bats, with this we should try to make a better bat model, wood
 typically a few know colors, like black, natural, brown, mahogany, walnut, cherry etc, then aluminum could be more colors, and

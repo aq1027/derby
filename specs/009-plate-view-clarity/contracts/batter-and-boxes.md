@@ -21,6 +21,9 @@ Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) an
 
 ## Rules the tests enforce
 
+> **Changed by spec 012**: the bat is round. The gaps below are still measured from its two old boxes, plus a third for the knob, and
+> a test checks that every point of both drawn bats is inside them. See [bat-look.md](../../012-wood-aluminum-bats/contracts/bat-look.md).
+
 Over the stance and every load length in every mode, at 1280x720, at each height:
 
 - The gap between the zone's inside edge and the nearest point of the batter or bat is at least 2 ball widths (SC-001).

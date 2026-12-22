@@ -17,6 +17,9 @@ also takes the ball mirrored into the batter's terms.
 
 ## Looks
 
+> **Changed by spec 012**: the bat is round, not made of blocks. Both shapes are still their own mirror image, so a left-hander holds
+> the same meshes. See [bat-look.md](../../012-wood-aluminum-bats/contracts/bat-look.md).
+
 - Same meshes, materials and colours. Nothing is added for the graphics card to prepare.
 - The left-handed batter stands in the first-base box at the mirror of today's spot, facing the plate; the bat is held and swung as
   the mirror of today's.

@@ -58,6 +58,9 @@ opens (keyboard focus ring is visible only after a key press, per `InputFocusVis
 > order is the three tabs, the shown tab's rows, Back, Restore defaults. The preview shows on Video only. New rows Batter and
 > Pitcher are in General. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md) for each tab's rows.
 
+> **Changed by spec 012**: a fourth tab, Customization, comes after General, with the bat's rows and its picture. Focus order starts
+> with the four tabs. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md).
+
 - Heading: "Settings". A live sample scoreboard and sample timing meter (IDEAL marker) preview the
   active theme and size.
 - Rows (stepper = ◀ value ▶; toggle = value text that flips on activate):

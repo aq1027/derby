@@ -10,6 +10,9 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 > built: versions 1 to 8 then read as `follow`. Settings is also in tabs now, with Camera in Video and Ball flight in General, so
 > the row can no longer sit between them and a tab has to be picked for it. See [settings-rows.md](../../011-handedness/contracts/settings-rows.md).
 
+> **Changed by spec 012**: settings version 9 went to the bat, so `hit_view` takes version 10 when this is built: versions 1 to 9 then
+> read as `follow`. There are four tabs now. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md).
+
 - Row "After a hit": `Follow camera` or `Side view`, between Camera and Ball flight. It steps both ways and wraps, by keyboard, mouse and touch.
 - Follow camera by default and after Restore defaults.
 - It can be changed while the side view is used for everything. It then shows its value and does nothing until the plate view is back.

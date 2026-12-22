@@ -12,6 +12,10 @@ Extends spec 010's [view-after-hit.md](../../010-hit-feel/contracts/view-after-h
 
 ## The tabs (User Story 4)
 
+> **Changed by spec 012**: there are four tabs, General, Customization, Video and Audio. Customization holds Bat, Bat color, Bat shape
+> (only for aluminum) and the bat's picture; the other tabs keep their rows. See
+> [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md).
+
 | Tab | Rows, in order |
 |---|---|
 | General | Batter, Pitcher, Ball flight, Timing meter, Touch zones (only while touch controls show) |
@@ -50,6 +54,9 @@ While a round is paused and a row's setting differs from the round's, its value 
 On the title it reads `Left` or `Right`.
 
 ## Storage
+
+> **Changed by spec 012**: settings are now version 9, which adds the bat. Version 8 settings load with every choice kept and the
+> natural wood bat. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md) `Storage`.
 
 Version 8 adds `"batter_hand": "right" | "left"` and `"pitcher_hand": "right" | "left"`.
 

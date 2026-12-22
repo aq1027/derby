@@ -27,6 +27,10 @@ and the callout headline stay those of an ideal swing (FR-029).
 
 ## Sweet-spot effects (FR-017, clarification 3)
 
+> **Changed by spec 012**: the hit sounds come from the bat. Wood and aluminum each have an ordinary hit, a sweet-spot hit and a foul
+> of their own, in place of `contact.wav`, `sweet_spot.wav` and `foul.wav`, and a home run has no sound of its own. See
+> [bat-sounds.md](../../012-wood-aluminum-bats/contracts/bat-sounds.md).
+
 - Plays `sweet_spot.wav` in place of `contact.wav`.
 - Contact flash 1.6 times larger and 50% longer; dropped (normal flash) under reduced motion.
 - The `SWEET SPOT` badge never relies on color: it is a text badge.
