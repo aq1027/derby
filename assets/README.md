@@ -8,16 +8,20 @@ from third-party works.
 |------|-------------|------------------|
 | `audio/pitch.wav` | Pitch approach | Original synthesized project asset; no third-party license |
 | `audio/swing.wav` | Swing input | Original synthesized project asset; no third-party license |
-| `audio/contact.wav` | Ball contact | Original synthesized project asset; no third-party license |
-| `audio/foul.wav` | Foul contact | Original synthesized project asset; no third-party license |
-| `audio/home_run.wav` | Home run | Original synthesized project asset; no third-party license |
-| `audio/sweet_spot.wav` (18,566 bytes) | Sweet-spot contact, in place of `contact.wav` | Original synthesized project asset; no third-party license |
+| `audio/wood_hit.wav`, `audio/aluminum_hit.wav` | A hit off the wood or the aluminum bat | Original synthesized project asset; no third-party license |
+| `audio/wood_sweet.wav`, `audio/aluminum_sweet.wav` | A sweet-spot hit, in place of the ordinary one | Original synthesized project asset; no third-party license |
+| `audio/wood_foul.wav`, `audio/aluminum_foul.wav` | A foul | Original synthesized project asset; no third-party license |
 
-`audio/sweet_spot.wav` was synthesized on 2026-12-12 with a Python standard-library script (no
-samples): 0.42 s of seeded white noise through a one-pole 900 Hz high-pass with a 1 ms attack and
-7 ms decay (the crack), plus sine partials at 1,760, 2,637, 3,520, and 5,274 Hz decaying over
-20 to 60 ms with a slight downward glide (the ring), a quiet 90 ms noise tail, normalization to
-about -1 dBFS, and a 20 ms fade-out. It has almost no energy below 300 Hz, so it has no low thud.
+The bats' sounds are made by `scripts/bat_sounds.py` (2026-12-21, Python standard library only, no
+samples), which writes the same bytes every time and holds every number they are made from. Each is
+a sum of sine notes that die away at their own pace, plus a short burst of seeded, filtered noise for
+the knock, levelled by its loudest 50 ms. Wood is mostly knock, with three low bending notes gone
+within about 50 ms. Aluminum rings: two notes a few hertz apart near 2,250 Hz, and two quieter ones
+above. The pitches follow published measurements of real bats (spec 012 research R4); no bat, maker
+or recording was copied.
+
+`audio/pitch.wav` and `audio/swing.wav` were made 12 dB quieter on 2026-12-21, each sample divided by 4,
+so that the bat is heard over them (spec 012). The louder originals are in the git history.
 
 ## Fonts
 

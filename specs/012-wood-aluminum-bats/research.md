@@ -129,7 +129,17 @@ to judge these by ear, so making them again with one number changed has to be ea
 and Modern in play. When the owner has picked, the row and the other version's three files are taken out, before User Story 2 is
 committed as done.
 
+**Changed by the T020 playtest** (2026-12-21): the owner could barely hear the bat. Measured, the loudest 50 ms of the home run sound was
+−6.3 dB, of the swing whoosh −6.9 and of the pitch −8.8, against −13.7 for the wood crack and −15.7 for the classic ping. The home run
+sound started with the hit, and so does the swing whoosh; the pitch's ends about 0.15 s before the ball arrives. So the home run
+sound is taken out, and both whooshes are made 12 dB quieter (a quarter of the strength), at −20.9 and −19.0 dB. The bat sounds are not made
+louder: the wood crack already peaks near full scale, and FR-009 keeps them about as loud as the ones they replace.
+
+**The owner's pick** (2026-12-21): the **classic** ping, by ear, after the change above. The Ping row and the modern version are
+taken out, so the game has six bat sounds, and aluminum's keep the plain names.
+
 **Alternatives considered**:
+- The modern ping, about a quarter of a second: made, played and not picked.
 - Real recordings: they would need a license that allows this use, and none is needed for a crack and a ping.
 - Making the sounds in the game as it runs: more code and work at the hit, to save under 100 KB.
 - Playing today's crack with a ring laid over it: aluminum would crack too.

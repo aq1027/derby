@@ -1290,3 +1290,49 @@ run again after the fix.
 First pitch after picking Aluminum (FR-016, SC-007): in 8 timed runs the longest frame of the first and of the second pitch was
 50 or 67 ms, the same as 8 runs with wood. The test itself failed once in 5 runs, with one 133 ms frame on the first pitch
 (second pitch 67 ms, 117 allowed). It did not come back and has no known cause.
+
+## Spec 012 User Story 2: the sounds (T019a, T020, T021) - accepted
+
+Recorded 2026-12-21 on `012-wood-aluminum-bats`, from the working tree after `1a535db` (not committed yet). Steps from
+`The sounds (after US2)` in `specs/012-wood-aluminum-bats/quickstart.md`.
+
+**Owner playtest (PC)**, by ear, first listen, 2026-12-21: "hard to hear it with the pitch ball sound being too loud and the
+home run sound being too loud". The owner asked for a quieter pitch swoosh and no home run sound. Browser, window size and
+input not given. So T019a: the home run sound is taken out, and the pitch and swing whooshes are 12 dB quieter. The swing's
+was not named, but it is the one that plays over the hit. Second listen, the same day, after that change: "much better, keep
+the classic ping". **Ping picked: Classic.** The owner did not answer the separate questions (each kind of hit told apart, a
+crack, a bing) or give a score for the ten hits without looking.
+
+**Checked by Claude, who cannot hear them.** What the game sent to the speakers was recorded in headless Chromium 159
+(Playwright 1.65.2, desktop, 1280x720, keyboard), with the release build in `target/e2e-dist`, at 50% volume, on the
+Customization tab:
+
+| Change | Rings for | Strongest note |
+|---|---|---|
+| Nothing, for a second | silence | - |
+| Bat to Aluminum | 490 ms | 2,250 Hz |
+| Bat to Wood | 35 ms | 215 Hz, next to nothing at 2,250 Hz |
+| Ping to Modern, wood in hand | 225 ms | 2,250 Hz |
+| Bat to Aluminum, with Modern | 225 ms | 2,250 Hz |
+
+The files, by `scripts/bat_sounds.py` (the same bytes on a second run) and by the tests:
+
+| Sound | Rings for | Loudest 50 ms |
+|---|---|---|
+| Wood: ordinary, sweet spot, foul | 40, 75, 65 ms | -13.7, -13.4, -11.4 dB |
+| Aluminum, Classic: the same three | 499, 564, 215 ms | -15.7, -15.0, -11.4 dB |
+| Aluminum, Modern: the same three | 234, 274, 135 ms | -15.0, -14.4, -11.4 dB |
+| Pitch, swing, home run, at the first listen | - | -8.8, -6.9, -6.3 dB |
+| Pitch, swing, after T019a (home run taken out) | - | -20.9, -19.0 dB |
+
+Before that, on the PC (T019, 2026-12-21): format, lints, `cargo test` (670 and 25 passed, 1 ignored), the wasm check, and no
+change in `src/game/`. The release `.wasm` was 9,457,058 bytes (13,376 more than v0.5.0). The sounds are 202,942 bytes with both
+pings, and 160,476 if Classic stays (51,288 more than v0.5.0). Playwright, with WebKit: 81 passed, 17 skipped (tests for other
+devices), counting one desktop test run again after its list of rows was given the temporary Ping row. After picking Aluminum the
+longest frame was 67 ms for the first pitch and 50 for the second, and 50 for each swing.
+
+**The final version**, with the home run sound, the Ping row and the modern ping taken out and the whooshes quieter (T019a, T021,
+2026-12-21): format, lints, `cargo test` (669 and 25 passed, 1 ignored), the wasm check, and no change in `src/game/`. The release
+`.wasm` is 9,456,855 bytes and the sounds 122,066: together 26,051 bytes more than v0.5.0, of 188,873 allowed. Playwright, with
+WebKit, on emulated devices: 81 passed, none failed or retried. The longest frames of the first and second pitch with Aluminum were 67 and
+50 ms, and of the swings 67 and 67.

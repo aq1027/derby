@@ -46,7 +46,7 @@ in the test browser. Opening the game on the owner's PC at most 0.25 s slower th
 - No new image, font or model file. Each sound at most 30 KB.
 - No file in `src/game/` changes, and no recorded value or existing test's number is edited. A test may change only to name the new sound
   files, to list the new tab and rows, to expect version 9, to measure the round bat inside today's boxes, or to accept it as a
-  figure's one round part (R1).
+  figure's one round part (R1), or, since the T020 playtest, to expect no home run sound.
 
 **Scale/Scope**: 3 user stories, 20 functional requirements. Two bat shapes, eleven materials, six sounds, one tab with three rows and a
 picture.

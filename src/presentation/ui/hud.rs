@@ -2499,8 +2499,8 @@ mod tests {
 
     use crate::app::{GameRulesSet, PITCH_IDEAL_CONTACT_STEP, READY_DWELL_STEPS, RuleClock};
     use crate::game::{PauseRequested, RestartRound, ReturnToTitle, SwingRequested};
-    use crate::platform::persistence::{PlayerSettings, ThemeId};
-    use crate::presentation::animation::{PlaySound, SoundCue, emit_sound_cues};
+    use crate::platform::persistence::{BatMaterial, PlayerSettings, ThemeId};
+    use crate::presentation::animation::{HitSound, PlaySound, SoundCue, emit_sound_cues};
     use crate::presentation::theme::ActiveTheme;
     use crate::presentation::ui::GameplayUiPlugin;
 
@@ -2510,7 +2510,7 @@ mod tests {
     fn count_contact(mut sounds: MessageReader<PlaySound>, mut count: ResMut<ContactCues>) {
         count.0 += sounds
             .read()
-            .filter(|sound| sound.0 == SoundCue::Contact)
+            .filter(|sound| sound.0 == SoundCue::Bat(BatMaterial::Wood, HitSound::Ordinary))
             .count();
     }
 
