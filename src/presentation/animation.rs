@@ -11,7 +11,7 @@ use crate::game::hitting::HitType;
 use crate::game::pitch::Pitch;
 use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{
-    CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
+    BatMaterial, CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
 use crate::presentation::plate_view::{
@@ -172,35 +172,46 @@ impl ContactFlashSpec {
     }
 }
 
+/// What the bat did to the ball, as far as its sound goes (spec 012 contracts/bat-sounds.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HitSound {
+    Ordinary,
+    /// Plays in place of `Ordinary` for a sweet spot.
+    SweetSpot,
+    Foul,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SoundCue {
     Pitch,
     Swing,
-    Contact,
-    Foul,
-    HomeRun,
-    /// Plays in place of `Contact` for a sweet spot (contracts/hit-readout.md).
-    SweetSpot,
+    /// The ball off a bat: wood cracks and aluminum pings.
+    Bat(BatMaterial, HitSound),
 }
 
 impl SoundCue {
-    pub const ALL: [SoundCue; 6] = [
+    /// Every sound the game loads. `web/service-worker.js` lists the same files.
+    pub const ALL: [SoundCue; 8] = [
         SoundCue::Pitch,
         SoundCue::Swing,
-        SoundCue::Contact,
-        SoundCue::Foul,
-        SoundCue::HomeRun,
-        SoundCue::SweetSpot,
+        SoundCue::Bat(BatMaterial::Wood, HitSound::Ordinary),
+        SoundCue::Bat(BatMaterial::Wood, HitSound::SweetSpot),
+        SoundCue::Bat(BatMaterial::Wood, HitSound::Foul),
+        SoundCue::Bat(BatMaterial::Aluminum, HitSound::Ordinary),
+        SoundCue::Bat(BatMaterial::Aluminum, HitSound::SweetSpot),
+        SoundCue::Bat(BatMaterial::Aluminum, HitSound::Foul),
     ];
 
     pub fn asset_path(self) -> &'static str {
         match self {
             SoundCue::Pitch => "audio/pitch.wav",
             SoundCue::Swing => "audio/swing.wav",
-            SoundCue::Contact => "audio/contact.wav",
-            SoundCue::Foul => "audio/foul.wav",
-            SoundCue::HomeRun => "audio/home_run.wav",
-            SoundCue::SweetSpot => "audio/sweet_spot.wav",
+            SoundCue::Bat(BatMaterial::Wood, HitSound::Ordinary) => "audio/wood_hit.wav",
+            SoundCue::Bat(BatMaterial::Wood, HitSound::SweetSpot) => "audio/wood_sweet.wav",
+            SoundCue::Bat(BatMaterial::Wood, HitSound::Foul) => "audio/wood_foul.wav",
+            SoundCue::Bat(BatMaterial::Aluminum, HitSound::Ordinary) => "audio/aluminum_hit.wav",
+            SoundCue::Bat(BatMaterial::Aluminum, HitSound::SweetSpot) => "audio/aluminum_sweet.wav",
+            SoundCue::Bat(BatMaterial::Aluminum, HitSound::Foul) => "audio/aluminum_foul.wav",
         }
     }
 }
@@ -246,7 +257,7 @@ impl Plugin for GameplayAnimationPlugin {
             Update,
             (
                 emit_sound_cues,
-                preview_volume_change,
+                preview_sound_change,
                 silence_active_sounds_when_muted,
                 play_sound_cues,
             )
@@ -658,6 +669,7 @@ pub fn flight_scene_position(offset_feet: Vec3) -> Vec3 {
 pub(crate) fn emit_sound_cues(
     initialization: Res<Initialization>,
     snapshot: Res<PresentationSnapshot>,
+    settings: Res<PlayerSettings>,
     mut swing_events: MessageReader<SwingRequested>,
     mut tracker: Local<SoundCueTracker>,
     mut sound_writer: MessageWriter<PlaySound>,
@@ -678,25 +690,23 @@ pub(crate) fn emit_sound_cues(
     if results > tracker.previous_results
         && let Some(last) = snapshot.last_result
     {
-        for cue in result_sound_cues(&last) {
-            sound_writer.write(PlaySound(*cue));
-        }
+        sound_writer.write_batch(result_sound_cue(&last, settings.bat).map(PlaySound));
     }
     tracker.previous_results = results;
 }
 
-/// Plays the contact cue at the new level whenever volume changes, so the player hears the step
-/// they chose. Muted or 0% plays nothing, because `play_sound_cues` drops silent cues.
-pub(crate) fn preview_volume_change(
+/// Plays the picked bat's ordinary hit whenever the bat or the volume changes, so the player hears
+/// what they chose; once when both change. Muted or 0% plays nothing, because `play_sound_cues`
+/// drops silent cues.
+pub(crate) fn preview_sound_change(
     settings: Res<PlayerSettings>,
-    mut previous: Local<Option<u8>>,
+    mut previous: Local<Option<(BatMaterial, u8)>>,
     mut sound_writer: MessageWriter<PlaySound>,
 ) {
-    let volume = settings.volume_percent;
-    if previous.is_some_and(|before| before != volume) {
-        sound_writer.write(PlaySound(SoundCue::Contact));
+    let now = (settings.bat, settings.volume_percent);
+    if previous.replace(now).is_some_and(|before| before != now) {
+        sound_writer.write(PlaySound(SoundCue::Bat(settings.bat, HitSound::Ordinary)));
     }
-    *previous = Some(volume);
 }
 
 fn silence_active_sounds_when_muted(
@@ -737,16 +747,17 @@ fn play_sound_cues(
     }
 }
 
-/// A sweet spot plays its own sound in place of the contact sound (contracts/hit-readout.md).
-pub fn result_sound_cues(result: &SwingLogEntry) -> &'static [SoundCue] {
-    match (result.outcome, result.sweet_spot) {
-        (Outcome::Miss, _) => &[],
-        (Outcome::Foul, _) => &[SoundCue::Foul],
-        (Outcome::HomeRun, false) => &[SoundCue::Contact, SoundCue::HomeRun],
-        (Outcome::HomeRun, true) => &[SoundCue::SweetSpot, SoundCue::HomeRun],
-        (Outcome::InPlay, false) => &[SoundCue::Contact],
-        (Outcome::InPlay, true) => &[SoundCue::SweetSpot],
-    }
+/// What a result sounds like off a bat of `material`: the hit, with a sweet spot's own sound in
+/// place of the ordinary one. A home run has no sound of its own, so that the bat is heard
+/// (spec 012 contracts/bat-sounds.md).
+pub fn result_sound_cue(result: &SwingLogEntry, material: BatMaterial) -> Option<SoundCue> {
+    let hit = match (result.outcome, result.sweet_spot) {
+        (Outcome::Miss, _) => None,
+        (Outcome::Foul, _) => Some(HitSound::Foul),
+        (Outcome::HomeRun | Outcome::InPlay, false) => Some(HitSound::Ordinary),
+        (Outcome::HomeRun | Outcome::InPlay, true) => Some(HitSound::SweetSpot),
+    };
+    hit.map(|hit| SoundCue::Bat(material, hit))
 }
 
 #[cfg(test)]
@@ -756,8 +767,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        PlaySound, SoundCue, ball_scene_position, flight_scene_position, play_sound_cues,
-        result_sound_cues, shows_contact_flash,
+        HitSound, PlaySound, SoundCue, ball_scene_position, flight_scene_position, play_sound_cues,
+        shows_contact_flash,
     };
     use crate::app::{
         AssetsReady, BallPresentation, GameAssets, GameRulesSet, Outcome, PITCH_CONTACT_POSITION,
@@ -767,7 +778,21 @@ mod tests {
     use crate::game::hitting::LoadTiming;
     use crate::game::swing::TimingClass;
     use crate::game::{StartRound, SwingRequested};
-    use crate::platform::persistence::{CameraView, PlayerSettings};
+    use crate::platform::persistence::{
+        AluminumColor, AluminumShape, BatMaterial, CameraView, PlayerSettings, WoodColor,
+    };
+
+    /// The wood bat's sounds, which the tests older than spec 012 hear.
+    const CONTACT: SoundCue = SoundCue::Bat(BatMaterial::Wood, HitSound::Ordinary);
+    const SWEET_SPOT: SoundCue = SoundCue::Bat(BatMaterial::Wood, HitSound::SweetSpot);
+    const FOUL: SoundCue = SoundCue::Bat(BatMaterial::Wood, HitSound::Foul);
+
+    /// What a result sounds like off the wood bat.
+    fn result_sound_cues(result: &SwingLogEntry) -> Vec<SoundCue> {
+        super::result_sound_cue(result, BatMaterial::Wood)
+            .into_iter()
+            .collect()
+    }
 
     #[derive(Default, Resource)]
     struct CapturedSounds(Vec<SoundCue>);
@@ -801,7 +826,7 @@ mod tests {
 
         let cues = &app.world().resource::<CapturedSounds>().0;
         assert!(cues.contains(&SoundCue::Swing));
-        assert!(cues.contains(&SoundCue::Contact));
+        assert!(cues.contains(&CONTACT));
     }
 
     #[test]
@@ -858,13 +883,13 @@ mod tests {
         app.add_plugins(MinimalPlugins);
         app.init_resource::<PlayerSettings>();
         app.insert_resource(GameAssets {
-            sounds: vec![(SoundCue::Contact, Handle::default())],
+            sounds: vec![(CONTACT, Handle::default())],
             ..GameAssets::default()
         });
         app.add_message::<PlaySound>();
         app.add_systems(
             Update,
-            (super::preview_volume_change, play_sound_cues).chain(),
+            (super::preview_sound_change, play_sound_cues).chain(),
         );
         let mut playback = app.world_mut().query::<&PlaybackSettings>();
         app.update();
@@ -921,15 +946,16 @@ mod tests {
         assert!(result_sound_cues(&entry(TimingClass::Miss, Outcome::Miss)).is_empty());
         assert_eq!(
             result_sound_cues(&entry(TimingClass::Foul, Outcome::Foul)),
-            &[SoundCue::Foul]
+            &[FOUL]
         );
         assert_eq!(
             result_sound_cues(&entry(TimingClass::Late, Outcome::InPlay)),
-            &[SoundCue::Contact]
+            &[CONTACT]
         );
         assert_eq!(
             result_sound_cues(&entry(TimingClass::Ideal, Outcome::HomeRun)),
-            &[SoundCue::Contact, SoundCue::HomeRun]
+            &[CONTACT],
+            "a home run has no sound of its own (spec 012)"
         );
     }
 
@@ -951,18 +977,12 @@ mod tests {
 
     #[test]
     fn a_sweet_spot_plays_its_own_sound_in_place_of_contact() {
-        assert_eq!(
-            result_sound_cues(&sweet(Outcome::HomeRun)),
-            &[SoundCue::SweetSpot, SoundCue::HomeRun]
-        );
-        assert_eq!(
-            result_sound_cues(&sweet(Outcome::InPlay)),
-            &[SoundCue::SweetSpot]
-        );
-        assert_eq!(result_sound_cues(&sweet(Outcome::Foul)), &[SoundCue::Foul]);
+        assert_eq!(result_sound_cues(&sweet(Outcome::HomeRun)), &[SWEET_SPOT]);
+        assert_eq!(result_sound_cues(&sweet(Outcome::InPlay)), &[SWEET_SPOT]);
+        assert_eq!(result_sound_cues(&sweet(Outcome::Foul)), &[FOUL]);
         for outcome in [Outcome::InPlay, Outcome::HomeRun] {
             assert!(
-                !result_sound_cues(&sweet(outcome)).contains(&SoundCue::Contact),
+                !result_sound_cues(&sweet(outcome)).contains(&CONTACT),
                 "{outcome:?}"
             );
         }
@@ -1015,8 +1035,302 @@ mod tests {
             let bits = u16::from_le_bytes([bytes[34], bytes[35]]);
             assert_eq!((channels, rate, bits), (1, 22_050, 16), "{cue:?}");
         }
-        let size = std::fs::metadata(file(SoundCue::SweetSpot)).unwrap().len();
+        let size = std::fs::metadata(file(SWEET_SPOT)).unwrap().len();
         assert!(size <= 30 * 1024, "research R9 budget: {size} bytes");
+    }
+
+    // --- Spec 012 T014: the bat's own sounds (contracts/bat-sounds.md) ---------------------------
+
+    #[test]
+    fn each_result_sounds_like_the_bat_that_hit_it() {
+        use HitSound::{Foul, Ordinary, SweetSpot};
+        let sounds = |outcome, sweet_spot, bat| -> Vec<SoundCue> {
+            let entry = SwingLogEntry {
+                sweet_spot,
+                ..sweet(outcome)
+            };
+            super::result_sound_cue(&entry, bat).into_iter().collect()
+        };
+        for bat in BatMaterial::ALL {
+            let hit = |kind| SoundCue::Bat(bat, kind);
+            for (outcome, sweet_spot, expected) in [
+                (Outcome::InPlay, false, vec![hit(Ordinary)]),
+                (Outcome::InPlay, true, vec![hit(SweetSpot)]),
+                (Outcome::HomeRun, false, vec![hit(Ordinary)]),
+                (Outcome::HomeRun, true, vec![hit(SweetSpot)]),
+                (Outcome::Foul, false, vec![hit(Foul)]),
+                (Outcome::Foul, true, vec![hit(Foul)]),
+                (Outcome::Miss, false, vec![]),
+            ] {
+                assert_eq!(
+                    sounds(outcome, sweet_spot, bat),
+                    expected,
+                    "{bat:?} {outcome:?} sweet {sweet_spot}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hit_sounds_like_the_bat_in_the_settings_at_that_moment() {
+        for (at_start, at_the_hit) in [
+            (BatMaterial::Wood, BatMaterial::Aluminum),
+            (BatMaterial::Aluminum, BatMaterial::Wood),
+        ] {
+            let mut app = build_app();
+            app.add_message::<PlaySound>();
+            app.init_resource::<CapturedSounds>();
+            app.add_systems(
+                Update,
+                (super::emit_sound_cues.after(GameRulesSet), capture_sounds).chain(),
+            );
+            app.world_mut().resource_mut::<PlayerSettings>().bat = at_start;
+            app.world_mut().write_message(AssetsReady);
+            app.update();
+            app.world_mut().write_message(StartRound);
+            app.update();
+            for _ in 0..READY_DWELL_STEPS + PITCH_IDEAL_CONTACT_STEP {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            // Changed with the pitch on its way, as from a pause.
+            app.world_mut().resource_mut::<PlayerSettings>().bat = at_the_hit;
+            let fixed_step = app.world().resource::<RuleClock>().step();
+            app.world_mut().write_message(SwingRequested {
+                fixed_step,
+                load_started_step: None,
+            });
+            app.update();
+            let bats: Vec<_> = app
+                .world()
+                .resource::<CapturedSounds>()
+                .0
+                .iter()
+                .filter_map(|cue| match cue {
+                    SoundCue::Bat(bat, _) => Some(*bat),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bats, [at_the_hit], "one hit, off the bat held then");
+        }
+    }
+
+    /// An app that hears what changing the settings plays, past the first frame.
+    fn preview_app(settings: PlayerSettings) -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(settings)
+            .init_resource::<CapturedSounds>()
+            .add_message::<PlaySound>()
+            .add_systems(
+                Update,
+                (super::preview_sound_change, capture_sounds).chain(),
+            );
+        app.update();
+        app
+    }
+
+    /// What `change` plays, over the frame it is made on and the next.
+    fn heard_after(app: &mut App, change: impl FnOnce(&mut PlayerSettings)) -> Vec<SoundCue> {
+        change(&mut app.world_mut().resource_mut::<PlayerSettings>());
+        app.update();
+        app.update();
+        std::mem::take(&mut app.world_mut().resource_mut::<CapturedSounds>().0)
+    }
+
+    #[test]
+    fn a_new_bat_or_volume_plays_the_picked_bats_ordinary_hit_once() {
+        let hit = |bat| SoundCue::Bat(bat, HitSound::Ordinary);
+        let mut app = preview_app(PlayerSettings {
+            bat: BatMaterial::Aluminum,
+            ..PlayerSettings::default()
+        });
+        assert_eq!(
+            heard_after(&mut app, |_| {}),
+            [],
+            "the saved bat is read in silence"
+        );
+        assert_eq!(
+            heard_after(&mut app, |settings| settings.volume_percent = 70),
+            [hit(BatMaterial::Aluminum)]
+        );
+        assert_eq!(
+            heard_after(&mut app, |settings| settings.bat = BatMaterial::Wood),
+            [hit(BatMaterial::Wood)]
+        );
+        assert_eq!(
+            heard_after(&mut app, |settings| settings.volume_percent = 60),
+            [hit(BatMaterial::Wood)]
+        );
+        assert_eq!(
+            heard_after(&mut app, |settings| {
+                settings.bat = BatMaterial::Aluminum;
+                settings.volume_percent = 50;
+            }),
+            [hit(BatMaterial::Aluminum)],
+            "both at once play it once"
+        );
+    }
+
+    #[test]
+    fn a_new_color_or_shape_is_silent() {
+        for bat in BatMaterial::ALL {
+            let mut app = preview_app(PlayerSettings {
+                bat,
+                ..PlayerSettings::default()
+            });
+            assert_eq!(
+                heard_after(&mut app, |settings| settings.wood_color = WoodColor::Black),
+                []
+            );
+            assert_eq!(
+                heard_after(&mut app, |settings| settings.aluminum_color =
+                    AluminumColor::Red),
+                []
+            );
+            assert_eq!(
+                heard_after(&mut app, |settings| settings.aluminum_shape =
+                    AluminumShape::TwoPiece),
+                []
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_bat_plays_nothing_when_muted_or_at_zero() {
+        for (sound_enabled, volume_percent) in [(false, 50), (true, 0)] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(PlayerSettings {
+                    sound_enabled,
+                    volume_percent,
+                    ..PlayerSettings::default()
+                })
+                .insert_resource(GameAssets {
+                    sounds: SoundCue::ALL
+                        .iter()
+                        .map(|cue| (*cue, Handle::default()))
+                        .collect(),
+                    ..GameAssets::default()
+                })
+                .add_message::<PlaySound>()
+                .add_systems(
+                    Update,
+                    (super::preview_sound_change, play_sound_cues).chain(),
+                );
+            app.update();
+            let mut playing = app.world_mut().query::<&PlaybackSettings>();
+            app.world_mut().resource_mut::<PlayerSettings>().bat = BatMaterial::Aluminum;
+            app.update();
+            assert_eq!(playing.iter(app.world()).count(), 0);
+            // Heard again, the same change plays.
+            let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+            settings.sound_enabled = true;
+            settings.volume_percent = 50;
+            settings.bat = BatMaterial::Wood;
+            app.update();
+            assert_eq!(playing.iter(app.world()).count(), 1);
+        }
+    }
+
+    // --- Spec 012 T015: the files (contracts/bat-sounds.md `The files`) --------------------------
+
+    /// A sound file's samples, from -1 to 1. The header is the plain 44 bytes.
+    fn samples(cue: SoundCue) -> Vec<f64> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(cue.asset_path());
+        let bytes = std::fs::read(&path).unwrap_or_else(|_| panic!("{path:?}"));
+        assert!(bytes.len() <= 30 * 1024, "{cue:?}: {} bytes", bytes.len());
+        assert_eq!(&bytes[36..40], b"data", "{cue:?}");
+        bytes[44..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| f64::from(i16::from_le_bytes(*pair)) / 32_768.0)
+            .collect()
+    }
+
+    const RATE: f64 = 22_050.0;
+
+    fn level(samples: &[f64]) -> f64 {
+        (samples.iter().map(|x| x * x).sum::<f64>() / samples.len() as f64).sqrt()
+    }
+
+    /// The level of the loudest 50 ms, in dB below full scale.
+    fn loudest_50_ms(samples: &[f64]) -> f64 {
+        let window = (0.05 * RATE) as usize;
+        let loudest = samples.windows(window).map(level).fold(0.0, f64::max);
+        20.0 * loudest.log10()
+    }
+
+    /// Seconds to the last 5 ms that are within 30 dB of the loudest 5 ms.
+    fn rings_for(samples: &[f64]) -> f64 {
+        let window = (0.005 * RATE) as usize;
+        let levels: Vec<f64> = samples.chunks(window).map(level).collect();
+        let floor = levels.iter().copied().fold(0.0, f64::max) * 10_f64.powf(-30.0 / 20.0);
+        let last = levels.iter().rposition(|level| *level >= floor).unwrap();
+        (last * window) as f64 / RATE
+    }
+
+    /// Seconds until the first sample at half the loudest one.
+    fn starts_after(samples: &[f64]) -> f64 {
+        let peak = samples.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
+        let first = samples.iter().position(|x| x.abs() >= peak / 2.0).unwrap();
+        first as f64 / RATE
+    }
+
+    #[test]
+    fn every_bat_sound_starts_at_once_and_is_as_loud_as_the_one_it_replaces() {
+        for cue in SoundCue::ALL {
+            let SoundCue::Bat(_, kind) = cue else {
+                continue;
+            };
+            let samples = samples(cue);
+            let start = starts_after(&samples);
+            assert!(start <= 0.002, "{cue:?} starts after {start} s");
+            let replaced = match kind {
+                HitSound::Ordinary => -14.7,
+                HitSound::SweetSpot => -14.4,
+                HitSound::Foul => -8.7,
+            };
+            let loudness = loudest_50_ms(&samples);
+            assert!(
+                (loudness - replaced).abs() <= 3.0,
+                "{cue:?}: {loudness:.1} dB for {replaced} dB"
+            );
+            let peak = samples.iter().fold(0.0_f64, |peak, x| peak.max(x.abs()));
+            assert!(peak < 0.999, "{cue:?} is cut off at full scale");
+        }
+    }
+
+    #[test]
+    fn every_bat_sound_is_heard_over_the_whooshes() {
+        for whoosh in [SoundCue::Pitch, SoundCue::Swing] {
+            let quiet = loudest_50_ms(&samples(whoosh));
+            for cue in SoundCue::ALL {
+                if matches!(cue, SoundCue::Bat(..)) {
+                    let hit = loudest_50_ms(&samples(cue));
+                    assert!(
+                        hit - quiet >= 3.0,
+                        "{cue:?} is {hit:.1} dB, {whoosh:?} {quiet:.1} dB"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aluminum_rings_at_least_twice_as_long_as_wood() {
+        use HitSound::{Foul, Ordinary, SweetSpot};
+        let wood = |kind| rings_for(&samples(SoundCue::Bat(BatMaterial::Wood, kind)));
+        let aluminum = |kind| rings_for(&samples(SoundCue::Bat(BatMaterial::Aluminum, kind)));
+        for kind in [Ordinary, SweetSpot] {
+            assert!(wood(kind) <= 0.120, "wood {kind:?}: {} s", wood(kind));
+            let ping = aluminum(kind);
+            assert!(ping >= 2.0 * wood(kind), "aluminum {kind:?}: {ping} s");
+        }
+        assert!((0.40..=0.60).contains(&aluminum(Ordinary)));
+        assert!(aluminum(Foul) > wood(Foul));
     }
 
     #[test]

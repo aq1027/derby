@@ -1049,6 +1049,32 @@ mod tests {
         }
     }
 
+    /// Spec 012 T015: the game opens offline only if every sound it loads is in the list, and a
+    /// file no longer there would stop the list from being saved at all.
+    #[test]
+    fn the_offline_list_names_every_sound_the_game_loads_and_no_other() {
+        use crate::presentation::animation::SoundCue;
+        let worker = include_str!("../../web/service-worker.js");
+        let mut listed: Vec<&str> = worker
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("\"./assets/"))
+            .filter_map(|line| line.strip_suffix("\","))
+            .filter(|path| path.starts_with("audio/"))
+            .collect();
+        let mut loaded: Vec<&str> = SoundCue::ALL.iter().map(|cue| cue.asset_path()).collect();
+        let mut files: Vec<String> = std::fs::read_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/audio"),
+        )
+        .unwrap()
+        .map(|entry| format!("audio/{}", entry.unwrap().file_name().to_string_lossy()))
+        .collect();
+        listed.sort_unstable();
+        loaded.sort_unstable();
+        files.sort_unstable();
+        assert_eq!(listed, loaded);
+        assert_eq!(files, loaded, "no unused sound in assets/audio");
+    }
+
     #[test]
     fn css_hex_is_lowercase_and_carries_alpha_only_when_translucent() {
         assert_eq!(css_hex(Color::srgb(1.0, 0.5, 0.0)), "#ff8000");

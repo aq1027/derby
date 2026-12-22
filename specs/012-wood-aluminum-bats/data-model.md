@@ -36,7 +36,7 @@ after it; the knob is at most 0.05 below 0 and narrower than a hand.
 | Sweet-spot hit | `wood_sweet.wav` | `aluminum_sweet.wav` | `sweet_spot.wav` |
 | Foul | `wood_foul.wav` | `aluminum_foul.wav` | `foul.wav` |
 
-During User Story 2 only, aluminum has a second set, `aluminum_modern_*.wav` (research R4).
+Aluminum's are the classic ping, the owner's pick (research R4).
 
 ## Player settings (storage, changed)
 

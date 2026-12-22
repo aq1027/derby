@@ -44,7 +44,11 @@ redone if the better bat came later.
 - Q: Which barrel colors does aluminum come in? → A: Silver, Black, Blue and Red, each with the black grip.
 - Q: Should wood also come in two-tone finishes? → A: No, one color only for now.
 - Q: What kind of "bing" does aluminum make? → A: Two are made, a classic loud ping that rings for about half a second and a short
-  modern one of about a quarter of a second. The owner plays both and picks one by ear; only that one is kept.
+  modern one of about a quarter of a second. The owner plays both and picks one by ear; only that one is kept. (Picked
+  2026-12-21: the classic ping.)
+- Q: The bat was hard to hear in the T020 playtest: the pitch swoosh and the home run sound are too loud. What changes? → A: The
+  pitch swoosh is made quieter, and the home run sound is taken out (owner, 2026-12-21). The swing whoosh is made quieter by the same
+  amount, because it is the one that plays over the hit (Claude's reading of the same complaint).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -173,7 +177,8 @@ batter's hands. Each matches its name and is told apart from the others.
   ordinary hit rings for about half a second, and a modern one whose ordinary hit rings for about a quarter of a second. The game
   MUST be released with only the picked version, and players are not offered the choice.
 - **FR-009**: The two materials' sounds MUST be about as loud as each other and as today's, and MUST start at the moment the bat
-  meets the ball. The pitch, swing and home run sounds MUST stay as they are.
+  meets the ball. The pitch and swing whooshes MUST be clearly quieter than every bat sound, and a home run MUST sound like the
+  hit alone, with no sound of its own (changed by the T020 playtest).
 - **FR-010**: Changing the material in Settings MUST play that bat's ordinary hit once at the set volume, and changing the volume
   MUST be heard with the picked bat's hit.
 - **FR-011**: Settings MUST show the bat's rows in a new tab, Customization, after General: Bat (Wood or Aluminum), Bat color and,
@@ -251,4 +256,4 @@ batter's hands. Each matches its name and is told apart from the others.
 - A full customizer: free color choice, separate handle and barrel colors, grip color, logos, names or engraving.
 - Two-tone wood bats, wood grain that can be read up close, and composite bats as a third material.
 - Broken bats, bat flips and dropping the bat to run.
-- New pitch, swing whoosh and home run sounds, and a crowd.
+- New pitch and swing whooshes (today's are only made quieter), a new home run sound, and a crowd.

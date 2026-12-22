@@ -62,8 +62,8 @@ Record the browser, device, viewport, input and result in `tests/browser-smoke.m
 
 1. Hit with wood: a crack? With aluminum: a bing?
 2. Can you hear a sweet-spot hit, an ordinary one and a foul apart, with each bat?
-3. On the Customization tab, switch **Ping** between Classic and Modern and hit a few with each. Which one stays?
-4. Is either bat too loud or too quiet next to the other sounds?
+3. Which ping stays, Classic or Modern? (Answered 2026-12-21: Classic. The temporary Ping row is gone.)
+4. Is either bat easy to hear over the pitch and swing whooshes? Is a whoosh now too quiet? A home run has no sound of its own.
 5. Ten hits without looking, five of each bat in a mixed order: can you name it every time? Claude makes a small page that plays them and
    keeps the answers.
 

@@ -454,7 +454,7 @@ test("after switching both hands to Left, the first pitch and swing are as smoot
 
 test("a sound that does not load shows the game's own failure screen", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one browser is enough");
-  await page.route("**/contact.wav", (route) => route.abort());
+  await page.route("**/wood_hit.wav", (route) => route.abort());
   await page.goto("/");
   await expect(page.locator("html[data-ready]")).toBeAttached({ timeout: 60_000 });
   await expect(page.locator("#loading")).toBeHidden();
@@ -462,7 +462,7 @@ test("a sound that does not load shows the game's own failure screen", async ({ 
   await shot(page, testInfo, "load-failure");
   expect(await findPrimaryButton(page), "a Retry button").not.toBeNull();
   // The retry works once the sound is there.
-  await page.unroute("**/contact.wav");
+  await page.unroute("**/wood_hit.wav");
   const retry = await findPrimaryButton(page);
   await page.mouse.click(retry.x, retry.y);
   await page.waitForTimeout(2_000);
@@ -1099,7 +1099,7 @@ test("the picture of the bat is never taken for a button", async ({ page }, test
     await reloadGame(page);
     const layout = await customizationByPointer(page, false);
     await shot(page, testInfo, `picture-${name}`);
-    expect(layout.controls.map((control) => control.kind), name).toEqual(["stepper"]);
+    expect(layout.controls.map((control) => control.kind), name).toEqual(tabControls(false)[CUSTOMIZATION]);
     expect(layout.back, name).not.toBeNull();
     expect(layout.restore, name).not.toBeNull();
   }
