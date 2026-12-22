@@ -11,7 +11,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::settings::{SettingRow, SettingsTab, Step, apply_step, apply_toggle};
-use super::widgets::{FocusOrder, FocusScope, Focusable, UiFocus, stop_displayed};
+use super::widgets::{FocusOrder, FocusScope, Focusable, LayoutQuery, UiFocus, stop_displayed};
 use super::{SettingsOverlay, UiScreen, ui_screen};
 use crate::app::{Initialization, RetryLoading};
 use crate::game::{PauseRequested, RestartRound, ReturnToTitle, StartRound};
@@ -184,7 +184,7 @@ pub fn navigate_focus(
     mut focus: ResMut<UiFocus>,
     stops: Query<(Entity, &FocusScope, &FocusOrder)>,
     focusables: Query<&Focusable>,
-    layout: Query<(&Node, Option<&ChildOf>)>,
+    layout: LayoutQuery,
 ) {
     let screen = ui_screen(initialization.state(), &overlay);
     let order = focus_order(

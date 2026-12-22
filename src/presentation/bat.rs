@@ -8,7 +8,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::platform::persistence::{AluminumColor, BatMaterial, PlayerSettings, WoodColor};
+use crate::platform::persistence::{
+    AluminumColor, AluminumShape, BatMaterial, PlayerSettings, WoodColor,
+};
 
 /// How far the knob goes below the bottom hand's end of the bat, in lengths of the bat.
 pub const KNOB_DEPTH: f32 = 0.05;
@@ -24,6 +26,10 @@ const HANDLE_RADIUS: f32 = 0.027;
 const BARREL_RADIUS: f32 = 0.055;
 const TAPER_START: f32 = 0.34;
 const TAPER_END: f32 = 0.70;
+/// Where a two-piece bat's barrel meets its handle, and the radius on either side.
+const LIP: f32 = 0.42;
+const LIP_HANDLE_RADIUS: f32 = 0.0285;
+const LIP_BARREL_RADIUS: f32 = 0.037;
 /// Where the barrel starts to close.
 const ROUNDING_START: f32 = 0.95;
 
@@ -47,8 +53,39 @@ const fn width(along: f32, radius: f32) -> Width {
     Width { along, radius }
 }
 
-/// The one-piece bat, from the knob to the rounded end.
+/// The one-piece bat, from the knob to the rounded end: a smooth swell from handle to barrel.
 pub fn one_piece() -> Vec<Width> {
+    let handle = width(TAPER_START, HANDLE_RADIUS);
+    let mut swell = vec![handle];
+    swell.extend(eased(handle, width(TAPER_END, BARREL_RADIUS)));
+    turned_bat(&swell)
+}
+
+/// The two-piece bat: the barrel starts at a lip all the way round, then swells as the one-piece's.
+pub fn two_piece() -> Vec<Width> {
+    let lip = width(LIP, LIP_BARREL_RADIUS);
+    let mut swell = vec![
+        width(TAPER_START, HANDLE_RADIUS),
+        width(LIP, LIP_HANDLE_RADIUS),
+        lip,
+    ];
+    swell.extend(eased(lip, width(TAPER_END, BARREL_RADIUS)));
+    turned_bat(&swell)
+}
+
+/// The widths after `from`, up to `to`, easing out of the one and into the other.
+fn eased(from: Width, to: Width) -> impl Iterator<Item = Width> {
+    (1..=TAPER_STEPS).map(move |step| {
+        let share = step as f32 / TAPER_STEPS as f32;
+        width(
+            from.along + (to.along - from.along) * share,
+            from.radius + (to.radius - from.radius) * share * share * (3.0 - 2.0 * share),
+        )
+    })
+}
+
+/// A whole bat: the knob and handle, `swell` up to the barrel, and the barrel with its rounded end.
+fn turned_bat(swell: &[Width]) -> Vec<Width> {
     let mut widths = vec![
         width(-KNOB_DEPTH, 0.0),
         width(-KNOB_DEPTH, 0.030),
@@ -60,15 +97,8 @@ pub fn one_piece() -> Vec<Width> {
         width(0.0, 0.026),
         width(0.15, 0.025),
         width(GRIP_END, HANDLE_RADIUS),
-        width(TAPER_START, HANDLE_RADIUS),
     ];
-    widths.extend((1..=TAPER_STEPS).map(|step| {
-        let share = step as f32 / TAPER_STEPS as f32;
-        width(
-            TAPER_START + (TAPER_END - TAPER_START) * share,
-            HANDLE_RADIUS + (BARREL_RADIUS - HANDLE_RADIUS) * share * share * (3.0 - 2.0 * share),
-        )
-    }));
+    widths.extend(swell);
     widths.push(width(ROUNDING_START, BARREL_RADIUS));
     widths.extend((1..ROUNDING_STEPS).map(|step| {
         let (sin, cos) = (step as f32 / ROUNDING_STEPS as f32 * FRAC_PI_2).sin_cos();
@@ -107,6 +137,9 @@ pub struct Finish {
     pub metallic: f32,
     /// From a sharp line of light (0) to none (1).
     pub roughness: f32,
+    /// How much of the light bounces off before it takes the color, from none (0) to the game's
+    /// usual (0.5). More than a little turns a dark wood pale. Metal does not use it.
+    pub reflectance: f32,
 }
 
 impl Finish {
@@ -115,6 +148,7 @@ impl Finish {
             base_color: self.color,
             metallic: self.metallic,
             perceptual_roughness: self.roughness,
+            reflectance: self.reflectance,
             ..default()
         }
     }
@@ -125,34 +159,59 @@ const GRIP_TAPE: Finish = Finish {
     color: Color::srgb(0.05, 0.05, 0.055),
     metallic: 0.0,
     roughness: 0.85,
+    reflectance: WOOD_REFLECTANCE,
 };
+/// A dull shine, so that the wood keeps its color in the light.
+const WOOD_REFLECTANCE: f32 = 0.15;
 
-/// A bat as it is drawn: its material, in that material's color.
+/// A bat as it is drawn: its material, in that material's color, and an aluminum one's shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BatLook {
     Wood(WoodColor),
-    Aluminum(AluminumColor),
+    Aluminum(AluminumColor, AluminumShape),
 }
 
 impl BatLook {
-    pub const ALL: [BatLook; 10] = [
-        BatLook::Wood(WoodColor::Natural),
-        BatLook::Wood(WoodColor::Brown),
-        BatLook::Wood(WoodColor::Cherry),
-        BatLook::Wood(WoodColor::Mahogany),
-        BatLook::Wood(WoodColor::Walnut),
-        BatLook::Wood(WoodColor::Black),
-        BatLook::Aluminum(AluminumColor::Silver),
-        BatLook::Aluminum(AluminumColor::Black),
-        BatLook::Aluminum(AluminumColor::Blue),
-        BatLook::Aluminum(AluminumColor::Red),
-    ];
+    /// Every bat there is.
+    pub fn all() -> Vec<Self> {
+        let woods = WoodColor::ALL.map(BatLook::Wood);
+        let metals = AluminumColor::ALL
+            .into_iter()
+            .flat_map(|color| AluminumShape::ALL.map(|shape| BatLook::Aluminum(color, shape)));
+        woods.into_iter().chain(metals).collect()
+    }
 
     /// The bat picked in the settings.
     pub fn of(settings: &PlayerSettings) -> Self {
         match settings.bat {
             BatMaterial::Wood => BatLook::Wood(settings.wood_color),
-            BatMaterial::Aluminum => BatLook::Aluminum(settings.aluminum_color),
+            BatMaterial::Aluminum => {
+                BatLook::Aluminum(settings.aluminum_color, settings.aluminum_shape)
+            }
+        }
+    }
+
+    /// Picks this bat in the settings.
+    #[cfg(test)]
+    pub fn pick(self, settings: &mut PlayerSettings) {
+        match self {
+            BatLook::Wood(color) => {
+                settings.bat = BatMaterial::Wood;
+                settings.wood_color = color;
+            }
+            BatLook::Aluminum(color, shape) => {
+                settings.bat = BatMaterial::Aluminum;
+                settings.aluminum_color = color;
+                settings.aluminum_shape = shape;
+            }
+        }
+    }
+
+    /// Its shape list. A wood bat is always one piece.
+    pub fn widths(self) -> Vec<Width> {
+        match self {
+            BatLook::Aluminum(_, AluminumShape::TwoPiece) => two_piece(),
+            BatLook::Wood(_) | BatLook::Aluminum(_, AluminumShape::OnePiece) => one_piece(),
         }
     }
 
@@ -160,24 +219,30 @@ impl BatLook {
     pub fn finishes(self) -> [Finish; 2] {
         match self {
             BatLook::Wood(color) => [wood(color); 2],
-            BatLook::Aluminum(color) => [GRIP_TAPE, aluminum(color)],
+            BatLook::Aluminum(color, _) => [GRIP_TAPE, aluminum(color)],
         }
     }
 }
 
-fn wood(color: WoodColor) -> Finish {
-    let (color, roughness) = match color {
+fn wood(name: WoodColor) -> Finish {
+    let (color, roughness) = match name {
         WoodColor::Natural => (Color::srgb(0.86, 0.71, 0.46), 0.5),
-        WoodColor::Brown => (Color::srgb(0.42, 0.25, 0.12), 0.65),
-        WoodColor::Cherry => (Color::srgb(0.45, 0.13, 0.07), 0.65),
-        WoodColor::Mahogany => (Color::srgb(0.27, 0.08, 0.05), 0.7),
+        WoodColor::Brown => (Color::srgb(0.36, 0.20, 0.09), 0.65),
+        WoodColor::Cherry => (Color::srgb(0.36, 0.09, 0.055), 0.65),
+        WoodColor::Mahogany => (Color::srgb(0.21, 0.055, 0.04), 0.7),
         WoodColor::Walnut => (Color::srgb(0.20, 0.12, 0.07), 0.7),
-        WoodColor::Black => (Color::srgb(0.035, 0.035, 0.04), 0.7),
+        WoodColor::Black => (Color::srgb(0.018, 0.018, 0.02), 0.7),
     };
     Finish {
         color,
         metallic: 0.0,
         roughness,
+        // Black has only its shine to show, and any more of it is the gray of the backdrop.
+        reflectance: if name == WoodColor::Black {
+            0.05
+        } else {
+            WOOD_REFLECTANCE
+        },
     }
 }
 
@@ -192,6 +257,7 @@ fn aluminum(color: AluminumColor) -> Finish {
         color,
         metallic: 1.0,
         roughness: 0.3,
+        reflectance: 0.5,
     }
 }
 
@@ -308,7 +374,7 @@ fn lit(finish: Finish, down: f32) -> Vec3 {
 /// A picture of the bat lying down, knob to the left, on nothing. It is made from the same shape list
 /// and the same colors as the bat in the batter's hands, so the two cannot differ.
 pub fn bat_picture(look: BatLook) -> Image {
-    let widths = one_piece();
+    let widths = look.widths();
     let looks = PICTURE_LOOKS as f32;
     let columns = (PICTURE_SIZE.x * PICTURE_LOOKS) as usize;
     let along = |column: usize| picture_along((column as f32 + 0.5) / looks);
@@ -393,28 +459,30 @@ mod tests {
 
     #[test]
     fn the_shape_runs_from_the_knob_to_a_closed_end_and_never_goes_back() {
-        let widths = one_piece();
-        assert_eq!(widths[0], width(-KNOB_DEPTH, 0.0));
-        assert_eq!(*widths.last().unwrap(), width(BAT_LENGTH, 0.0));
-        for pair in widths.windows(2) {
-            assert!(pair[0].along <= pair[1].along, "{pair:?}");
+        for widths in [one_piece(), two_piece()] {
+            assert_eq!(widths[0], width(-KNOB_DEPTH, 0.0));
+            assert_eq!(*widths.last().unwrap(), width(BAT_LENGTH, 0.0));
+            for pair in widths.windows(2) {
+                assert!(pair[0].along <= pair[1].along, "{pair:?}");
+            }
+            // Closed in the middle too: no gap from end to end.
+            assert!(widths[1..widths.len() - 1].iter().all(|w| w.radius > 0.0));
         }
-        // Closed in the middle too: the bat is one piece from end to end.
-        assert!(widths[1..widths.len() - 1].iter().all(|w| w.radius > 0.0));
     }
 
     #[test]
     fn past_the_knob_the_shape_is_inside_todays_two_boxes() {
-        let widths = one_piece();
-        for step in 0..=2_000 {
-            let along = KNOB_END + (BAT_LENGTH - KNOB_END) * step as f32 / 2_000.0;
-            let thickness = if along <= BAT_LENGTH * BAT_HANDLE_SHARE {
-                BAT_HANDLE_THICKNESS
-            } else {
-                BAT_BARREL_THICKNESS
-            };
-            let radius = radius_at(&widths, along);
-            assert!(radius <= thickness * 0.5 + 1e-6, "{along}: {radius}");
+        for widths in [one_piece(), two_piece()] {
+            for step in 0..=2_000 {
+                let along = KNOB_END + (BAT_LENGTH - KNOB_END) * step as f32 / 2_000.0;
+                let thickness = if along <= BAT_LENGTH * BAT_HANDLE_SHARE {
+                    BAT_HANDLE_THICKNESS
+                } else {
+                    BAT_BARREL_THICKNESS
+                };
+                let radius = radius_at(&widths, along);
+                assert!(radius <= thickness * 0.5 + 1e-6, "{along}: {radius}");
+            }
         }
     }
 
@@ -460,15 +528,79 @@ mod tests {
         );
     }
 
+    // --- Spec 012 T024: the two-piece body (contracts/bat-look.md `Shape`) ---
+
+    #[test]
+    fn the_two_piece_bat_has_one_lip_between_the_grip_and_the_barrel() {
+        let widths = two_piece();
+        assert_eq!(steps_in(&widths), 1);
+        assert_eq!(steps_in(&one_piece()), 0);
+        let [before, after] = [LIP - 0.002, LIP + 0.002].map(|along| radius_at(&widths, along));
+        assert!(after - before > 0.007, "{before} to {after}");
+        assert!((GRIP_END..TAPER_END).contains(&LIP));
+        // It only swells, and away from the lip it is the one-piece bat.
+        let body = widths
+            .iter()
+            .filter(|w| (GRIP_END..=TAPER_END).contains(&w.along))
+            .collect::<Vec<_>>();
+        assert!(body.windows(2).all(|pair| pair[0].radius <= pair[1].radius));
+        let outside = |widths: Vec<Width>| {
+            let mut kept = widths;
+            kept.retain(|w| w.along <= GRIP_END || w.along >= TAPER_END);
+            kept
+        };
+        assert_eq!(outside(two_piece()), outside(one_piece()));
+    }
+
+    /// So one grip part serves both, and only the body is made twice.
+    #[test]
+    fn both_shapes_have_the_same_grip_part() {
+        let grip = |widths: &[Width]| {
+            let [grip, _] = bat_meshes(widths);
+            [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL].map(|each| points(&grip, each))
+        };
+        assert_eq!(grip(&one_piece()), grip(&two_piece()));
+    }
+
+    #[test]
+    fn wood_is_always_one_piece_and_aluminum_is_as_picked() {
+        for look in BatLook::all() {
+            let two = matches!(look, BatLook::Aluminum(_, AluminumShape::TwoPiece));
+            assert_eq!(look.widths(), if two { two_piece() } else { one_piece() });
+        }
+        let settings = PlayerSettings {
+            aluminum_shape: AluminumShape::TwoPiece,
+            ..PlayerSettings::default()
+        };
+        assert_eq!(BatLook::of(&settings).widths(), one_piece());
+    }
+
+    #[test]
+    fn every_look_is_listed_once_and_can_be_picked() {
+        let looks = BatLook::all();
+        assert_eq!(looks.len(), 6 + 4 * 2);
+        for (index, look) in looks.iter().enumerate() {
+            assert!(!looks[index + 1..].contains(look), "{look:?}");
+            let mut settings = PlayerSettings::default();
+            look.pick(&mut settings);
+            assert_eq!(BatLook::of(&settings), *look);
+        }
+    }
+
     // --- Spec 012 T002: the mesh ---
 
     /// Every edge has a triangle on both sides, over the two parts together.
     #[test]
     fn the_two_parts_together_are_closed_and_face_outward() {
-        let meshes = bat_meshes(&one_piece());
+        for widths in [one_piece(), two_piece()] {
+            assert_closed_and_facing_outward(&bat_meshes(&widths));
+        }
+    }
+
+    fn assert_closed_and_facing_outward(meshes: &[Mesh; 2]) {
         let mut edges: HashMap<[[i32; 3]; 2], i32> = HashMap::new();
         let mut volume = 0.0;
-        for mesh in &meshes {
+        for mesh in meshes {
             let positions = points(mesh, Mesh::ATTRIBUTE_POSITION);
             let normals = points(mesh, Mesh::ATTRIBUTE_NORMAL);
             for corners in triangles(mesh) {
@@ -499,8 +631,11 @@ mod tests {
     /// A left-handed batter holds the same mesh (spec 011 research R2).
     #[test]
     fn each_part_is_its_own_mirror_image() {
-        for mesh in &bat_meshes(&one_piece()) {
-            let positions = points(mesh, Mesh::ATTRIBUTE_POSITION);
+        for mesh in [one_piece(), two_piece()]
+            .iter()
+            .flat_map(|widths| bat_meshes(widths))
+        {
+            let positions = points(&mesh, Mesh::ATTRIBUTE_POSITION);
             for position in &positions {
                 let mirror = Vec3::new(-position.x, position.y, position.z);
                 assert!(
@@ -524,8 +659,11 @@ mod tests {
             (attributes, wide, mesh.primitive_topology())
         };
         let cuboid = Mesh::from(Cuboid::default());
-        for mesh in &bat_meshes(&one_piece()) {
-            assert_eq!(layout(mesh), layout(&cuboid));
+        for mesh in [one_piece(), two_piece()]
+            .iter()
+            .flat_map(|widths| bat_meshes(widths))
+        {
+            assert_eq!(layout(&mesh), layout(&cuboid));
             assert_eq!(mesh.asset_usage, cuboid.asset_usage);
         }
     }
@@ -533,23 +671,25 @@ mod tests {
     /// The parts meet where the grip ends, whatever the two are made of.
     #[test]
     fn the_grip_part_ends_where_the_body_begins() {
-        let [grip, body] = bat_meshes(&one_piece()).map(|mesh| {
-            let along = points(&mesh, Mesh::ATTRIBUTE_POSITION)
-                .into_iter()
-                .map(|point| point.z);
-            along.fold((f32::MAX, f32::MIN), |(low, high), z| {
-                (low.min(z), high.max(z))
-            })
-        });
-        assert_eq!(grip, (-KNOB_DEPTH, GRIP_END));
-        assert_eq!(body, (GRIP_END, BAT_LENGTH));
+        for widths in [one_piece(), two_piece()] {
+            let [grip, body] = bat_meshes(&widths).map(|mesh| {
+                let along = points(&mesh, Mesh::ATTRIBUTE_POSITION)
+                    .into_iter()
+                    .map(|point| point.z);
+                along.fold((f32::MAX, f32::MIN), |(low, high), z| {
+                    (low.min(z), high.max(z))
+                })
+            });
+            assert_eq!(grip, (-KNOB_DEPTH, GRIP_END));
+            assert_eq!(body, (GRIP_END, BAT_LENGTH));
+        }
     }
 
     // --- Spec 012 T008: the finishes (contracts/bat-look.md `Finish`) ---
 
     #[test]
     fn wood_is_one_dull_color_and_aluminum_is_shiny_metal_with_a_black_grip() {
-        for look in BatLook::ALL {
+        for look in BatLook::all() {
             let [grip, body] = look.finishes();
             match look {
                 BatLook::Wood(_) => {
@@ -557,7 +697,7 @@ mod tests {
                     assert_eq!(body.metallic, 0.0, "{look:?}");
                     assert!(body.roughness >= 0.5, "{look:?}: a dull shine");
                 }
-                BatLook::Aluminum(_) => {
+                BatLook::Aluminum(..) => {
                     assert_eq!(body.metallic, 1.0, "{look:?}");
                     assert!(body.roughness <= 0.35, "{look:?}: a bright line");
                     assert_eq!(grip.metallic, 0.0);
@@ -581,7 +721,10 @@ mod tests {
                 };
                 assert_eq!(BatLook::of(&settings), BatLook::Wood(wood_color));
                 settings.bat = BatMaterial::Aluminum;
-                assert_eq!(BatLook::of(&settings), BatLook::Aluminum(aluminum_color));
+                assert_eq!(
+                    BatLook::of(&settings),
+                    BatLook::Aluminum(aluminum_color, AluminumShape::OnePiece)
+                );
             }
         }
     }
@@ -619,11 +762,11 @@ mod tests {
 
     #[test]
     fn the_picture_has_the_grips_color_in_the_grip_and_the_barrels_in_the_barrel() {
-        for look in BatLook::ALL {
+        for look in BatLook::all() {
             let dots = Dots::of(look);
             for (along, finish) in [0.15, 0.85].into_iter().zip(look.finishes()) {
                 // Below the middle, clear of the line of light.
-                let below = radius_at(&one_piece(), along) * PICTURE_SCALE * 0.6;
+                let below = radius_at(&look.widths(), along) * PICTURE_SCALE * 0.6;
                 let y = (PICTURE_SIZE.y as f32 * 0.5 + below) as u32;
                 let (shown, cover) = dots.at(column(along), y);
                 assert_eq!(cover, 1.0, "{look:?} at {along}");
@@ -646,7 +789,10 @@ mod tests {
             rows.map(|y| dots.at(column(0.85), y).0.min_element())
                 .fold(0.0, f32::max)
         };
-        let metal = brightest(BatLook::Aluminum(AluminumColor::Black));
+        let metal = brightest(BatLook::Aluminum(
+            AluminumColor::Black,
+            AluminumShape::OnePiece,
+        ));
         let wood = brightest(BatLook::Wood(WoodColor::Black));
         assert!(metal > 0.6, "{metal}");
         assert!(wood < 0.3, "{wood}");
@@ -673,10 +819,26 @@ mod tests {
         assert_eq!((dots.height(0), dots.height(last_x)), (0, 0));
     }
 
+    #[test]
+    fn the_picture_shows_the_lip_of_a_two_piece_bat_only() {
+        for color in AluminumColor::ALL {
+            for shape in AluminumShape::ALL {
+                let dots = Dots::of(BatLook::Aluminum(color, shape));
+                let [before, after] =
+                    [LIP - 0.006, LIP + 0.006].map(|along| dots.height(column(along)));
+                let step = after - before;
+                match shape {
+                    AluminumShape::OnePiece => assert!(step <= 2, "{color:?}: {step}"),
+                    AluminumShape::TwoPiece => assert!(step >= 12, "{color:?}: {step}"),
+                }
+            }
+        }
+    }
+
     /// Wherever the bat meets the panel, the lighter edge is between them.
     #[test]
     fn a_lighter_edge_goes_all_round() {
-        for look in BatLook::ALL {
+        for look in BatLook::all() {
             let dots = Dots::of(look);
             let is_edge = |x: u32, y: u32| {
                 let (color, cover) = dots.at(x, y);
@@ -702,10 +864,11 @@ mod tests {
 
     #[test]
     fn every_bat_has_its_own_picture_the_same_every_time() {
-        let pictures = BatLook::ALL.map(|look| Dots::of(look).0);
+        let looks = BatLook::all();
+        let pictures: Vec<_> = looks.iter().map(|look| Dots::of(*look).0).collect();
         for (index, picture) in pictures.iter().enumerate() {
             assert!(pictures[index + 1..].iter().all(|other| other != picture));
         }
-        assert!(Dots::of(BatLook::ALL[0]).0 == pictures[0]);
+        assert!(Dots::of(looks[0]).0 == pictures[0]);
     }
 }

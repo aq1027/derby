@@ -6,6 +6,10 @@ them freely as long as the checks pass).
 
 ## Build (FR-001, FR-002, FR-016)
 
+> **Changed by spec 012**: the bat is no longer two blocks of light wood. It is one round, turned shape with a knob, handle, barrel
+> and rounded end, inside the two blocks' size past the knob, in the material, color and shape picked in Settings. See
+> [bat-look.md](../../012-wood-aluminum-bats/contracts/bat-look.md).
+
 Blocky figures from shared cuboid meshes; no assets, no third-party art.
 
 | Part | Size (w × h × d) | Parent joint |

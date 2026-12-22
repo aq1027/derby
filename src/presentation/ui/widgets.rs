@@ -101,13 +101,25 @@ impl UiFocus {
     }
 }
 
-/// Whether a focus stop is laid out: nothing between it and its menu's root has
-/// `Display::None`. The root itself is not checked, since it only shows from the frame its screen
-/// opens. Hidden stops (the Touch zones row without touch UI) are left out of the focus order.
-pub fn stop_displayed(entity: Entity, layout: &Query<(&Node, Option<&ChildOf>)>) -> bool {
+/// What says whether a node shows: its display, its own visibility, and its parent's.
+pub type LayoutQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Node,
+        Option<&'static Visibility>,
+        Option<&'static ChildOf>,
+    ),
+>;
+
+/// Whether a focus stop shows: nothing between it and its menu's root has `Display::None` or is
+/// hidden. The root itself is not checked, since it only shows from the frame its screen opens.
+/// Stops that do not show (the Touch zones row without touch UI, the Bat shape row with a wood
+/// bat, whose place is kept) are left out of the focus order.
+pub fn stop_displayed(entity: Entity, layout: &LayoutQuery) -> bool {
     let mut current = entity;
-    while let Ok((node, Some(parent))) = layout.get(current) {
-        if node.display == Display::None {
+    while let Ok((node, visibility, Some(parent))) = layout.get(current) {
+        if node.display == Display::None || visibility == Some(&Visibility::Hidden) {
             return false;
         }
         current = parent.parent();

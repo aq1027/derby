@@ -320,6 +320,21 @@ impl WoodColor {
         WoodColor::Black,
     ];
 
+    pub fn display_name(self) -> &'static str {
+        match self {
+            WoodColor::Natural => "Natural",
+            WoodColor::Brown => "Brown",
+            WoodColor::Cherry => "Cherry",
+            WoodColor::Mahogany => "Mahogany",
+            WoodColor::Walnut => "Walnut",
+            WoodColor::Black => "Black",
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+
     fn from_storage_name(name: &str) -> Option<Self> {
         match name {
             "natural" => Some(WoodColor::Natural),
@@ -353,6 +368,19 @@ impl AluminumColor {
         AluminumColor::Red,
     ];
 
+    pub fn display_name(self) -> &'static str {
+        match self {
+            AluminumColor::Silver => "Silver",
+            AluminumColor::Black => "Black",
+            AluminumColor::Blue => "Blue",
+            AluminumColor::Red => "Red",
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+
     fn from_storage_name(name: &str) -> Option<Self> {
         match name {
             "silver" => Some(AluminumColor::Silver),
@@ -377,6 +405,17 @@ pub enum AluminumShape {
 
 impl AluminumShape {
     pub const ALL: [AluminumShape; 2] = [AluminumShape::OnePiece, AluminumShape::TwoPiece];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            AluminumShape::OnePiece => "One-piece",
+            AluminumShape::TwoPiece => "Two-piece",
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
 
     fn from_storage_name(name: &str) -> Option<Self> {
         match name {

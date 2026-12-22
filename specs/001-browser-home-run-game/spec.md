@@ -59,6 +59,9 @@ on-screen result and replay another round immediately.
 4. **Given** sound is enabled, **When** a pitch, swing, contact, or home run occurs, **Then** distinct cues
    reinforce the corresponding event.
 
+   **Changed by spec 012**: a home run has no sound of its own; the hit is all that is heard, so that the bat is not drowned out.
+   See [bat-sounds.md](../012-wood-aluminum-bats/contracts/bat-sounds.md).
+
 ---
 
 ### User Story 3 - Install and Play Offline (Priority: P3)

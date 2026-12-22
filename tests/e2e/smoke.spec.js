@@ -687,11 +687,16 @@ async function expectSavedChange(page, before, fields) {
     .toBe(true);
 }
 
-/** Each tab's rows: steppers and toggles, in order (General's Touch zones only with touch). */
-function tabControls(touch) {
+/**
+ * Each tab's rows: steppers and toggles, in order (General's Touch zones only with touch,
+ * Customization's Bat shape only for an aluminum `bat`).
+ */
+function tabControls(touch, bat = "wood") {
   const general = ["stepper", "stepper", "stepper", "toggle"];
   if (touch) general.push("stepper");
-  return [general, ["stepper"], ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
+  const customization = ["stepper", "stepper"];
+  if (bat === "aluminum") customization.push("stepper");
+  return [general, customization, ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
 }
 
 /**
@@ -1041,6 +1046,25 @@ async function batByKeyboard(page, bat) {
   await expect.poll(async () => (await savedSettings(page))?.bat, { message: "the bat saved" }).toBe(bat);
 }
 
+/** Every part of this bat is unlike the default one's, so all of it is seen for the first time. */
+const RED_TWO_PIECE = { bat: "aluminum", aluminum_color: "red", aluminum_shape: "two_piece" };
+
+/** Waits until the save has every one of `fields`. */
+async function expectSaved(page, fields) {
+  await expect.poll(() => savedSettings(page), { message: `saved: ${JSON.stringify(fields)}` }).toMatchObject(fields);
+}
+
+/** From the title to a red two-piece aluminum bat, by keyboard; Settings stays up, on Bat shape. */
+async function redTwoPieceByKeyboard(page) {
+  await batByKeyboard(page, "aluminum");
+  await key(page, "Tab");
+  // Silver, and back round to Red.
+  await key(page, "ArrowLeft");
+  await key(page, "Tab");
+  await key(page, "ArrowRight");
+  await expectSaved(page, RED_TWO_PIECE);
+}
+
 /** By mouse or touch: Settings from the title, the Customization tab, then its buttons. */
 async function customizationByPointer(page, touch) {
   await pressAt(page, await titleSettingsButton(page), touch);
@@ -1080,17 +1104,89 @@ test("the bat picked by key, click or tap is kept after a reload", async ({ page
   expect(problems).toEqual([]);
 });
 
+// Spec 012 T023 (SC-005): the longest way, from the title and back to it, in under 20 seconds.
+test("a red two-piece aluminum bat is picked by key, click or tap in under 20 seconds, and kept", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  const seconds = async (pick) => {
+    const start = Date.now();
+    await pick();
+    await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+    const taken = (Date.now() - start) / 1000;
+    console.log(`a red two-piece bat in ${taken.toFixed(1)} s`);
+    expect(taken).toBeLessThan(20);
+  };
+  if (!touch) {
+    await seconds(async () => {
+      await redTwoPieceByKeyboard(page);
+      // Bat shape, then Back.
+      await key(page, "Tab");
+      await key(page, "Enter");
+    });
+    await reloadGame(page);
+    await expectSettingsKept(page, await savedSettings(page), RED_TWO_PIECE);
+    // Back to the default bat for the mouse.
+    await page.evaluate(() => localStorage.clear());
+    await reloadGame(page);
+  }
+  await seconds(async () => {
+    const wood = await customizationByPointer(page, touch);
+    expect(wood.controls.length, "no Bat shape for wood").toBe(tabControls(touch)[CUSTOMIZATION].length);
+    await pressAt(page, wood.controls[0].next, touch);
+    await expectSaved(page, { bat: "aluminum" });
+    let layout;
+    await expect
+      .poll(async () => (layout = await settingsLayout(page)).controls?.length, { message: "Bat shape shows" })
+      .toBe(tabControls(touch, "aluminum")[CUSTOMIZATION].length);
+    await pressAt(page, layout.controls[1].previous, touch);
+    await expectSaved(page, { aluminum_color: "red" });
+    await pressAt(page, layout.controls[2].next, touch);
+    await expectSaved(page, RED_TWO_PIECE);
+    await pressAt(page, layout.back, touch);
+  });
+  await reloadGame(page);
+  await expectSettingsKept(page, await savedSettings(page), RED_TWO_PIECE);
+
+  // With wood the row's place is empty: a press there does nothing, and the shape is still kept.
+  const aluminum = await customizationByPointer(page, touch);
+  await shot(page, testInfo, "bat-red-two-piece-picture");
+  await pressAt(page, aluminum.controls[0].next, touch);
+  await expectSaved(page, { ...RED_TWO_PIECE, bat: "wood" });
+  await expect
+    .poll(async () => (await settingsLayout(page)).controls?.length, { message: "Bat shape goes" })
+    .toBe(tabControls(touch)[CUSTOMIZATION].length);
+  await shot(page, testInfo, "bat-wood-empty-place");
+  await pressAt(page, aluminum.controls[2].next, touch);
+  await page.waitForTimeout(500);
+  await expectSaved(page, { ...RED_TWO_PIECE, bat: "wood" });
+  await pressAt(page, aluminum.controls[0].next, touch);
+  await expectSaved(page, RED_TWO_PIECE);
+  await pressAt(page, aluminum.back, touch);
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+  await startRound(page, touch);
+  await expectBatterOn(page, "left", "the round starts");
+  await shot(page, testInfo, "bat-red-two-piece-round");
+  expect(problems).toEqual([]);
+});
+
 test("the picture of the bat is never taken for a button", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one browser is enough");
   test.setTimeout(240_000);
   const problems = await openGame(page);
   const bats = [
-    { bat: "wood", wood_color: "natural" },
-    { bat: "wood", wood_color: "black" },
+    ...["natural", "brown", "cherry", "mahogany", "walnut", "black"].map((wood_color) => ({ bat: "wood", wood_color })),
     { bat: "aluminum", aluminum_color: "silver" },
     { bat: "aluminum", aluminum_color: "black" },
     { bat: "aluminum", aluminum_color: "blue" },
     { bat: "aluminum", aluminum_color: "red" },
+    ...["silver", "black", "blue", "red"].map((aluminum_color) => ({
+      bat: "aluminum",
+      aluminum_color,
+      aluminum_shape: "two_piece",
+    })),
   ];
   for (const bat of bats) {
     const name = Object.values(bat).join("-");
@@ -1099,26 +1195,26 @@ test("the picture of the bat is never taken for a button", async ({ page }, test
     await reloadGame(page);
     const layout = await customizationByPointer(page, false);
     await shot(page, testInfo, `picture-${name}`);
-    expect(layout.controls.map((control) => control.kind), name).toEqual(tabControls(false)[CUSTOMIZATION]);
+    expect(layout.controls.map((control) => control.kind), name).toEqual(tabControls(false, bat.bat)[CUSTOMIZATION]);
     expect(layout.back, name).not.toBeNull();
     expect(layout.restore, name).not.toBeNull();
   }
   expect(problems).toEqual([]);
 });
 
-// FR-016, SC-007: nothing about the aluminum bat is seen for the first time mid-pitch.
-test("after picking Aluminum, the first pitch and hit are as smooth as the second", async ({ page }, testInfo) => {
+// FR-016, SC-007: nothing about the bat is seen for the first time mid-pitch.
+test("after picking a red two-piece aluminum bat, the first pitch and hit are as smooth as the second", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one browser is enough");
   await watchLoading(page);
   const problems = await openGame(page);
-  await batByKeyboard(page, "aluminum");
+  await redTwoPieceByKeyboard(page);
   await key(page, "Escape");
   await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Escape leaves Settings" }).toBeNull();
   // Focus is back on the title's Settings button; Start is the stop before it.
   await key(page, "Shift+Tab");
   const { pitches, swings, missed } = await firstTwoPitches(page);
   console.log(
-    `aluminum's longest frame: pitches ${pitches.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
+    `a red two-piece bat's longest frame: pitches ${pitches.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
   );
   expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
   expect(pitches[0]).toBeLessThanOrEqual(pitches[1] + 50);

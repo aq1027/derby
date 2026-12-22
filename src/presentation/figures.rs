@@ -29,9 +29,11 @@ use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::{LoadParts, LoadState};
 use crate::game::pitch::Pitch;
 use crate::game::pitching::{Difficulty, Hand, MatchUp, mirror_point};
-use crate::platform::persistence::{CameraView, PlayerSettings, SystemMotionPreference};
+use crate::platform::persistence::{
+    AluminumShape, CameraView, PlayerSettings, SystemMotionPreference,
+};
 use crate::presentation::animation::flight_scene_position;
-use crate::presentation::bat::{BatLook, Finish, bat_meshes, one_piece};
+use crate::presentation::bat::{BatLook, Finish, bat_meshes, one_piece, two_piece};
 use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
@@ -2210,8 +2212,10 @@ pub enum BatPart {
 /// new (spec 012 research R3).
 #[derive(Resource)]
 struct BatParts {
-    /// The grip part and the body.
-    meshes: [Handle<Mesh>; 2],
+    /// The grip part, the same for both shapes.
+    grip: Handle<Mesh>,
+    one_piece: Handle<Mesh>,
+    two_piece: Handle<Mesh>,
     /// Each look's materials, for the grip part and the body.
     materials: Vec<(BatLook, [Handle<StandardMaterial>; 2])>,
 }
@@ -2228,23 +2232,32 @@ impl BatParts {
             made.push((finish, handle.clone()));
             handle
         };
+        let [grip, one_piece] = bat_meshes(&one_piece());
+        let [_, two_piece] = bat_meshes(&two_piece());
         Self {
-            meshes: bat_meshes(&one_piece()).map(|mesh| meshes.add(mesh)),
-            materials: BatLook::ALL
+            grip: meshes.add(grip),
+            one_piece: meshes.add(one_piece),
+            two_piece: meshes.add(two_piece),
+            materials: BatLook::all()
+                .into_iter()
                 .map(|look| (look, look.finishes().map(&mut material)))
-                .to_vec(),
+                .collect(),
         }
     }
 
     /// What `part` of a bat is drawn with.
     fn of(&self, look: BatLook, part: BatPart) -> (&Handle<Mesh>, &Handle<StandardMaterial>) {
-        let index = part as usize;
+        let mesh = match (part, look) {
+            (BatPart::Grip, _) => &self.grip,
+            (BatPart::Body, BatLook::Aluminum(_, AluminumShape::TwoPiece)) => &self.two_piece,
+            (BatPart::Body, _) => &self.one_piece,
+        };
         let (_, materials) = self
             .materials
             .iter()
             .find(|(other, _)| *other == look)
             .expect("every look is made");
-        (&self.meshes[index], &materials[index])
+        (mesh, &materials[part as usize])
     }
 }
 
@@ -4836,7 +4849,7 @@ mod tests {
         };
         for (((mesh, material), shape), finish) in drawn
             .into_iter()
-            .zip(bat_meshes(&one_piece()))
+            .zip(bat_meshes(&look.widths()))
             .zip(look.finishes())
         {
             let mesh = world.resource::<Assets<Mesh>>().get(mesh).unwrap();
@@ -4849,6 +4862,7 @@ mod tests {
                 color: material.base_color,
                 metallic: material.metallic,
                 roughness: material.perceptual_roughness,
+                reflectance: material.reflectance,
             };
             assert_eq!(shown, finish, "{context}: {look:?}");
         }
@@ -4905,16 +4919,9 @@ mod tests {
         let mut app = app_with_figures();
         let all_made = made(&app);
         let mut looks = Vec::new();
-        for look in BatLook::ALL {
-            let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
-            match look {
-                BatLook::Wood(color) => {
-                    (settings.bat, settings.wood_color) = (BatMaterial::Wood, color);
-                }
-                BatLook::Aluminum(color) => {
-                    (settings.bat, settings.aluminum_color) = (BatMaterial::Aluminum, color);
-                }
-            }
+        let mut bodies = Vec::new();
+        for look in BatLook::all() {
+            look.pick(&mut app.world_mut().resource_mut::<PlayerSettings>());
             app.update();
             assert_bat_drawn(&mut app, look, "in turn");
             let [grip, body] = drawn_bat(&mut app);
@@ -4922,10 +4929,14 @@ mod tests {
             let one_material = grip.1 == body.1;
             assert_eq!(one_material, matches!(look, BatLook::Wood(_)), "{look:?}");
             looks.push(body.1);
+            bodies.push(body.0);
         }
         looks.sort();
         looks.dedup();
-        assert_eq!(looks.len(), BatLook::ALL.len(), "each its own material");
+        bodies.sort();
+        bodies.dedup();
+        assert_eq!(looks.len(), 6 + 4, "each color its own material");
+        assert_eq!(bodies.len(), 2, "one-piece and two-piece");
         assert_eq!(made(&app), all_made);
     }
 
