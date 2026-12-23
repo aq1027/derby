@@ -1611,3 +1611,21 @@ Recorded 2026-12-22 on `013-better-player-models` at `2f4b659` plus the uncommit
       with the blue team and the light skin (settings version 10). The title then loads with the server stopped. No console errors.
 - [x] The playtests (T011, T018, T028) and the browser checks (T030) are recorded above.
 - Not checked: the frame rate on a real phone, as for v0.6.0.
+
+## Release v0.7.0 (spec 013) - checks passed, run by Claude
+
+Recorded 2026-12-23 on `release-v0.7.0`: `main` at `b3489a3`, the same code as spec 013's `4f0285b`, plus the version change to 0.7.0.
+No real phone was used.
+
+- [x] The CI checks on this version: format, lints (`-D warnings`), the wasm check, and `cargo test`: 725 and 25 passed, 2 ignored.
+      CI itself passed on `main` at `b3489a3`. The rest of the release gates: T031 above, on the same code.
+- [x] The release build at 0.7.0: `.wasm` 9,478,250 bytes and the sounds 122,066, together 19,591 more than v0.6.0, within spec 013's
+      189,173. Playwright on desktop, in two halves at the same time: 25 passed, 1 skipped (the touch round), no retries. The
+      longest frames after a changed team color or skin tone were 67 and 83 ms for the first and second pitch, and the same for the
+      swings.
+- [x] Updating from v0.6.0 (desktop Chromium, both builds given their own version and offline copy, on one local address): the first
+      visit loads v0.7.0 and replaces v0.6.0's offline copy. The settings v0.6.0 wrote (those listed in T031) and the Starter and
+      Hard bests are kept, with the blue team and the light skin (settings version 10). The title screen then loads with the server
+      stopped. No console errors.
+- Not checked, known before release: the frame rate on a real phone (T031), and the iPhone freeze from spec 010 (T013 and T020), which
+  only the published site can settle.
