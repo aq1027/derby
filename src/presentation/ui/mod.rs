@@ -239,9 +239,11 @@ impl Plugin for GameplayUiPlugin {
                     settings::apply_compact_settings_frame,
                 )
                     .chain(),
-                // Styling, and the bat's picture, which no theme changes.
+                // Styling, and the two pictures, which no theme changes.
                 (
+                    settings::show_pictures_on_their_tab,
                     settings::update_bat_picture,
+                    settings::update_batter_picture,
                     widgets::update_focus_ring,
                     restyle,
                     // After restyle, which writes the theme's gaps.

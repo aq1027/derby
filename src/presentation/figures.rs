@@ -1,7 +1,7 @@
 //! Player figures (spec 004): the pitcher, the batter, and the catcher.
 //!
-//! Each figure is a small hierarchy of rigid blocks on joints, built in code from shared cuboid
-//! meshes (research R1, contracts/figures.md). Poses come from pure functions of rule steps:
+//! Each figure is a small hierarchy of rigid parts on joints, built in code: the rounded parts are in
+//! `body.rs` (spec 013 contracts/players-look.md). Poses come from pure functions of rule steps:
 //! keyframe tables sampled with smoothstep easing, a forward-kinematics pass that gives the world
 //! position of any joint or bat point, and a two-bone solve that puts hands on the bat or glove
 //! and feet on the ground (research R2). Because every pose is a function of the rule clock and
@@ -34,30 +34,23 @@ use crate::platform::persistence::{
 };
 use crate::presentation::animation::flight_scene_position;
 use crate::presentation::bat::{BatLook, Finish, bat_meshes, one_piece, two_piece};
+use crate::presentation::body::{self, Look, Stuff};
 use crate::presentation::input::LoadControl;
 
 // --- Part sizes (contracts/figures.md `Build`; scene units) ---
 
 /// Head cube edge.
 pub const HEAD_SIZE: f32 = 0.28;
-/// Torso block: width, height, depth.
-pub const TORSO_SIZE: Vec3 = Vec3::new(0.40, 0.55, 0.24);
-/// Pelvis block: width, height, depth.
-pub const PELVIS_BLOCK_SIZE: Vec3 = Vec3::new(0.38, 0.18, 0.22);
 /// Upper arm length, shoulder to elbow.
 pub const UPPER_ARM_LENGTH: f32 = 0.30;
 /// Forearm length, elbow to wrist.
 pub const FOREARM_LENGTH: f32 = 0.28;
-/// Thickness of both arm blocks.
-pub const ARM_THICKNESS: f32 = 0.15;
 /// Hand cube edge.
 pub const HAND_SIZE: f32 = 0.12;
 /// Thigh length, hip to knee.
 pub const THIGH_LENGTH: f32 = 0.42;
 /// Shin length, knee to ankle.
 pub const SHIN_LENGTH: f32 = 0.42;
-/// Thickness of both leg blocks.
-pub const LEG_THICKNESS: f32 = 0.18;
 /// Foot block: width, height, depth.
 pub const FOOT_SIZE: Vec3 = Vec3::new(0.16, 0.08, 0.26);
 /// Bat length, knob to end.
@@ -68,10 +61,6 @@ pub const BAT_HANDLE_THICKNESS: f32 = 0.06;
 pub const BAT_BARREL_THICKNESS: f32 = 0.11;
 /// Share of the bat's length that is handle; the rest is barrel.
 pub const BAT_HANDLE_SHARE: f32 = 0.4;
-/// Glove block on the glove hand: width, height, depth.
-pub const GLOVE_SIZE: Vec3 = Vec3::new(0.18, 0.18, 0.08);
-/// Cap block: width, height, depth.
-pub const CAP_SIZE: Vec3 = Vec3::new(0.30, 0.08, 0.34);
 
 // --- Joint offsets (data-model.md `Joint`; parent frame, scene units) ---
 
@@ -94,16 +83,12 @@ pub const HEAD_CENTER: Vec3 = Vec3::new(0.0, 0.16, 0.0);
 
 // --- Colors (contracts/figures.md; fixed across themes, like the rest of the 3D scene) ---
 
-/// Pitcher and catcher (the fielding side): today's pitcher red.
-pub const FIELDING_TEAM_COLOR: Color = Color::srgb(0.72, 0.17, 0.10);
-/// Batter: today's batter blue.
-pub const BATTING_TEAM_COLOR: Color = Color::srgb(0.08, 0.15, 0.71);
 /// Pants on every figure.
 pub const PANTS_COLOR: Color = Color::srgb(0.86, 0.86, 0.82);
-/// Head and hands.
-pub const SKIN_COLOR: Color = Color::srgb(0.80, 0.60, 0.45);
 /// Shoes and gloves.
 pub const DARK_COLOR: Color = Color::srgb(0.13, 0.10, 0.09);
+/// Batting gloves: off-white, clear of the black grip and of every wood (spec 013 research R4).
+pub const BATTING_GLOVE_COLOR: Color = Color::srgb(0.88, 0.88, 0.85);
 /// The swing streak, before its fade.
 pub const STREAK_COLOR: Color = Color::srgba(1.0, 1.0, 1.0, 0.45);
 
@@ -1509,13 +1494,6 @@ impl FigureKind {
         self as usize
     }
 
-    pub fn team_color(self) -> Color {
-        match self {
-            FigureKind::Pitcher | FigureKind::Catcher => FIELDING_TEAM_COLOR,
-            FigureKind::Batter => BATTING_TEAM_COLOR,
-        }
-    }
-
     /// The hand wearing a glove, if any.
     pub fn glove_side(self) -> Option<Side> {
         match self {
@@ -2097,58 +2075,97 @@ impl Plugin for FiguresPlugin {
         app.init_resource::<SystemMotionPreference>();
         app.add_systems(
             Update,
-            (update_figure_poses, apply_figure_poses, update_swing_streak)
+            (
+                update_figure_poses,
+                (apply_figure_poses, show_the_side_for_the_hand),
+                update_swing_streak,
+            )
                 .chain()
                 .in_set(FigurePoseSet)
                 .after(crate::app::GameRulesSet),
         );
         app.add_systems(Update, show_catcher_for_view);
-        // After the settings change, which is before the rules, so a new bat shows on that frame.
-        app.add_systems(Update, show_picked_bat.after(crate::app::GameRulesSet));
+        // After the settings change, which is before the rules, so a new bat or
+        // color shows on that frame.
+        app.add_systems(
+            Update,
+            (show_picked_bat, show_picked_colors).after(crate::app::GameRulesSet),
+        );
     }
 }
 
-/// Shared meshes for every figure's parts.
-struct PartMeshes {
-    head: Handle<Mesh>,
-    cap: Handle<Mesh>,
-    torso: Handle<Mesh>,
-    pelvis: Handle<Mesh>,
-    upper_arm: Handle<Mesh>,
-    forearm: Handle<Mesh>,
-    hand: Handle<Mesh>,
-    glove: Handle<Mesh>,
-    mitt: Handle<Mesh>,
-    thigh: Handle<Mesh>,
-    shin: Handle<Mesh>,
-    foot: Handle<Mesh>,
+/// A part with a side, such as the batter's ear flap: its mesh for a right-handed figure and, for a
+/// left-handed one, the reflected twin (spec 013 research R2).
+#[derive(Debug, Clone, Component)]
+struct SidedPart {
+    figure: FigureKind,
+    right: Handle<Mesh>,
+    left: Handle<Mesh>,
 }
 
-impl PartMeshes {
-    fn new(meshes: &mut Assets<Mesh>) -> Self {
-        Self {
-            head: meshes.add(Cuboid::from_length(HEAD_SIZE)),
-            cap: meshes.add(Cuboid::from_size(CAP_SIZE)),
-            torso: meshes.add(Cuboid::from_size(TORSO_SIZE)),
-            pelvis: meshes.add(Cuboid::from_size(PELVIS_BLOCK_SIZE)),
-            upper_arm: meshes.add(Cuboid::new(ARM_THICKNESS, UPPER_ARM_LENGTH, ARM_THICKNESS)),
-            forearm: meshes.add(Cuboid::new(ARM_THICKNESS, FOREARM_LENGTH, ARM_THICKNESS)),
-            hand: meshes.add(Cuboid::from_length(HAND_SIZE)),
-            glove: meshes.add(Cuboid::from_size(GLOVE_SIZE)),
-            mitt: meshes.add(Cuboid::from_size(CATCHER_MITT_SIZE)),
-            thigh: meshes.add(Cuboid::new(LEG_THICKNESS, THIGH_LENGTH, LEG_THICKNESS)),
-            shin: meshes.add(Cuboid::new(LEG_THICKNESS, SHIN_LENGTH, LEG_THICKNESS)),
-            foot: meshes.add(Cuboid::from_size(FOOT_SIZE)),
+/// Draws each part with a side for the hand its figure has now.
+fn show_the_side_for_the_hand(
+    poses: Res<FigurePoses>,
+    mut parts: Query<(&SidedPart, &mut Mesh3d)>,
+) {
+    if !poses.is_changed() {
+        return;
+    }
+    for (part, mut drawn) in &mut parts {
+        let mesh = match poses.get(part.figure).hand {
+            Hand::Right => &part.right,
+            Hand::Left => &part.left,
+        };
+        drawn.set_if_neq(Mesh3d(mesh.clone()));
+    }
+}
+
+/// What a drawn part is made of, and whose it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+struct WornPart {
+    figure: FigureKind,
+    stuff: Stuff,
+}
+
+/// The material of every finish the figures can have, for every team color and skin tone, made with the
+/// figures, so that changing a color makes nothing new (spec 013 research R5).
+#[derive(Resource)]
+struct FigureMaterials(Vec<(Finish, Handle<StandardMaterial>)>);
+
+impl FigureMaterials {
+    fn new(materials: &mut Assets<StandardMaterial>) -> Self {
+        let mut made: Vec<(Finish, Handle<StandardMaterial>)> = Vec::new();
+        for look in Look::all() {
+            for finish in Stuff::ALL.map(|stuff| stuff.finish(look)) {
+                if !made.iter().any(|(other, _)| *other == finish) {
+                    made.push((finish, materials.add(finish.material())));
+                }
+            }
         }
+        Self(made)
+    }
+
+    /// What `part` is drawn with under these settings.
+    fn of(&self, part: WornPart, settings: &PlayerSettings) -> &Handle<StandardMaterial> {
+        let finish = part.stuff.finish(Look::of(part.figure, settings));
+        let made = self.0.iter().find(|(other, _)| *other == finish);
+        &made.expect("every finish is made").1
     }
 }
 
-/// Shared materials; only the team color differs between figures.
-struct PartMaterials {
-    pants: Handle<StandardMaterial>,
-    skin: Handle<StandardMaterial>,
-    dark: Handle<StandardMaterial>,
-    mitt: Handle<StandardMaterial>,
+/// Puts the settings' team color and skin tone on the players, at once, in a round too
+/// (contracts/players-look.md `Colors`). Only what the parts point at changes.
+fn show_picked_colors(
+    settings: Res<PlayerSettings>,
+    materials: Res<FigureMaterials>,
+    mut parts: Query<(&WornPart, &mut MeshMaterial3d<StandardMaterial>)>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    for (part, mut drawn) in &mut parts {
+        drawn.set_if_neq(MeshMaterial3d(materials.of(*part, &settings).clone()));
+    }
 }
 
 /// The two parts of the batter's bat.
@@ -2236,27 +2253,17 @@ pub fn spawn_figures(
     mut materials: ResMut<Assets<StandardMaterial>>,
     poses: Res<FigurePoses>,
 ) {
-    let parts = PartMeshes::new(&mut meshes);
-    let shared = PartMaterials {
-        pants: materials.add(PANTS_COLOR),
-        skin: materials.add(SKIN_COLOR),
-        dark: materials.add(DARK_COLOR),
-        mitt: materials.add(MITT_COLOR),
-    };
     let bats = BatParts::new(&mut meshes, &mut materials);
+    let colors = FigureMaterials::new(&mut materials);
     for kind in FigureKind::ALL {
-        let team = materials.add(kind.team_color());
-        spawn_figure(
-            &mut commands,
-            kind,
-            poses.get(kind),
-            &parts,
-            &shared,
-            &team,
-            &bats,
-        );
+        let joints = spawn_joints(&mut commands, kind, poses.get(kind));
+        hang_parts(&mut commands, kind, &joints, &mut meshes, &colors);
+        if kind.holds_bat() {
+            hang_bat(&mut commands, joints[Joint::Grip.index()], &bats);
+        }
     }
     commands.insert_resource(bats);
+    commands.insert_resource(colors);
     commands.spawn((
         SwingStreak,
         Mesh3d(meshes.add(strip_mesh(&[]))),
@@ -2273,15 +2280,12 @@ pub fn spawn_figures(
     ));
 }
 
-fn spawn_figure(
+/// Puts up a figure's root and its joints, with nothing on them yet.
+fn spawn_joints(
     commands: &mut Commands,
     kind: FigureKind,
     posed: &FigurePose,
-    parts: &PartMeshes,
-    shared: &PartMaterials,
-    team: &Handle<StandardMaterial>,
-    bats: &BatParts,
-) {
+) -> [Entity; Joint::COUNT] {
     let root = commands
         .spawn((Figure(kind), posed.anchor, Visibility::default()))
         .id();
@@ -2301,93 +2305,61 @@ fn spawn_figure(
             ))
             .id();
     }
+    joints
+}
 
-    let mut part =
-        |joint: Joint, mesh: &Handle<Mesh>, material: &Handle<StandardMaterial>, at: Vec3| {
-            commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_translation(at),
-                ChildOf(joints[joint.index()]),
-            ));
+/// Hangs the figure's rounded parts on its joints, all their meshes and the reflected twins made now, so
+/// that nothing is made during play (spec 013 research R5). They have the default colors until
+/// `show_picked_colors` runs, before anything is drawn.
+fn hang_parts(
+    commands: &mut Commands,
+    kind: FigureKind,
+    joints: &[Entity; Joint::COUNT],
+    meshes: &mut Assets<Mesh>,
+    materials: &FigureMaterials,
+) {
+    let settings = PlayerSettings::default();
+    for part in body::parts(kind) {
+        let skin = body::skin(&part.shapes);
+        let twin = part
+            .has_side
+            .then(|| meshes.add(body::mirrored(skin.clone())));
+        let mesh = meshes.add(skin);
+        let worn = WornPart {
+            figure: kind,
+            stuff: part.stuff,
         };
-    part(Joint::Pelvis, &parts.pelvis, &shared.pants, Vec3::ZERO);
-    part(
-        Joint::Spine,
-        &parts.torso,
-        team,
-        Vec3::Y * TORSO_SIZE.y * 0.5,
-    );
-    part(Joint::Neck, &parts.head, &shared.skin, HEAD_CENTER);
-    part(
-        Joint::Neck,
-        &parts.cap,
-        team,
-        HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03),
-    );
-    for side in Side::BOTH {
-        part(
-            side.shoulder(),
-            &parts.upper_arm,
-            team,
-            Vec3::NEG_Y * UPPER_ARM_LENGTH * 0.5,
-        );
-        part(
-            side.elbow(),
-            &parts.forearm,
-            &shared.skin,
-            Vec3::NEG_Y * FOREARM_LENGTH * 0.5,
-        );
-        if kind == FigureKind::Catcher && kind.glove_side() == Some(side) {
-            part(side.elbow(), &parts.mitt, &shared.mitt, CATCHER_MITT_CENTER);
-        } else if kind.glove_side() == Some(side) {
-            part(
-                side.elbow(),
-                &parts.glove,
-                &shared.dark,
-                Vec3::new(0.0, -HAND_REACH, 0.04),
-            );
-        } else {
-            part(
-                side.elbow(),
-                &parts.hand,
-                &shared.skin,
-                Vec3::NEG_Y * HAND_REACH,
-            );
+        let mut drawn = commands.spawn((
+            worn,
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(materials.of(worn, &settings).clone()),
+            Transform::IDENTITY,
+            ChildOf(joints[part.joint.index()]),
+        ));
+        if let Some(left) = twin {
+            drawn.insert(SidedPart {
+                figure: kind,
+                right: mesh,
+                left,
+            });
         }
-        part(
-            side.hip(),
-            &parts.thigh,
-            &shared.pants,
-            Vec3::NEG_Y * THIGH_LENGTH * 0.5,
-        );
-        part(
-            side.knee(),
-            &parts.shin,
-            &shared.pants,
-            Vec3::NEG_Y * SHIN_LENGTH * 0.5,
-        );
-        part(
-            side.knee(),
-            &parts.foot,
-            &shared.dark,
-            Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05),
-        );
     }
-    if kind.holds_bat() {
-        // Both are drawn from the bottom hand's end of the bat (contracts/bat-look.md). The default
-        // bat, until `show_picked_bat` runs, before anything is drawn.
-        let look = BatLook::of(&PlayerSettings::default());
-        for part in [BatPart::Grip, BatPart::Body] {
-            let (mesh, material) = bats.of(look, part);
-            commands.spawn((
-                part,
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::IDENTITY,
-                ChildOf(joints[Joint::Grip.index()]),
-            ));
-        }
+}
+
+/// Puts the bat's two parts in the batter's hands. Both are drawn from the bottom hand's end of the bat
+/// (spec 012 contracts/bat-look.md). The default bat, until `show_picked_bat` runs, before anything is
+/// drawn.
+fn hang_bat(commands: &mut Commands, grip: Entity, bats: &BatParts) {
+    let look = BatLook::of(&PlayerSettings::default());
+    for part in [BatPart::Grip, BatPart::Body] {
+        let (mesh, material) = bats.of(look, part);
+        commands.spawn((
+            part,
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            Transform::IDENTITY,
+            ChildOf(grip),
+        ));
     }
 }
 
@@ -2525,6 +2497,21 @@ pub(crate) mod drawn {
 
     use super::*;
 
+    // The sizes of v0.6.0's blocks that no pose uses.
+
+    /// Torso block: width, height, depth.
+    pub const TORSO_SIZE: Vec3 = Vec3::new(0.40, 0.55, 0.24);
+    /// Pelvis block: width, height, depth.
+    pub const PELVIS_BLOCK_SIZE: Vec3 = Vec3::new(0.38, 0.18, 0.22);
+    /// Thickness of both arm blocks.
+    pub const ARM_THICKNESS: f32 = 0.15;
+    /// Thickness of both leg blocks.
+    pub const LEG_THICKNESS: f32 = 0.18;
+    /// Glove block on the glove hand: width, height, depth.
+    pub const GLOVE_SIZE: Vec3 = Vec3::new(0.18, 0.18, 0.08);
+    /// Cap block: width, height, depth.
+    pub const CAP_SIZE: Vec3 = Vec3::new(0.30, 0.08, 0.34);
+
     /// One drawn part, in the frame of the joint it hangs on.
     pub struct DrawnPart {
         pub joint: Joint,
@@ -2533,6 +2520,64 @@ pub(crate) mod drawn {
         pub facings: Vec<Vec3>,
         pub triangles: Vec<[usize; 3]>,
         pub finish: Finish,
+    }
+
+    impl DrawnPart {
+        /// Whether `point` is inside the part, by how much of the way round it the part's skin goes.
+        /// Shapes joined into one part may overlap.
+        pub fn holds(&self, point: Vec3) -> bool {
+            let turns: f32 = self
+                .triangles
+                .iter()
+                .map(|corners| {
+                    let [a, b, c] = corners.map(|corner| self.points[corner] - point);
+                    let (x, y, z) = (a.length(), b.length(), c.length());
+                    let across = x * y * z + a.dot(b) * z + b.dot(c) * x + c.dot(a) * y;
+                    2.0 * a.dot(b.cross(c)).atan2(across)
+                })
+                .sum();
+            turns > std::f32::consts::TAU
+        }
+
+        /// Whether the part holds the whole ball of `radius` round `center`.
+        pub fn holds_ball(&self, center: Vec3, radius: f32) -> bool {
+            const AROUND: u32 = 100;
+            (0..AROUND).all(|step| {
+                // Evenly spread over the ball: each a golden angle on from the last.
+                let up = 1.0 - (2 * step + 1) as f32 / AROUND as f32;
+                let (sin, cos) = (step as f32 * 2.399_963).sin_cos();
+                let out = Vec3::new(cos, 0.0, sin) * (1.0 - up * up).sqrt();
+                self.holds(center + (out + Vec3::Y * up) * radius)
+            })
+        }
+
+        /// The radius of the largest ball round `center` that the part holds.
+        pub fn ball_at(&self, center: Vec3) -> f32 {
+            let (mut inside, mut outside) = (0.0, 0.5);
+            for _ in 0..14 {
+                let radius = (inside + outside) * 0.5;
+                if self.holds_ball(center, radius) {
+                    inside = radius;
+                } else {
+                    outside = radius;
+                }
+            }
+            inside
+        }
+
+        /// Whether the part comes to within `radius` of `center`.
+        pub fn reaches(&self, center: Vec3, radius: f32) -> bool {
+            self.points.iter().any(|at| at.distance(center) <= radius) || self.holds(center)
+        }
+
+        /// Whether `other` has the same points as this part reflected to the other side.
+        pub fn is_mirrored_by(&self, other: &DrawnPart) -> bool {
+            let has = |points: &[Vec3], at: Vec3| points.iter().any(|p| p.distance(at) < 1e-5);
+            let within = |a: &DrawnPart, b: &DrawnPart| {
+                a.points.iter().all(|&at| has(&b.points, mirror_point(at)))
+            };
+            self.joint == other.joint && within(self, other) && within(other, self)
+        }
     }
 
     /// Every part of a figure, the batter's bat included, read once from the figures the game makes.
@@ -2545,7 +2590,8 @@ pub(crate) mod drawn {
         &parts[kind.index()]
     }
 
-    fn read_parts(app: &mut App, kind: FigureKind) -> Vec<DrawnPart> {
+    /// The figure's parts as `app` draws them now.
+    pub fn read_parts(app: &mut App, kind: FigureKind) -> Vec<DrawnPart> {
         let world = app.world_mut();
         let mut parts = world.query::<(
             &Mesh3d,
@@ -2663,8 +2709,8 @@ pub(crate) mod drawn {
 
 #[cfg(test)]
 mod tests {
+    use super::drawn::{GLOVE_SIZE, TORSO_SIZE};
     use super::*;
-    use crate::platform::persistence::CameraHeight;
 
     const EPSILON: f32 = 1e-4;
 
@@ -3042,7 +3088,7 @@ mod tests {
     fn the_drawn_bat_is_inside_the_boxes_it_is_measured_by() {
         let bat: Vec<_> = drawn::parts_of(FigureKind::Batter)
             .iter()
-            .filter(|part| part.joint == Joint::Grip)
+            .filter(|part| part.joint == Joint::Grip && part.finish.color != BATTING_GLOVE_COLOR)
             .map(|part| &part.points)
             .collect();
         assert_eq!(bat.len(), 2, "the grip part and the body");
@@ -3058,43 +3104,6 @@ mod tests {
             bat.iter()
                 .all(|part| part.len() > 24 && across(part) > 0.02)
         );
-    }
-
-    /// Spec 009's tests measure the batter by its drawn parts, and spec 013's compare it with v0.6.0's.
-    /// While the blocks are still drawn, the two are the same on the screen, bat included.
-    #[test]
-    fn the_drawn_batter_has_the_outlines_of_v0_6_0s() {
-        use crate::presentation::plate_view::PlateViewPose;
-        use crate::presentation::plate_view::test_view::{
-            ScreenView, distance_to_outline, outline, waiting_poses,
-        };
-        let size = Vec2::new(1280.0, 720.0);
-        for height in CameraHeight::ALL {
-            let view = ScreenView::new(&PlateViewPose::pitch_shot(height, size.x / size.y), size);
-            let outlines = |parts: Vec<Vec<Vec3>>| -> Vec<Vec<Vec2>> {
-                let at = |&point: &Vec3| view.screen(point).expect("in view") * size;
-                parts
-                    .iter()
-                    .map(|part| outline(&part.iter().map(at).collect::<Vec<_>>()))
-                    .collect()
-            };
-            for pose in waiting_poses(Difficulty::Starter).iter().step_by(6) {
-                let drawn = outlines(drawn::batter_parts(pose));
-                let mut before = outlines(drawn::v0_6_0_batter_parts(pose));
-                assert_eq!(drawn.len(), before.len(), "as many parts");
-                // Each outline is within a hundredth of a pixel of the other, both ways.
-                let within = |inner: &[Vec2], outer: &[Vec2]| {
-                    let mut inner = inner.iter();
-                    inner.all(|&at| distance_to_outline(at, outer) < 0.01)
-                };
-                for part in &drawn {
-                    let same = before
-                        .iter()
-                        .position(|other| within(part, other) && within(other, part));
-                    before.swap_remove(same.expect("v0.6.0 drew the same part"));
-                }
-            }
-        }
     }
 
     #[test]
@@ -3960,31 +3969,9 @@ mod tests {
     fn the_catchers_mitt_is_held_clear_of_its_body_facing_the_pitcher() {
         const CLEARANCE: f32 = 0.03;
         for rise in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let pose = catcher_pose(rise);
-            for corner in mitt_corners(&pose) {
-                assert!(
-                    !inside_part(
-                        &pose,
-                        Joint::Spine,
-                        Vec3::Y * TORSO_SIZE.y * 0.5,
-                        TORSO_SIZE,
-                        corner,
-                        CLEARANCE
-                    ),
-                    "rise {rise}: the mitt is in the chest at {corner}"
-                );
-                assert!(
-                    !inside_part(
-                        &pose,
-                        Joint::Neck,
-                        HEAD_CENTER,
-                        Vec3::splat(HEAD_SIZE),
-                        corner,
-                        CLEARANCE
-                    ),
-                    "rise {rise}: the mitt is in the head at {corner}"
-                );
-            }
+            let joints = forward_kinematics(Transform::IDENTITY, &catcher_pose(rise));
+            let near = mitt_is_near(&joints, CLEARANCE);
+            assert!(near.is_none(), "rise {rise}: the mitt is at {near:?}");
         }
         let crouch = catcher_crouch();
         let elbow =
@@ -3993,14 +3980,12 @@ mod tests {
         assert!(face.z > 0.7, "the mitt's face looks at the pitcher: {face}");
         // The caught ball sits in front of the mitt, clear of the chest.
         let ball = catch_point(None) - FigureKind::Catcher.anchor().translation;
-        assert!(!inside_part(
-            &crouch,
-            Joint::Spine,
-            Vec3::Y * TORSO_SIZE.y * 0.5,
-            TORSO_SIZE,
-            ball,
-            0.14
-        ));
+        let joints = forward_kinematics(Transform::IDENTITY, &crouch);
+        let spine = joints[Joint::Spine.index()].to_matrix().inverse();
+        for part in drawn::parts_of(FigureKind::Catcher) {
+            let chest = part.joint == Joint::Spine;
+            assert!(!chest || !part.reaches(spine.transform_point3(ball), 0.14));
+        }
     }
 
     // --- Spec 008 T012: the mitt goes to the pitch thrown ---
@@ -4738,13 +4723,19 @@ mod tests {
 
     /// The headless app with the figures, a round started with `batter` at the plate.
     fn app_with_batter(batter: Hand, script: Option<Vec<PitchPlan>>) -> App {
+        app_with_hands(batter, Hand::Right, script)
+    }
+
+    fn app_with_hands(batter: Hand, pitcher: Hand, script: Option<Vec<PitchPlan>>) -> App {
         use crate::app::{AssetsReady, PitchScript, build_app};
         use crate::game::StartRound;
         let mut app = build_app();
         app.init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<StandardMaterial>>()
             .add_plugins(FiguresPlugin);
-        app.world_mut().resource_mut::<PlayerSettings>().batter_hand = batter;
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        settings.batter_hand = batter;
+        settings.pitcher_hand = pitcher;
         if let Some(script) = script {
             app.insert_resource(PitchScript(script));
         }
@@ -4855,51 +4846,502 @@ mod tests {
         }
     }
 
-    /// Every part is a box centered on its joint's line, or the round bat, so a reflected figure is
-    /// drawn by the same meshes: nothing new to get ready (research R2; spec 012 T003).
+    /// Every part is its own mirror image, or a left-hander wears its reflected twin (spec 011 research
+    /// R2; spec 013 contracts/players-look.md `Sides`).
     #[test]
     fn every_figure_part_is_its_own_mirror() {
-        let mut app = app_with_figures();
-        let world = app.world_mut();
-        let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let mut counted = 0;
-        let mut round = 0;
-        for (mesh, at, parent) in parts.iter(world) {
-            let Some(joint) = world.get::<FigureJoint>(parent.parent()) else {
-                continue;
-            };
-            let is_bat = joint.joint == Joint::Grip;
-            counted += 1;
-            round += usize::from(is_bat);
-            assert_eq!(at.translation.x, 0.0, "on the joint's line: {at:?}");
-            assert_eq!(at.rotation, Quat::IDENTITY);
-            let mesh = meshes.get(&mesh.0).unwrap();
-            let positions = mesh
-                .attribute(Mesh::ATTRIBUTE_POSITION)
-                .unwrap()
-                .as_float3()
-                .unwrap();
-            assert_eq!(positions.len() == 24, !is_bat, "a box's 24 vertices");
-            let half = positions
-                .iter()
-                .fold(Vec3::ZERO, |most, &p| most.max(Vec3::from(p).abs()));
-            for &position in positions {
-                let position = Vec3::from(position);
-                assert!(
-                    is_bat || near(position.abs(), half, 1e-6),
-                    "a box's corner: {position}"
-                );
-                let mirror = mirror_point(position);
-                assert!(
-                    positions
-                        .iter()
-                        .any(|&other| near(Vec3::from(other), mirror, 1e-6))
-                );
+        let [right, left] = [Hand::Right, Hand::Left].map(|hand| {
+            let mut app = app_with_hands(hand, hand, None);
+            FigureKind::ALL.map(|kind| drawn::read_parts(&mut app, kind))
+        });
+        let mut twins = Vec::new();
+        for ((kind, right), left) in FigureKind::ALL.into_iter().zip(&right).zip(&left) {
+            assert!(right.len() >= 16, "{kind:?}: {} parts", right.len());
+            assert_eq!(right.len(), left.len(), "{kind:?}");
+            for (right, left) in right.iter().zip(left) {
+                assert!(right.is_mirrored_by(left), "{kind:?} {:?}", right.joint);
+                if !right.is_mirrored_by(right) {
+                    twins.push((kind, right.joint));
+                }
             }
         }
-        assert!(counted >= 3 * 16, "{counted} parts");
-        assert_eq!(round, 2, "only the bat is round, in its two parts");
+        let expected = [
+            (FigureKind::Pitcher, Joint::ElbowL),
+            (FigureKind::Batter, Joint::Neck),
+        ];
+        assert_eq!(twins, expected, "the glove and the ear flap");
+    }
+
+    // --- Spec 013 T005: the rounded batter (contracts/players-look.md) ---
+
+    /// The one part of the figure that hangs on `joint` and is made of `stuff`.
+    fn worn(kind: FigureKind, joint: Joint, stuff: Stuff) -> &'static drawn::DrawnPart {
+        let finish = stuff.finish(Look::of(kind, &PlayerSettings::default()));
+        let mut found = drawn::parts_of(kind)
+            .iter()
+            .filter(|part| part.joint == joint && part.finish == finish);
+        let part = found.next();
+        let part = part.unwrap_or_else(|| panic!("{kind:?}: no {stuff:?} on {joint:?}"));
+        assert!(
+            found.next().is_none(),
+            "{kind:?}: one {stuff:?} on {joint:?}"
+        );
+        part
+    }
+
+    /// The batting gloves' fists on the bat, the bottom hand's first.
+    fn fists() -> [&'static drawn::DrawnPart; 2] {
+        let mut fists: Vec<_> = drawn::parts_of(FigureKind::Batter)
+            .iter()
+            .filter(|part| part.joint == Joint::Grip && part.finish.color == BATTING_GLOVE_COLOR)
+            .collect();
+        fists.sort_by(|a, b| a.points[0].z.total_cmp(&b.points[0].z));
+        fists.try_into().unwrap_or_else(|_| panic!("two fists"))
+    }
+
+    /// The batter waiting and loading, each pose once.
+    fn poses_before_the_swing() -> Vec<Pose> {
+        use crate::presentation::plate_view::test_view::waiting_poses;
+        let mut poses: Vec<Pose> = Vec::new();
+        for pose in Difficulty::ALL.into_iter().flat_map(waiting_poses) {
+            if !poses.contains(&pose) {
+                poses.push(pose);
+            }
+        }
+        poses
+    }
+
+    /// The load, and every kind of swing the game allows at the edges and the middle of what it can
+    /// reach, from the earliest to the latest: the contact, the follow-through and the finish.
+    fn poses_all_through() -> Vec<Pose> {
+        let mut contacts = vec![batter_miss_pose()];
+        let reached = strikes().chain(chased_pitches()).filter(|pitch| {
+            let location = pitch.plan().location;
+            [location.u(), location.v()]
+                .iter()
+                .all(|at| at.abs() != 0.25 && at.abs() != 0.75)
+        });
+        for pitch in reached {
+            let window = pitch.valid_window();
+            let steps = window.clone().step_by(6).chain([*window.end()]);
+            contacts.extend(steps.map(|step| {
+                batter_contact_pose(met_point(&pitch, meet_contact_step(&pitch, step)))
+            }));
+            if pitch.plan().location.v() < -1.0 || pitch.plan().location.u() < -1.0 {
+                let ball = pitch.position_at(pitch.ideal_contact_step());
+                contacts.push(batter_chase_pose(ball));
+            }
+        }
+        let mut poses = poses_before_the_swing();
+        for contact in &contacts {
+            let since = [0.0, 5.0, 11.0, BATTER_FOLLOW_THROUGH_STEPS as f32];
+            poses.extend(since.map(|since| batter_follow_through(contact, since)));
+        }
+        poses
+    }
+
+    /// Elbows and knees: both parts hold the ball round the joint, and the balls are not the same size,
+    /// or they would flicker. Shoulders, hips and the neck: the part that moves holds the ball, and the
+    /// body reaches into it. None of these can change with the pose.
+    #[test]
+    fn every_joint_holds_together_however_it_bends() {
+        for kind in FigureKind::ALL {
+            let half_ball = |part: &drawn::DrawnPart, radius: f32, joint: &str| {
+                let ball = part.ball_at(Vec3::ZERO);
+                assert!(ball >= radius, "{kind:?} {joint}: a ball of only {ball}");
+                ball
+            };
+            let jersey = worn(kind, Joint::Spine, Stuff::TeamCloth);
+            let seat = worn(kind, Joint::Pelvis, Stuff::Pants);
+            for side in Side::BOTH {
+                let middle = Vec3::NEG_Y * UPPER_ARM_LENGTH;
+                let upper = worn(kind, side.shoulder(), Stuff::Skin).ball_at(middle);
+                let lower = half_ball(worn(kind, side.elbow(), Stuff::Skin), 0.040, "elbow");
+                assert!(upper >= 0.040, "{kind:?} elbow: a ball of only {upper}");
+                let apart = (upper - lower).abs();
+                assert!(apart > 5e-4, "{kind:?} elbow: {upper} and {lower}");
+
+                let middle = Vec3::NEG_Y * THIGH_LENGTH;
+                let upper = worn(kind, side.hip(), Stuff::Pants).ball_at(middle);
+                let lower = half_ball(worn(kind, side.knee(), Stuff::Pants), 0.060, "knee");
+                assert!(upper >= 0.060, "{kind:?} knee: a ball of only {upper}");
+                let apart = (upper - lower).abs();
+                assert!(apart > 5e-4, "{kind:?} knee: {upper} and {lower}");
+
+                let sleeve = worn(kind, side.shoulder(), Stuff::TeamCloth);
+                let ball = half_ball(sleeve, 0.070, "shoulder");
+                let shoulder = side.shoulder().rest_offset();
+                let reached = jersey.reaches(shoulder, ball - 0.02);
+                assert!(reached, "{kind:?} {side:?} shoulder");
+                let ball = half_ball(worn(kind, side.hip(), Stuff::Pants), 0.085, "hip");
+                let reached = seat.reaches(side.hip().rest_offset(), ball - 0.02);
+                assert!(reached, "{kind:?} {side:?} hip");
+            }
+            let ball = half_ball(worn(kind, Joint::Neck, Stuff::Skin), 0.045, "neck");
+            assert!(jersey.reaches(NECK_OFFSET, ball - 0.02), "{kind:?} neck");
+        }
+    }
+
+    /// Every pose of the windup and the follow-through.
+    fn windup() -> Vec<Pose> {
+        (0..=RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS)
+            .map(|step| pitcher_pose(step as f32))
+            .collect()
+    }
+
+    /// The catcher waiting, on the way to every catch and at it, and rising to watch a hit.
+    fn catches() -> Vec<Pose> {
+        let waiting = catch_point(None);
+        let caught = strikes().chain(chased_pitches());
+        let mut poses: Vec<Pose> = caught
+            .flat_map(|pitch| {
+                let catch = catch_point(Some(&pitch));
+                [waiting.lerp(catch, 0.5), catch].map(catcher_crouch_reaching)
+            })
+            .collect();
+        poses.extend((0..=20).map(|rise| catcher_pose(rise as f32 / 20.0)));
+        poses
+    }
+
+    /// The waist and the wrists turn about no ball, so they are measured in every pose.
+    #[test]
+    fn the_waists_hold_together_in_every_pose() {
+        for (kind, poses, least) in [
+            (FigureKind::Batter, poses_all_through(), 2000),
+            (FigureKind::Pitcher, windup(), 180),
+            (FigureKind::Catcher, catches(), 800),
+        ] {
+            assert!(poses.len() > least, "{kind:?}: {} poses", poses.len());
+            let jersey = worn(kind, Joint::Spine, Stuff::TeamCloth);
+            let bottom = jersey.points.iter().copied();
+            let bottom = bottom.min_by(|a, b| a.y.total_cmp(&b.y)).expect("a jersey");
+            let below =
+                [Stuff::DarkLeather, Stuff::Pants].map(|stuff| worn(kind, Joint::Pelvis, stuff));
+            // All the way round, a little in from the belt's upper edge.
+            let edge = below[0].points.iter().copied();
+            let top = edge.clone().map(|point| point.y).fold(f32::MIN, f32::max);
+            let edge: Vec<Vec3> = edge
+                .filter(|point| point.y > top - 1e-4 && point.xz().length() > 0.05)
+                .map(|point| point * Vec3::new(0.80, 1.0, 0.80))
+                .collect();
+            assert!(edge.len() >= 20, "round the belt: {}", edge.len());
+            in_every_pose(&poses, |joints, context| {
+                let into = |joint: Joint| joints[joint.index()].to_matrix().inverse();
+                let spine = joints[Joint::Spine.index()].to_matrix();
+                let low = (into(Joint::Pelvis) * spine).transform_point3(bottom);
+                let held = below.iter().any(|part| part.holds_ball(low, 0.02));
+                assert!(held, "{kind:?}: the waist, {context}");
+                let hips = joints[Joint::Pelvis.index()].to_matrix();
+                for &point in edge.iter().step_by(3) {
+                    let point = (into(Joint::Spine) * hips).transform_point3(point);
+                    let held = jersey.holds(point);
+                    assert!(held, "{kind:?}: the belt at {point}, {context}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn the_batters_wrists_hold_together_in_every_pose() {
+        let fists = fists();
+        in_every_pose(&poses_all_through(), |joints, context| {
+            for (side, fist) in Side::BOTH.into_iter().zip(fists) {
+                let along = [BAT_BOTTOM_HAND, BAT_TOP_HAND][side.index()];
+                let elbow = joints[side.elbow().index()].to_matrix();
+                let to_bat = joints[Joint::Grip.index()].to_matrix().inverse() * elbow;
+                let cuff = worn(FigureKind::Batter, side.elbow(), Stuff::BattingGlove);
+                let hand = Vec3::Z * along;
+                let points = cuff.points.iter();
+                let deepest = points
+                    .map(|&point| to_bat.transform_point3(point))
+                    .min_by(|a, b| a.distance(hand).total_cmp(&b.distance(hand)));
+                let held = fist.holds_ball(deepest.expect("a cuff"), 0.01);
+                assert!(held, "the {side:?} wrist, {context}");
+            }
+        });
+    }
+
+    /// Runs `check` on the joints of every pose, a few poses at a time beside each other.
+    fn in_every_pose(poses: &[Pose], check: impl Fn(&[Transform; Joint::COUNT], &str) + Sync) {
+        std::thread::scope(|scope| {
+            for (batch, poses) in poses.chunks(poses.len().div_ceil(8)).enumerate() {
+                let check = &check;
+                scope.spawn(move || {
+                    for (at, pose) in poses.iter().enumerate() {
+                        let joints = forward_kinematics(Transform::IDENTITY, pose);
+                        check(&joints, &format!("pose {at} of batch {batch}"));
+                    }
+                });
+            }
+        });
+    }
+
+    // --- Spec 013 T012: the pitcher and the catcher (contracts/players-look.md) ---
+
+    /// FR-001: a box has 24 points, four to a side.
+    #[test]
+    fn no_drawn_part_is_a_box() {
+        for kind in FigureKind::ALL {
+            for part in drawn::parts_of(kind) {
+                let points = part.points.len();
+                assert!(points > 100, "{kind:?} {:?}: {points} points", part.joint);
+            }
+        }
+    }
+
+    /// FR-006, FR-015: on the glove hand of either pitcher, thumb and all.
+    #[test]
+    fn the_pitchers_glove_is_on_the_glove_hand_for_either_hand() {
+        let leather =
+            Stuff::Leather.finish(Look::of(FigureKind::Pitcher, &PlayerSettings::default()));
+        for hand in Hand::ALL {
+            let mut app = app_with_hands(Hand::Right, hand, None);
+            step_and_draw(&mut app, 1);
+            let joints = drawn_world_joints(&mut app, FigureKind::Pitcher);
+            let parts = drawn::read_parts(&mut app, FigureKind::Pitcher);
+            let mut gloves = parts.iter().filter(|part| part.finish == leather);
+            let glove = gloves.next().expect("a glove");
+            assert!(gloves.next().is_none(), "one glove");
+            assert!(!glove.is_mirrored_by(glove), "it has a thumb");
+            // The pitcher faces home, so a right-hander's left arm is toward -X.
+            let shoulder = glove.joint.parent().expect("on an elbow");
+            let [glove_arm, middle] = [shoulder, Joint::Spine].map(|j| joints[j.index()]);
+            let side = glove_arm.translation.x - middle.translation.x;
+            let expected = if hand == Hand::Right { -1.0 } else { 1.0 };
+            assert!(side * expected > 0.1, "{hand:?}: the glove is at {side}");
+        }
+    }
+
+    /// FR-006, FR-007: a hollow where the ball goes, whose floor the drawn ball rests on and whose rim
+    /// stands up round it.
+    #[test]
+    fn the_glove_and_the_mitt_have_a_pocket_where_the_ball_goes() {
+        use crate::presentation::animation::BALL_RADIUS;
+        for (kind, pocket, into) in [
+            (FigureKind::Pitcher, GLOVE_POCKET, Vec3::NEG_Z),
+            (FigureKind::Catcher, CATCHER_MITT_POCKET, Vec3::Y),
+        ] {
+            let leather = worn(kind, Joint::ElbowL, Stuff::Leather);
+            let depths = (0..60).map(|step| step as f32 * 0.005);
+            let floor = depths
+                .into_iter()
+                .find(|&at| leather.holds(pocket + into * at));
+            let floor = floor.expect("a floor");
+            assert!(
+                (floor - BALL_RADIUS).abs() < 0.02,
+                "{kind:?}: a floor {floor} away"
+            );
+            let above = pocket + into * (floor - 0.03);
+            for turned in 0..12 {
+                let turn = Quat::from_axis_angle(into, turned as f32 * PI / 6.0);
+                let beside = turn * Vec3::X;
+                let mut out = (1..=40).map(|step| above + beside * (step as f32 * 0.005));
+                assert!(out.any(|at| leather.holds(at)), "{kind:?}: no rim {beside}");
+            }
+        }
+    }
+
+    /// Whether any point of the drawn mitt comes to within `margin` of the catcher's body or gear.
+    fn mitt_is_near(joints: &[Transform; Joint::COUNT], margin: f32) -> Option<(Joint, Vec3)> {
+        let mitt = worn(FigureKind::Catcher, Joint::ElbowL, Stuff::Leather);
+        let elbow = joints[Joint::ElbowL.index()].to_matrix();
+        let body = drawn::parts_of(FigureKind::Catcher).iter();
+        body.filter(|part| matches!(part.joint, Joint::Spine | Joint::Neck))
+            .find_map(|part| {
+                let to_part = joints[part.joint.index()].to_matrix().inverse() * elbow;
+                let points = mitt.points.iter().map(|&at| to_part.transform_point3(at));
+                let near = points.into_iter().find(|&at| part.reaches(at, margin));
+                near.map(|at| (part.joint, at))
+            })
+    }
+
+    /// FR-007: clear of the chest protector, the mask, and what is under them.
+    #[test]
+    fn the_mitt_is_clear_of_the_catchers_gear_in_every_catch() {
+        for (joint, stuff) in [
+            (Joint::Spine, Stuff::DarkGear),
+            (Joint::Neck, Stuff::DarkGear),
+        ] {
+            worn(FigureKind::Catcher, joint, stuff);
+        }
+        in_every_pose(&catches(), |joints, context| {
+            let near = mitt_is_near(joints, 0.005);
+            assert!(near.is_none(), "{context}: the mitt is at {near:?}");
+        });
+    }
+
+    /// FR-003: at the finish the back arm folds across the body, and its elbow stays under the jersey.
+    #[test]
+    fn the_folded_arm_does_not_come_out_of_the_jerseys_back() {
+        let jersey = worn(FigureKind::Batter, Joint::Spine, Stuff::TeamCloth);
+        let sleeve = worn(FigureKind::Batter, Joint::ShoulderR, Stuff::TeamCloth);
+        let arm = [Joint::ShoulderR, Joint::ElbowR]
+            .map(|joint| worn(FigureKind::Batter, joint, Stuff::Skin));
+        let mut under = 0;
+        for step in [
+            PITCH_WINDOW_START,
+            PITCH_IDEAL_CONTACT_STEP,
+            PITCH_WINDOW_END,
+        ] {
+            let contact = batter_contact_pose(met_ball(step));
+            for since in 0..=BATTER_FOLLOW_THROUGH_STEPS {
+                let pose = batter_follow_through(&contact, since as f32);
+                let joints = forward_kinematics(Transform::IDENTITY, &pose);
+                let to_spine = joints[Joint::Spine.index()].to_matrix().inverse();
+                let shoulder = joints[Joint::ShoulderR.index()].to_matrix();
+                let to_sleeve = (to_spine * shoulder).inverse();
+                for part in arm {
+                    let place = to_spine * joints[part.joint.index()].to_matrix();
+                    let points = part.points.iter().map(|&at| place.transform_point3(at));
+                    // Behind the chest, out to the armpit, where the sleeve goes in too.
+                    for at in points.filter(|at| at.z < 0.0 && at.x.abs() < 0.20) {
+                        let covered =
+                            jersey.holds(at) || sleeve.holds(to_sleeve.transform_point3(at));
+                        assert!(covered, "{step}, {since} steps on: out at {at}");
+                        under += 1;
+                    }
+                }
+            }
+        }
+        assert!(under > 100, "the arm folds in: {under} points");
+    }
+
+    #[test]
+    fn the_batters_fists_are_closed_round_the_handle() {
+        let handle = BAT_HANDLE_THICKNESS * 0.5;
+        for (fist, along) in fists().into_iter().zip([BAT_BOTTOM_HAND, BAT_TOP_HAND]) {
+            let hand = Vec3::Z * along;
+            assert!(fist.holds_ball(hand, handle + 0.01), "round the handle");
+            let low = fist.points.iter().copied().fold(Vec3::MAX, Vec3::min);
+            let high = fist.points.iter().copied().fold(Vec3::MIN, Vec3::max);
+            let middle = (low + high) * 0.5;
+            assert!(near(middle, hand, 0.012), "at {middle}, not {hand}");
+        }
+    }
+
+    /// FR-005: the ear flap is on the ear that faces the pitcher, who is toward +Z.
+    #[test]
+    fn the_ear_flap_is_on_the_pitchers_side_for_either_hand() {
+        for hand in Hand::ALL {
+            let mut app = app_with_batter(hand, None);
+            step_and_draw(&mut app, 1);
+            let parts = drawn::read_parts(&mut app, FigureKind::Batter);
+            let neck = drawn_world_joints(&mut app, FigureKind::Batter)[Joint::Neck.index()];
+            let mut flaps = parts
+                .iter()
+                .filter(|part| part.joint == Joint::Neck && !part.is_mirrored_by(part));
+            let flap = flaps.next().expect("an ear flap");
+            assert!(flaps.next().is_none(), "one ear flap");
+            let middle = flap.points.iter().sum::<Vec3>() / flap.points.len() as f32;
+            let other = neck.transform_point(mirror_point(middle));
+            let ear = neck.transform_point(middle);
+            assert!(ear.z > other.z + 0.05, "{hand:?}: {ear}, not {other}");
+        }
+    }
+
+    /// FR-015: gear included, and in the world, as drawn.
+    #[test]
+    fn the_drawn_left_handers_are_reflections_gear_included() {
+        for kind in [FigureKind::Batter, FigureKind::Pitcher] {
+            let [right, left] = [Hand::Right, Hand::Left].map(|hand| {
+                let mut app = app_with_hands(hand, hand, None);
+                step_and_draw(&mut app, 1);
+                let joints = drawn_world_joints(&mut app, kind);
+                let parts = drawn::read_parts(&mut app, kind);
+                let place = |part: &drawn::DrawnPart| -> Vec<Vec3> {
+                    let joint = joints[part.joint.index()];
+                    let points = part.points.iter();
+                    points.map(|&point| joint.transform_point(point)).collect()
+                };
+                parts.iter().map(place).collect::<Vec<_>>()
+            });
+            assert_eq!(right.len(), left.len());
+            assert!(right.len() >= 20, "{kind:?}: {} parts", right.len());
+            for (right, left) in right.iter().zip(&left) {
+                for (from, to) in [(right, left), (left, right)] {
+                    for &point in from {
+                        let mirror = mirror_point(point);
+                        let found = to.iter().any(|&at| near(at, mirror, 1e-4));
+                        assert!(found, "{kind:?}: {point}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// How far the points of `part` stay from the surface of the bat with these widths.
+    fn bat_clearance(
+        joints: &[Transform; Joint::COUNT],
+        widths: &[crate::presentation::bat::Width],
+        part: &drawn::DrawnPart,
+        counts: impl Fn(Vec3) -> bool,
+    ) -> f32 {
+        use crate::presentation::bat::{KNOB_DEPTH, radius_at};
+        let grip = joints[Joint::Grip.index()].to_matrix();
+        let to_bat = grip.inverse() * joints[part.joint.index()].to_matrix();
+        let points = part.points.iter().map(|&at| to_bat.transform_point3(at));
+        points
+            .filter(|&at| counts(at))
+            .map(|at| {
+                let along = at.z.clamp(-KNOB_DEPTH, BAT_LENGTH);
+                at.distance(Vec3::Z * along) - radius_at(widths, along)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// FR-014. The parts' points are at most about 0.035 apart, so 0.005 clear at each is clear
+    /// between them too.
+    #[test]
+    fn no_bat_touches_the_batters_head_or_the_waiting_body() {
+        use crate::presentation::bat::{one_piece, two_piece};
+        const CLEAR: f32 = 0.005;
+        let parts = drawn::parts_of(FigureKind::Batter);
+        let waiting = poses_before_the_swing();
+        let mut follow_through = Vec::new();
+        for step in window() {
+            let contact = batter_contact_pose(met_ball(step));
+            let since = 1..=BATTER_FOLLOW_THROUGH_STEPS;
+            follow_through.extend(since.map(|s| batter_follow_through(&contact, s as f32)));
+        }
+        let miss = batter_miss_pose();
+        let since = 1..=BATTER_FOLLOW_THROUGH_STEPS;
+        follow_through.extend(since.map(|s| batter_follow_through(&miss, s as f32)));
+        // The hands hold the bat: what is in the fists is not counted.
+        let out_of_the_hands = |at: Vec3| {
+            [BAT_BOTTOM_HAND, BAT_TOP_HAND]
+                .iter()
+                .all(|&hand| at.distance(Vec3::Z * hand) > 0.075)
+        };
+        for widths in [one_piece(), two_piece()] {
+            for (poses, what) in [(&waiting, "waiting"), (&follow_through, "following")] {
+                for pose in poses {
+                    let joints = forward_kinematics(Transform::IDENTITY, pose);
+                    for part in parts {
+                        let is_head = part.joint == Joint::Neck;
+                        let is_body = what == "waiting" && part.joint != Joint::Grip;
+                        if is_head || is_body {
+                            let clear = bat_clearance(&joints, &widths, part, out_of_the_hands);
+                            assert!(clear > CLEAR, "{what}: {clear} from {:?}", part.joint);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// FR-012: the feet that the box tests measure hold the whole drawn shoe, so the shoes are in the
+    /// batter's box wherever those are, for either hand.
+    #[test]
+    fn the_drawn_shoes_are_inside_the_feet_the_box_tests_measure() {
+        let middle = Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05);
+        for side in Side::BOTH {
+            let shoe = worn(FigureKind::Batter, side.knee(), Stuff::DarkLeather);
+            assert!(shoe.points.len() > 100, "a rounded shoe");
+            for &point in &shoe.points {
+                let off = (point - middle).abs() - FOOT_SIZE * 0.5;
+                assert!(off.max_element() < 1e-4, "{side:?}: {point}");
+            }
+        }
     }
 
     // --- Spec 012 T004: the bat follows the settings (contracts/bat-look.md) ---
@@ -5037,6 +5479,154 @@ mod tests {
         app.update();
         let settings = *app.world().resource::<PlayerSettings>();
         assert_bat_drawn(&mut app, BatLook::of(&settings), "the first frame");
+    }
+
+    // --- Spec 013 T019: the picked colors (contracts/players-look.md `Colors`) ---
+
+    use crate::platform::persistence::{SkinTone, TeamColor};
+
+    /// What every part of a figure is made of, by joint, and the finish it is drawn with.
+    fn drawn_finishes(app: &mut App, kind: FigureKind) -> Vec<(Stuff, Finish)> {
+        let world = app.world_mut();
+        let mut parts = world.query::<(&WornPart, &MeshMaterial3d<StandardMaterial>, &ChildOf)>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let mut wanted: Vec<_> = body::parts(kind)
+            .into_iter()
+            .map(|part| (part.joint, part.stuff))
+            .collect();
+        let drawn = parts
+            .iter(world)
+            .filter(|(part, ..)| part.figure == kind)
+            .map(|(part, material, parent)| {
+                let joint = world.get::<FigureJoint>(parent.parent()).unwrap().joint;
+                let at = wanted.iter().position(|each| *each == (joint, part.stuff));
+                wanted.swap_remove(at.expect("a part of the figure"));
+                let material = materials.get(&material.0).unwrap();
+                let finish = Finish {
+                    color: material.base_color,
+                    metallic: material.metallic,
+                    roughness: material.perceptual_roughness,
+                    reflectance: material.reflectance,
+                };
+                (part.stuff, finish)
+            })
+            .collect();
+        assert!(wanted.is_empty(), "{kind:?}: not drawn: {wanted:?}");
+        drawn
+    }
+
+    /// Checks every part of all three figures against the picks in the settings.
+    fn assert_colors_drawn(app: &mut App, context: &str) {
+        let settings = *app.world().resource::<PlayerSettings>();
+        let (team, skin) = (settings.team_color, settings.skin_tone);
+        let today = Look::of(FigureKind::Batter, &PlayerSettings::default());
+        let red = Color::srgb(0.72, 0.17, 0.10);
+        let blue = Color::srgb(0.08, 0.15, 0.71);
+        for kind in FigureKind::ALL {
+            for (stuff, drawn) in drawn_finishes(app, kind) {
+                let expected = match (stuff, kind) {
+                    (Stuff::TeamCloth | Stuff::Shell | Stuff::Skin, FigureKind::Batter) => {
+                        stuff.finish(Look { team, skin })
+                    }
+                    (Stuff::TeamCloth | Stuff::Shell, _) => Finish {
+                        color: if team == TeamColor::Red { blue } else { red },
+                        ..stuff.finish(today)
+                    },
+                    // The dark gear, the leather, the pants and the other team's skin stay.
+                    _ => stuff.finish(today),
+                };
+                assert_eq!(
+                    drawn, expected,
+                    "{context}: {kind:?} {stuff:?} {team:?} {skin:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_players_wear_the_picks_on_the_next_frame_wherever_the_game_is() {
+        use crate::app::{AssetsReady, build_app};
+        use crate::game::state::RoundState;
+        use crate::game::{PauseRequested, StartRound};
+        for hand in Hand::ALL {
+            let mut app = build_app();
+            app.init_resource::<Assets<Mesh>>()
+                .init_resource::<Assets<StandardMaterial>>()
+                .add_plugins(FiguresPlugin);
+            app.world_mut().resource_mut::<PlayerSettings>().batter_hand = hand;
+            app.world_mut().write_message(AssetsReady);
+            app.update();
+            let all_made = made(&app);
+            for state in [RoundState::Title, RoundState::Ready, RoundState::Paused] {
+                match state {
+                    RoundState::Ready => {
+                        app.world_mut().write_message(StartRound);
+                    }
+                    RoundState::Paused => {
+                        app.world_mut().write_message(PauseRequested);
+                    }
+                    _ => {}
+                }
+                app.update();
+                assert_eq!(round_state(&app), state);
+                let context = format!("{hand:?} {state:?}");
+                for Look { team, skin } in Look::all() {
+                    let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+                    (settings.team_color, settings.skin_tone) = (team, skin);
+                    app.update();
+                    assert_colors_drawn(&mut app, &context);
+                }
+                assert_eq!(made(&app), all_made, "{context}: nothing new is made");
+            }
+            // The round goes on in the new colors, a swing included.
+            app.world_mut().write_message(PauseRequested);
+            app.update();
+            swing_in(&mut app, PITCH_IDEAL_CONTACT_STEP);
+            assert_colors_drawn(&mut app, "after a swing");
+            assert_eq!(made(&app), all_made, "the swing");
+        }
+    }
+
+    #[test]
+    fn each_pick_looks_like_no_other_and_saved_ones_show_from_the_first_frame() {
+        let colors = |stuff: Stuff, looks: &[Look]| {
+            let colors = looks
+                .iter()
+                .map(|look| stuff.finish(*look).color.to_srgba());
+            colors.map(|color| color.to_vec3()).collect::<Vec<_>>()
+        };
+        let skin = SkinTone::default();
+        let team = TeamColor::default();
+        let teams = TeamColor::ALL.map(|team| Look { team, skin });
+        let skins = SkinTone::ALL.map(|skin| Look { team, skin });
+        for (stuff, looks) in [
+            (Stuff::TeamCloth, &teams[..]),
+            (Stuff::Shell, &teams[..]),
+            (Stuff::Skin, &skins[..]),
+        ] {
+            let colors = colors(stuff, looks);
+            for (index, color) in colors.iter().enumerate() {
+                for other in &colors[index + 1..] {
+                    assert!(color.distance(*other) > 0.15, "{stuff:?}: {color} {other}");
+                }
+            }
+        }
+        // From light to dark.
+        let light = |look: &Look| Stuff::Skin.finish(*look).color.luminance();
+        assert!(
+            skins
+                .windows(2)
+                .all(|pair| light(&pair[0]) > light(&pair[1]))
+        );
+
+        let mut app = crate::app::build_app();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_plugins(FiguresPlugin);
+        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+        (settings.team_color, settings.skin_tone) = (TeamColor::Red, SkinTone::Dark);
+        app.update();
+        assert_colors_drawn(&mut app, "the first frame");
     }
 
     /// The black grip is seen between the hands and the barrel, in every part of the swing.

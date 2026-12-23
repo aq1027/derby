@@ -10,6 +10,10 @@ them freely as long as the checks pass).
 > and rounded end, inside the two blocks' size past the knob, in the material, color and shape picked in Settings. See
 > [bat-look.md](../../012-wood-aluminum-bats/contracts/bat-look.md).
 
+> **Changed by spec 013**: the players are rounded, not blocky, in clothes and gear made from rings in code, and the batter's team
+> color and skin tone are picked in Settings. The joints, poses and timing below have not changed. See
+> [players-look.md](../../013-better-player-models/contracts/players-look.md).
+
 Blocky figures from shared cuboid meshes; no assets, no third-party art.
 
 | Part | Size (w × h × d) | Parent joint |

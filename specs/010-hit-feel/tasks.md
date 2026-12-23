@@ -126,6 +126,10 @@ Nothing below is started apart from T021 and T023, which shipped with T010. Pick
 > **Changed by spec 012**: version 9 went to the bat, so T024 now adds `hit_view` as **version 10**, reads versions 1 to 9, and tests
 > versions 0 and 11 as the unreadable ones. See [customization-tab.md](../012-wood-aluminum-bats/contracts/customization-tab.md).
 
+> **Changed by spec 013**: version 10 went to the team color and the skin tone, so T024 now adds `hit_view` as **version 11**, reads
+> versions 1 to 10, and tests versions 0 and 12 as the unreadable ones. See
+> [team-and-skin.md](../013-better-player-models/contracts/team-and-skin.md).
+
 **Goal**: A Settings choice that shows hits from the side and pitches from behind the plate, on a Settings panel that fits every
 phone.
 

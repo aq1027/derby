@@ -1476,3 +1476,138 @@ Recorded 2026-12-21 on `012-wood-aluminum-bats` at `3e7c266` plus the version ch
       console errors.
 - Not checked, known before release: the frame rate on a real phone and the ten hits without looking (T031's exceptions), and the
   iPhone freeze from spec 010 (T013 and T020), which only the published site can settle.
+
+## Spec 013 User Story 1: the rounded batter (T010) - checks passed, run by Claude; the owner's playtest (T011) is open
+
+Recorded 2026-12-22 on `013-better-player-models` at `2f4b659` plus the uncommitted changes of T005 to T009. No real phone was used.
+
+- [x] Format, lints (`-D warnings`), the wasm check, and `cargo test`: 702 lib and 25 `round_flow` passed, 2 ignored (run by hand).
+      `git diff --stat main -- src/game` is empty. No recorded value was edited.
+- [x] Playwright 1.65.2 with the release build, Chromium and WebKit beside each other: 86 passed, 29 skipped, the baseline's
+      numbers, no retries.
+- [x] The `.wasm` is 9,468,928 bytes, 10,269 more than v0.6.0, and the sounds are unchanged: within the 189,173 allowed.
+- [x] Frame rate, alone, Windows Chrome on the owner's PC (headless, 1280x720, RTX 3050), a round of ten swings by script, v0.6.0 and
+      this build twice each in turn: 60.0 frames a second and a median of 16.7 ms every time, no frame over 20 ms in either build.
+- [x] Screenshots, looked at one by one: stance, load, contact, follow-through and finish; a hit, a miss and a pitch let go; the plate
+      view at the three heights and the side view; both hands; natural, black and walnut wood, silver and black aluminum; the four
+      themes; reduced motion off and on. No gap, no part through another, the gloves closed round every handle, and the ear flap on
+      the pitcher's side for either hand. At the finish the right sleeve's hem folds against the jersey, as cloth would.
+- [x] Phone and tablet, **emulated, checked by Claude only**, Chromium with touch on, the swings by script keys: 667x375 at 2x,
+      863x360 at 2.625x (left-handed) and 1024x640 at 2.5x (plate and side view). The batter is as easy to see as on the PC. The
+      full rounds by touch are Playwright's, above.
+- Not caused by this change: with Mesa's `d3d12` driver under WSL (`DERBY_E2E_GPU=1`), Broadcast and Arcade never finish loading, in
+  v0.6.0 as in this build. Those themes were taken with the renderer the tests use, where both builds open.
+
+### T011, first look by the owner (2026-12-22): "somewhat better", but the arms and legs are too thin
+
+From the side-by-side picture or a round; the owner did not say which, so the playtest's record (browser, device, viewport, input,
+result) is still to be made. The arms, sleeves, thighs, calves and socks were made thicker in `body.rs`, and shown again next to v0.6.0
+and the first try.
+
+- `cargo test` 702 lib and 25 `round_flow` passed, 2 ignored; format, lints and the wasm check clean. The shoulder keeps its first
+  size, since a bigger one left a high pitch less clear space than v0.6.0 does.
+- `the_folded_arm_does_not_come_out_of_the_jerseys_back` now looks out to the armpit: a thicker elbow had shown there.
+- The release build is as large as before to within 100 bytes.
+
+### T011, second look by the owner (2026-12-22): "Yes, looks good"
+
+The owner accepted the batter with the stronger arms and legs. Whether from the side-by-side picture or from a round was not said, so
+no browser, device, viewport or input is recorded for it.
+
+- Playwright on the accepted batter: 85 passed, 1 passed on its second try, 29 skipped. The retry: on the emulated tablet, picking the
+  red two-piece bat took 20.2 s of the 20 allowed, while `cargo test` ran on the same PC.
+- Frame rate as in T010: 60.0 a second in both builds, no frame over 20 ms.
+
+## Spec 013 User Story 2: the rounded pitcher and catcher (T017) - checks passed, run by Claude; accepted by the owner (T018)
+
+Recorded 2026-12-22 on `013-better-player-models` at `2f4b659` plus the uncommitted changes of T005 to T016. No real phone was used.
+
+- [x] Format, lints (`-D warnings`), the wasm check, and `cargo test`: 707 lib and 25 `round_flow` passed, 2 ignored (run by hand).
+      `git diff --stat main -- src/game` is empty. No recorded value was edited.
+- [x] Playwright 1.65.2 with the release build, Chromium and WebKit: 86 passed, 29 skipped, the baseline's numbers, no retries.
+- [x] The `.wasm` is 9,469,469 bytes, 10,810 more than v0.6.0, and the sounds are unchanged: within the 189,173 allowed.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720, RTX 3050), a round of ten swings by script: 55.8 frames a
+      second and a median of 18.0 ms in this build and in v0.6.0 alike. One frame over 20 ms (32) in this build, none in v0.6.0.
+- [x] The windup in the plate view next to v0.6.0's, seven moments from the set to the follow-through, at 1280x720 and on the smallest
+      phone (667x375 at 2x, **emulated**), right-handed and left-handed: the same moments with the hand and the ball in the same
+      places, and the glove, the socks and the lifted leg easier to make out.
+- [x] All three players in the side view, both pitcher's hands, a left-handed batter, and the four themes in both views: told apart at
+      a glance, and the ball of a pitch let go ends in the mitt.
+- As in T010, the game now and then did not finish loading in the first 20 s with Mesa's `d3d12` driver under WSL; it opened on the
+  next try.
+
+### T018, the owner's playtest (2026-12-22): "Yes, looks good"
+
+Asked, after a round, whether all three players look better than in v0.6.0 (SC-006). The build was the one checked above, served by the
+owner's own `trunk serve --release` on the PC. The owner named no browser, viewport or input, and nothing to change. Phone and tablet:
+emulated, checked by Claude only, above.
+
+## Spec 013 User Story 3: team color and skin tone (T027) - checks passed, run by Claude; accepted by the owner (T028)
+
+Recorded 2026-12-22 on `013-better-player-models` at `2f4b659` plus the uncommitted changes of T005 to T026. No real phone was used.
+
+- [x] Format, lints (`-D warnings`), the wasm check, and `cargo test`: 725 lib and 25 `round_flow` passed, 2 ignored (run by hand).
+      `git diff --stat main -- src/game` is empty. One scripted round is the same in every team color and skin tone.
+- [x] Playwright 1.65.2 with the release build, Chromium and WebKit, in three parts at the same time: Android 36 passed, desktop 25
+      (2 of them on a retry), iPhone and iPad 36; 33 skipped, for other devices. The two retried were smoothness tests of specs 010
+      and 012. All four smoothness tests then passed twice each with nothing beside them and no retries: the first change of a team
+      color or a skin tone took no longer than the second (83 ms at most, software drawing), nor did the first pitch and swing after.
+- [x] SC-008, from the title to a purple team and the tan skin, and Back: 6 to 13 s by key, mouse and touch (20 allowed).
+- [x] The `.wasm` is 9,478,269 bytes, 19,610 more than v0.6.0, and the sounds are unchanged: within the 189,173 allowed.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720, RTX 3050): 55.6 to 55.8 frames a second and a median of
+      18.0 ms, as in v0.6.0. One frame of 135 ms in five rounds of this build, and two (108 and 138) in four of v0.6.0: the PC's own.
+- [x] Looked at: all six team colors and all five skin tones in a round and in the picture; black and green with a black bat and the
+      dark skin in the other three themes; red in the side view, with the catcher in blue; the tab at 1280x720, 960x540 at the Large
+      size, and 667x375 with touch (**emulated**). Each color told apart, the darkest face seen under the helmet.
+
+### T028, the owner's playtest (2026-12-22): "Yes, looks good"
+
+Asked, after a round, whether the team colors and skin tones look right (SC-007), with the four `Team color and skin` steps listed. One
+answer for all of them; no browser, viewport or input was named. The build given was the one checked above, on the PC. Phone and tablet:
+emulated, checked by Claude only, above.
+
+## Spec 013 every browser (T030) - scripted runs and an emulated iPhone, as for spec 012
+
+Recorded 2026-12-22. **Checked by Claude only**, on the owner's PC, in headless Chrome 159, Edge 159 and Firefox 162, each with a
+fresh profile, on the release build above. Window 1280x720: viewport 1264x625 in Chrome, 1256x628 in Edge, 1280x635 in Firefox. A
+script in the page sent the keys, the mouse moves and the clicks; nobody watched live. The three ran at the same time, four visits
+each: picks by keyboard and a round; the picks checked and every tab by keyboard; the same by mouse; the picks checked and a round.
+
+| Step of `Every browser` | Chrome 159 | Edge 159 | Firefox 162 |
+|---|---|---|---|
+| 1. A red team and the tan skin by key, each saved at once; the batter in red | Pass | Pass | Pass |
+| 1. First pitch, longest frame (second pitch) | 43 ms (18) | 38 ms (19) | 32 ms (18) |
+| 1. First swing, longest frame (second swing) | 19 ms (19) | 18 ms (19) | 18 ms (18) |
+| 2. Reload: the same picks, in the save, the picture and the round | Pass | Pass | Pass |
+| 3. Four tabs by key and by mouse: every row, Back and Restore defaults in view | Pass | Pass | Pass |
+| 3. The batter's picture in view, and a click on it does nothing | Pass | Pass | Pass |
+
+In Edge's last visit, after a reload with nothing changed, one swing had a frame of 92 ms (19 for the next); the first visit, the one
+the step is about, had none. Safari: Playwright's WebKit as an **emulated** iPhone 15 landscape (734x343 at 3x, touch): the picks by
+tap in under 20 s, kept after a reload, then a round with the batter in purple; passed. No real iPhone.
+
+## Spec 013 release gates (T031) - passed, run by Claude; no real phone
+
+Recorded 2026-12-22 on `013-better-player-models` at `2f4b659` plus the uncommitted changes of T005 to T029, on the build of T027.
+
+- [x] Format, lints, the wasm check, `cargo test`, Playwright with WebKit, size and frame rate with all three new players: T027 above.
+      `.wasm` and sounds together 19,610 bytes more than v0.6.0, of 189,173 allowed.
+- [x] Opening time (SC-009), Windows Chrome 159 on the owner's PC with the graphics card, headless, 1280x720, a fresh profile for
+      each run, builds alternating, seconds until the title responds:
+
+      | Medians of 10 runs each | v0.6.0 | Spec 013 | Longer | Allowed |
+      |---|---|---|---|---|
+      | First visit, first set | 8.055 | 8.095 | 0.040 | 0.25 |
+      | First visit, second set | 8.287 | 8.406 | 0.119 | 0.25 |
+      | Graphics data saved, first set | 1.450 | 1.453 | 0.003 | 0.25 |
+      | Graphics data saved, second set | 1.613 | 1.673 | 0.060 | 0.25 |
+
+      The second set was run because one return visit of the first took 7.847 s in the new build, with the pause of a first visit
+      (6.7 s of preparing graphics). It did not come back in the other 19. Likely, not proven: the script closed Chrome before it had
+      saved its graphics data.
+- [x] Updating from v0.6.0 (desktop Chromium, both builds given their own offline version, on one local address): the first visit
+      replaces v0.6.0's offline copy. The settings v0.6.0 wrote (Arcade, Hard, 40% volume, small interface, no camera shake, no timing
+      meter, low camera, Turbo, both hands Left, Right loads, a red two-piece aluminum bat) and the Starter and Hard bests are kept,
+      with the blue team and the light skin (settings version 10). The title then loads with the server stopped. No console errors.
+- [x] The playtests (T011, T018, T028) and the browser checks (T030) are recorded above.
+- Not checked: the frame rate on a real phone, as for v0.6.0.

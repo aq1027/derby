@@ -13,6 +13,9 @@ Extends spec 005's [camera-setting.md](../../005-plate-view-camera/contracts/cam
 > **Changed by spec 012**: settings version 9 went to the bat, so `hit_view` takes version 10 when this is built: versions 1 to 9 then
 > read as `follow`. There are four tabs now. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md).
 
+> **Changed by spec 013**: settings version 10 went to the team color and the skin tone, so `hit_view` takes version 11 when this is
+> built: versions 1 to 10 then read as `follow`. See [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md).
+
 - Row "After a hit": `Follow camera` or `Side view`, between Camera and Ball flight. It steps both ways and wraps, by keyboard, mouse and touch.
 - Follow camera by default and after Restore defaults.
 - It can be changed while the side view is used for everything. It then shows its value and does nothing until the plate view is back.

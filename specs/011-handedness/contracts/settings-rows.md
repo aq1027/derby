@@ -58,6 +58,9 @@ On the title it reads `Left` or `Right`.
 > **Changed by spec 012**: settings are now version 9, which adds the bat. Version 8 settings load with every choice kept and the
 > natural wood bat. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md) `Storage`.
 
+> **Changed by spec 013**: settings are now version 10, which adds the team color and the skin tone, and Customization has a row for
+> each. See [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md).
+
 Version 8 adds `"batter_hand": "right" | "left"` and `"pitcher_hand": "right" | "left"`.
 
 | Stored value | Result |

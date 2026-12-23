@@ -5,6 +5,9 @@ R7.
 
 ## The tab
 
+> **Changed by spec 013**: Team color and Skin tone come after Bat shape, on the right of a compact screen with all three bat rows on
+> the left. With wood, focus goes from Bat color to Team color, not to Back. See [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md).
+
 - The tab line is **General, Customization, Video, Audio**. Everything spec 011 says of tabs holds for four.
 - Rows, in order: **Bat** (Wood, Aluminum), **Bat color**, **Bat shape** (One-piece, Two-piece). All step both ways and wrap, by
   keyboard, mouse and touch.
@@ -16,6 +19,9 @@ R7.
 
 ## The picture
 
+> **Changed by spec 013**: the batter's picture is to the right of the bat's, and the two together are in the middle. See
+> [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md).
+
 - Under the rows, in the middle, on every screen: the picked bat lying down, knob to the left, with its color, grip and lip, and a thin
   lighter edge all round.
 - It changes on the same frame as the rows' values. It is on the Customization tab only, is not a button and not a focus stop.
@@ -23,6 +29,9 @@ R7.
   A color set for the theme never changes it.
 
 ## Storage
+
+> **Changed by spec 013**: settings are now version 10, and 11 is the first version not read. See
+> [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md) `Storage`.
 
 Version 9 adds `bat`, `wood_color`, `aluminum_color` and `aluminum_shape`, with the values in [data-model.md](../data-model.md).
 

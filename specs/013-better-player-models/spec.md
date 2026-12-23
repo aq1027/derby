@@ -4,7 +4,10 @@
 
 **Created**: 2026-12-22
 
-**Status**: Draft
+**Status**: Complete (2026-12-22; all tasks done, release gates pass (`.wasm` and sounds +19,610 bytes, within budget; opening time and
+smoothness within the limits against v0.6.0), and the owner played and accepted User Stories 1 to 3 on the PC, recorded in
+`tests/browser-smoke.md`. Chrome, Edge and Firefox were checked by a script and Safari by Claude on an emulated iPhone, as for spec
+012. Exception, as for specs 011 and 012: the frame rate was not measured on a real phone, only in headless Chrome on the PC.)
 
 **Input**: User description: "Start spec 013" (owner, 2026-12-22), for the better batter and pitcher models on the owner's wishlist:
 "Better looking bat ("kind of bad"), batter and pitcher models ("ok")", with the question whether that is Blender work.

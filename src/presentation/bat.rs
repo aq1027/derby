@@ -112,7 +112,7 @@ fn turned_bat(swell: &[Width]) -> Vec<Width> {
 }
 
 /// The bat's radius at a distance along it, the wider where the list has two, and 0 past its ends.
-fn radius_at(widths: &[Width], along: f32) -> f32 {
+pub fn radius_at(widths: &[Width], along: f32) -> f32 {
     widths
         .windows(2)
         .filter(|pair| (pair[0].along..=pair[1].along).contains(&along))
@@ -344,8 +344,8 @@ pub const PICTURE_SIZE: UVec2 = UVec2::new(960, 112);
 /// Dots to a length of the bat; the bat with its edge just fits, from the knob to the barrel's end.
 const PICTURE_SCALE: f32 = 900.0;
 /// The lighter edge all round, so that a black bat shows on a dark panel.
-const PICTURE_EDGE_DOTS: f32 = 4.0;
-const PICTURE_EDGE_COLOR: Vec3 = Vec3::new(0.62, 0.66, 0.72);
+pub const PICTURE_EDGE_DOTS: f32 = 4.0;
+pub const PICTURE_EDGE_COLOR: Vec3 = Vec3::new(0.62, 0.66, 0.72);
 /// Looks to a dot, each way, so that slopes and curves are smooth.
 const PICTURE_LOOKS: u32 = 3;
 
@@ -421,10 +421,15 @@ pub fn bat_picture(look: BatLook) -> Image {
             dots.extend([color.x as u8, color.y as u8, color.z as u8, cover as u8]);
         }
     }
+    picture(PICTURE_SIZE, dots)
+}
+
+/// A picture for the interface from its dots, four bytes each: red, green, blue and cover.
+pub fn picture(size: UVec2, dots: Vec<u8>) -> Image {
     Image::new(
         Extent3d {
-            width: PICTURE_SIZE.x,
-            height: PICTURE_SIZE.y,
+            width: size.x,
+            height: size.y,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,

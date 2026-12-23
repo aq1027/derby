@@ -20,6 +20,10 @@ also takes the ball mirrored into the batter's terms.
 > **Changed by spec 012**: the bat is round, not made of blocks. Both shapes are still their own mirror image, so a left-hander holds
 > the same meshes. See [bat-look.md](../../012-wood-aluminum-bats/contracts/bat-look.md).
 
+> **Changed by spec 013**: a few parts of the players have a side, such as the helmet's ear flap and the pitcher's glove, so each has a
+> mirrored twin, made while loading and shown for the other hand. All the others are still shared. See
+> [players-look.md](../../013-better-player-models/contracts/players-look.md).
+
 - Same meshes, materials and colours. Nothing is added for the graphics card to prepare.
 - The left-handed batter stands in the first-base box at the mirror of today's spot, facing the plate; the bat is held and swung as
   the mirror of today's.
