@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game::pitching::{Difficulty, Hand, MatchUp};
 
-pub const SETTINGS_SCHEMA_VERSION: u32 = 9;
+pub const SETTINGS_SCHEMA_VERSION: u32 = 10;
 pub const SETTINGS_STORAGE_KEY: &str = "derby.settings";
 /// Playback gain at 100% volume; 50% equals the spec 001 linear gain of 0.1.
 const MAX_PLAYBACK_GAIN: f32 = 0.2;
@@ -426,6 +426,107 @@ impl AluminumShape {
     }
 }
 
+/// The batter's team color (spec 013): the helmet, the jersey and the socks; serialized as lowercase
+/// strings. The other team wears red, or blue against red.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TeamColor {
+    #[default]
+    Blue,
+    Red,
+    Green,
+    Purple,
+    Orange,
+    Black,
+}
+
+impl TeamColor {
+    /// In the order of spec 013's `data-model.md`.
+    pub const ALL: [TeamColor; 6] = [
+        TeamColor::Blue,
+        TeamColor::Red,
+        TeamColor::Green,
+        TeamColor::Purple,
+        TeamColor::Orange,
+        TeamColor::Black,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            TeamColor::Blue => "Blue",
+            TeamColor::Red => "Red",
+            TeamColor::Green => "Green",
+            TeamColor::Purple => "Purple",
+            TeamColor::Orange => "Orange",
+            TeamColor::Black => "Black",
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "blue" => Some(TeamColor::Blue),
+            "red" => Some(TeamColor::Red),
+            "green" => Some(TeamColor::Green),
+            "purple" => Some(TeamColor::Purple),
+            "orange" => Some(TeamColor::Orange),
+            "black" => Some(TeamColor::Black),
+            _ => None,
+        }
+    }
+}
+
+/// The batter's skin tone (spec 013), from light to dark; serialized as lowercase strings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkinTone {
+    Fair,
+    #[default]
+    Light,
+    Tan,
+    Brown,
+    Dark,
+}
+
+impl SkinTone {
+    /// In the order of spec 013's `data-model.md`.
+    pub const ALL: [SkinTone; 5] = [
+        SkinTone::Fair,
+        SkinTone::Light,
+        SkinTone::Tan,
+        SkinTone::Brown,
+        SkinTone::Dark,
+    ];
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            SkinTone::Fair => "Fair",
+            SkinTone::Light => "Light",
+            SkinTone::Tan => "Tan",
+            SkinTone::Brown => "Brown",
+            SkinTone::Dark => "Dark",
+        }
+    }
+
+    pub fn stepped(self, direction: i32) -> Self {
+        step_wrapping(&Self::ALL, self, direction)
+    }
+
+    fn from_storage_name(name: &str) -> Option<Self> {
+        match name {
+            "fair" => Some(SkinTone::Fair),
+            "light" => Some(SkinTone::Light),
+            "tan" => Some(SkinTone::Tan),
+            "brown" => Some(SkinTone::Brown),
+            "dark" => Some(SkinTone::Dark),
+            _ => None,
+        }
+    }
+}
+
 fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) -> T {
     let len = values.len() as i32;
     let index = values
@@ -435,11 +536,11 @@ fn step_wrapping<T: Copy + PartialEq>(values: &[T], current: T, direction: i32) 
     values[(index + direction.signum()).rem_euclid(len) as usize]
 }
 
-/// Player settings, schema version 9 (spec 002's `contracts/settings-storage.md`, extended by
+/// Player settings, schema version 10 (spec 002's `contracts/settings-storage.md`, extended by
 /// spec 005's `contracts/camera-setting.md`, spec 006's `contracts/touch-ui.md`, spec 008's
 /// `contracts/round-and-modes.md`, spec 009's `contracts/camera-height.md`, spec 010's
-/// `contracts/glide.md`, spec 011's `contracts/settings-rows.md` and spec 012's
-/// `contracts/customization-tab.md`).
+/// `contracts/glide.md`, spec 011's `contracts/settings-rows.md`, spec 012's
+/// `contracts/customization-tab.md` and spec 013's `contracts/team-and-skin.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Resource, Serialize)]
 pub struct PlayerSettings {
     pub schema_version: u32,
@@ -480,6 +581,10 @@ pub struct PlayerSettings {
     pub aluminum_color: AluminumColor,
     /// The aluminum bat's shape, kept while the bat is wood; versions 1 to 8 load as one-piece.
     pub aluminum_shape: AluminumShape,
+    /// The batter's team color, in the round in progress too; versions 1 to 9 load as Blue.
+    pub team_color: TeamColor,
+    /// The batter's skin tone, in the round in progress too; versions 1 to 9 load as Light.
+    pub skin_tone: SkinTone,
 }
 
 impl Default for PlayerSettings {
@@ -504,12 +609,14 @@ impl Default for PlayerSettings {
             wood_color: WoodColor::Natural,
             aluminum_color: AluminumColor::Silver,
             aluminum_shape: AluminumShape::OnePiece,
+            team_color: TeamColor::Blue,
+            skin_tone: SkinTone::Light,
         }
     }
 }
 
 impl PlayerSettings {
-    /// Reads versions 1 to 9; unknown versions and malformed JSON give defaults, and a single
+    /// Reads versions 1 to 10; unknown versions and malformed JSON give defaults, and a single
     /// invalid field from version 2 on falls back to its own default.
     pub fn from_storage_value(raw: Option<&str>) -> Self {
         let defaults = Self::default();
@@ -523,7 +630,7 @@ impl PlayerSettings {
         let version = fields
             .get("schema_version")
             .and_then(serde_json::Value::as_u64);
-        if !matches!(version, Some(1..=9)) {
+        if !matches!(version, Some(1..=10)) {
             return defaults;
         }
 
@@ -541,7 +648,7 @@ impl PlayerSettings {
             ..defaults
         };
         let text_field = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
-        if matches!(version, Some(2..=9)) {
+        if matches!(version, Some(2..=10)) {
             settings.theme = text_field("theme")
                 .and_then(ThemeId::from_storage_name)
                 .unwrap_or(defaults.theme);
@@ -555,32 +662,32 @@ impl PlayerSettings {
             settings.camera_shake = bool_field("camera_shake", defaults.camera_shake);
             settings.timing_meter = bool_field("timing_meter", defaults.timing_meter);
         }
-        if matches!(version, Some(3..=9)) {
+        if matches!(version, Some(3..=10)) {
             settings.camera_view = text_field("camera_view")
                 .and_then(CameraView::from_storage_name)
                 .unwrap_or(defaults.camera_view);
         }
-        if matches!(version, Some(4..=9)) {
+        if matches!(version, Some(4..=10)) {
             settings.touch_zones = text_field("touch_zones")
                 .and_then(TouchZones::from_storage_name)
                 .unwrap_or(defaults.touch_zones);
         }
-        if matches!(version, Some(5..=9)) {
+        if matches!(version, Some(5..=10)) {
             settings.difficulty = text_field("difficulty")
                 .and_then(difficulty_from_storage_name)
                 .unwrap_or(defaults.difficulty);
         }
-        if matches!(version, Some(6..=9)) {
+        if matches!(version, Some(6..=10)) {
             settings.camera_height = text_field("camera_height")
                 .and_then(CameraHeight::from_storage_name)
                 .unwrap_or(defaults.camera_height);
         }
-        if matches!(version, Some(7..=9)) {
+        if matches!(version, Some(7..=10)) {
             settings.ball_flight = text_field("ball_flight")
                 .and_then(BallFlight::from_storage_name)
                 .unwrap_or(defaults.ball_flight);
         }
-        if matches!(version, Some(8 | 9)) {
+        if matches!(version, Some(8..=10)) {
             settings.batter_hand = text_field("batter_hand")
                 .and_then(hand_from_storage_name)
                 .unwrap_or(defaults.batter_hand);
@@ -588,7 +695,7 @@ impl PlayerSettings {
                 .and_then(hand_from_storage_name)
                 .unwrap_or(defaults.pitcher_hand);
         }
-        if version == Some(9) {
+        if matches!(version, Some(9 | 10)) {
             settings.bat = text_field("bat")
                 .and_then(BatMaterial::from_storage_name)
                 .unwrap_or(defaults.bat);
@@ -601,6 +708,14 @@ impl PlayerSettings {
             settings.aluminum_shape = text_field("aluminum_shape")
                 .and_then(AluminumShape::from_storage_name)
                 .unwrap_or(defaults.aluminum_shape);
+        }
+        if version == Some(10) {
+            settings.team_color = text_field("team_color")
+                .and_then(TeamColor::from_storage_name)
+                .unwrap_or(defaults.team_color);
+            settings.skin_tone = text_field("skin_tone")
+                .and_then(SkinTone::from_storage_name)
+                .unwrap_or(defaults.skin_tone);
         }
         settings
     }
@@ -970,8 +1085,8 @@ mod storage {
 mod tests {
     use super::{
         AluminumColor, AluminumShape, BallFlight, BatMaterial, CameraHeight, CameraView, LocalBest,
-        LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, ThemeId,
-        TouchZones, UiSize, WoodColor, record_key, records_to_save,
+        LocalRecord, PlayerSettings, RECORD_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, SkinTone,
+        TeamColor, ThemeId, TouchZones, UiSize, WoodColor, record_key, records_to_save,
     };
     use crate::game::pitching::{Difficulty, Hand};
 
@@ -1073,6 +1188,8 @@ mod tests {
             wood_color: WoodColor::Cherry,
             aluminum_color: AluminumColor::Blue,
             aluminum_shape: AluminumShape::TwoPiece,
+            team_color: TeamColor::Purple,
+            skin_tone: SkinTone::Brown,
         };
 
         let restored = PlayerSettings::from_storage_value(Some(&settings.to_storage_value()));
@@ -1113,13 +1230,13 @@ mod tests {
     }
 
     #[test]
-    fn version_nine_is_written_with_every_field() {
+    fn version_ten_is_written_with_every_field() {
         let value: serde_json::Value =
             serde_json::from_str(&PlayerSettings::default().to_storage_value()).unwrap();
         assert_eq!(
             value,
             serde_json::json!({
-                "schema_version": 9,
+                "schema_version": 10,
                 "sound_enabled": true,
                 "reduced_motion": null,
                 "theme": "ballpark",
@@ -1137,7 +1254,9 @@ mod tests {
                 "bat": "wood",
                 "wood_color": "natural",
                 "aluminum_color": "silver",
-                "aluminum_shape": "one_piece"
+                "aluminum_shape": "one_piece",
+                "team_color": "blue",
+                "skin_tone": "light"
             })
         );
     }
@@ -1164,7 +1283,7 @@ mod tests {
             },
             "version 2 never had a camera choice, so a stray one is ignored"
         );
-        assert_eq!(migrated.schema_version, 9, "always held and written as 9");
+        assert_eq!(migrated.schema_version, 10, "always held and written as 10");
     }
 
     #[test]
@@ -1279,7 +1398,7 @@ mod tests {
         );
         for migrated in [v1, v2, v3] {
             assert_eq!(migrated.touch_zones, TouchZones::LeftLoads);
-            assert_eq!(migrated.schema_version, 9, "always held and written as 9");
+            assert_eq!(migrated.schema_version, 10, "always held and written as 10");
         }
     }
 
@@ -1389,7 +1508,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 9,
+                schema_version: 10,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1440,7 +1559,7 @@ mod tests {
                 ..PlayerSettings::default()
             }
         );
-        assert_eq!(migrated.schema_version, 9, "always held and written as 9");
+        assert_eq!(migrated.schema_version, 10, "always held and written as 10");
         assert_eq!(migrated.camera_view, CameraView::Plate);
 
         let ignores_new_fields_in_v1 = PlayerSettings::from_storage_value(Some(
@@ -1532,7 +1651,7 @@ mod tests {
         assert_eq!(
             PlayerSettings::from_storage_value(Some(saved)),
             PlayerSettings {
-                schema_version: 9,
+                schema_version: 10,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1570,7 +1689,7 @@ mod tests {
             Some("[]"),
             Some("{}"),
             Some(r#"{"schema_version":0,"sound_enabled":false}"#),
-            Some(r#"{"schema_version":10,"sound_enabled":false,"bat":"aluminum"}"#),
+            Some(r#"{"schema_version":11,"sound_enabled":false,"bat":"aluminum"}"#),
             Some(r#"{"schema_version":"2","sound_enabled":false}"#),
         ] {
             assert_eq!(
@@ -1616,7 +1735,7 @@ mod tests {
             )));
             assert_eq!(settings.difficulty, Difficulty::Starter, "{version}");
             assert!(!settings.sound_enabled, "{version}");
-            assert_eq!(settings.schema_version, 9, "{version}");
+            assert_eq!(settings.schema_version, 10, "{version}");
         }
         let v4 = stored_v4(
             r#""theme":"arcade","volume_percent":20,"camera_view":"side",
@@ -1795,6 +1914,8 @@ mod tests {
             wood_color: WoodColor::Walnut,
             aluminum_color: AluminumColor::Blue,
             aluminum_shape: AluminumShape::TwoPiece,
+            team_color: TeamColor::Green,
+            skin_tone: SkinTone::Dark,
             ..PlayerSettings::default()
         };
         settings.restore_defaults();
@@ -1812,7 +1933,7 @@ mod tests {
         assert_eq!(
             settings,
             PlayerSettings {
-                schema_version: 9,
+                schema_version: 10,
                 sound_enabled: false,
                 reduced_motion: Some(true),
                 theme: ThemeId::Arcade,
@@ -1833,10 +1954,10 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
         let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_4_0).unwrap();
         let mut expected = before.as_object().unwrap().clone();
-        expected.insert("schema_version".into(), 9.into());
+        expected.insert("schema_version".into(), 10.into());
         expected.insert("batter_hand".into(), "right".into());
         expected.insert("pitcher_hand".into(), "right".into());
-        for (name, value) in DEFAULT_BAT {
+        for (name, value) in DEFAULT_BAT.into_iter().chain(DEFAULT_PICKS) {
             expected.insert(name.into(), value.into());
         }
         assert_eq!(saved, serde_json::Value::Object(expected), "written back");
@@ -1982,8 +2103,8 @@ mod tests {
         let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
         let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_5_0).unwrap();
         let mut expected = before.as_object().unwrap().clone();
-        expected.insert("schema_version".into(), 9.into());
-        for (name, value) in DEFAULT_BAT {
+        expected.insert("schema_version".into(), 10.into());
+        for (name, value) in DEFAULT_BAT.into_iter().chain(DEFAULT_PICKS) {
             expected.insert(name.into(), value.into());
         }
         assert_eq!(saved, serde_json::Value::Object(expected));
@@ -2131,5 +2252,131 @@ mod tests {
             assert_eq!(other, BatMaterial::Aluminum);
             assert_eq!(other.stepped(direction), BatMaterial::Wood);
         }
+    }
+
+    // --- Spec 013 T022: the team color and the skin tone (contracts/team-and-skin.md `Storage`) ---
+
+    /// What a save from before version 10 gets.
+    const DEFAULT_PICKS: [(&str, &str); 2] = [("team_color", "blue"), ("skin_tone", "light")];
+
+    /// What v0.6.0 saved, field for field, with nothing at its default.
+    const SAVED_BY_V0_6_0: &str = r#"{"schema_version":9,"sound_enabled":false,"reduced_motion":true,"theme":"arcade","volume_percent":70,"ui_size":"large","camera_shake":false,"timing_meter":false,"camera_view":"side","camera_height":"low","ball_flight":"turbo","touch_zones":"right_loads","difficulty":"hard","batter_hand":"left","pitcher_hand":"left","bat":"aluminum","wood_color":"walnut","aluminum_color":"red","aluminum_shape":"two_piece"}"#;
+
+    fn stored_v10(fields: &str) -> PlayerSettings {
+        PlayerSettings::from_storage_value(Some(&format!(r#"{{"schema_version":10,{fields}}}"#)))
+    }
+
+    #[test]
+    fn settings_saved_by_v0_6_0_keep_every_field_and_start_blue_and_light() {
+        let settings = PlayerSettings::from_storage_value(Some(SAVED_BY_V0_6_0));
+        let saved: serde_json::Value = serde_json::from_str(&settings.to_storage_value()).unwrap();
+        let before: serde_json::Value = serde_json::from_str(SAVED_BY_V0_6_0).unwrap();
+        let mut expected = before.as_object().unwrap().clone();
+        expected.insert("schema_version".into(), 10.into());
+        for (name, value) in DEFAULT_PICKS {
+            expected.insert(name.into(), value.into());
+        }
+        assert_eq!(saved, serde_json::Value::Object(expected));
+    }
+
+    #[test]
+    fn versions_one_to_nine_start_blue_and_light_and_ignore_a_stray_pick() {
+        for version in 1..=9 {
+            let settings = PlayerSettings::from_storage_value(Some(&format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"team_color":"green","skin_tone":"dark"}}"#
+            )));
+            let expected = PlayerSettings {
+                sound_enabled: false,
+                ..PlayerSettings::default()
+            };
+            assert_eq!(settings, expected, "{version}");
+        }
+    }
+
+    #[test]
+    fn version_ten_reads_every_pick_and_writes_it_back() {
+        let teams = ["blue", "red", "green", "purple", "orange", "black"];
+        let skins = ["fair", "light", "tan", "brown", "dark"];
+        for (team, team_color) in teams.into_iter().zip(TeamColor::ALL) {
+            for (skin, skin_tone) in skins.into_iter().zip(SkinTone::ALL) {
+                let settings = stored_v10(&format!(
+                    r#""bat":"aluminum","team_color":"{team}","skin_tone":"{skin}""#
+                ));
+                let expected = PlayerSettings {
+                    bat: BatMaterial::Aluminum,
+                    team_color,
+                    skin_tone,
+                    ..PlayerSettings::default()
+                };
+                assert_eq!(settings, expected, "{team} {skin}");
+                let written = settings.to_storage_value();
+                let read = PlayerSettings::from_storage_value(Some(&written));
+                assert_eq!(read, settings, "{written}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_missing_pick_falls_back_on_its_own() {
+        let kept = PlayerSettings {
+            theme: ThemeId::Minimal,
+            wood_color: WoodColor::Walnut,
+            team_color: TeamColor::Orange,
+            skin_tone: SkinTone::Brown,
+            ..PlayerSettings::default()
+        };
+        let others = r#""theme":"minimal","wood_color":"walnut""#;
+        for value in [r#""teal""#, r#""RED""#, "1", "null", ""] {
+            let field = |name: &str| match value {
+                "" => String::new(),
+                value => format!(r#","{name}":{value}"#),
+            };
+            let team = field("team_color");
+            assert_eq!(
+                stored_v10(&format!(r#"{others},"skin_tone":"brown"{team}"#)),
+                PlayerSettings {
+                    team_color: TeamColor::Blue,
+                    ..kept
+                },
+                "team color {value:?}"
+            );
+            let skin = field("skin_tone");
+            assert_eq!(
+                stored_v10(&format!(r#"{others},"team_color":"orange"{skin}"#)),
+                PlayerSettings {
+                    skin_tone: SkinTone::Light,
+                    ..kept
+                },
+                "skin tone {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn versions_zero_and_eleven_are_not_read() {
+        for version in [0, 11] {
+            let raw = format!(
+                r#"{{"schema_version":{version},"sound_enabled":false,"team_color":"red","skin_tone":"dark"}}"#
+            );
+            assert_eq!(
+                PlayerSettings::from_storage_value(Some(&raw)),
+                PlayerSettings::default(),
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_picks_leave_the_best_scores_alone() {
+        let settings = PlayerSettings {
+            team_color: TeamColor::Black,
+            skin_tone: SkinTone::Dark,
+            ..PlayerSettings::default()
+        };
+        let written = settings.to_storage_value();
+        for key in ["score", "home_runs", "longest_hit", "record"] {
+            assert!(!written.contains(key), "{key} in {written}");
+        }
+        assert_eq!(RECORD_SCHEMA_VERSION, 1, "the records are as they were");
     }
 }

@@ -16,10 +16,12 @@ use super::screens::{action_row, menu_frame};
 use super::widgets::{self, SettingValue, UiButton};
 use super::{SettingsOverlay, UiScreen};
 use crate::app::{Initialization, PresentationSnapshot};
-use crate::game::pitching::MatchUp;
+use crate::game::pitching::{Hand, MatchUp};
 use crate::game::state::RoundState;
 use crate::platform::persistence::{BatMaterial, PlayerSettings, SystemMotionPreference};
 use crate::presentation::bat::{BatLook, PICTURE_SIZE, bat_picture};
+use crate::presentation::body::{Look, batter_picture};
+use crate::presentation::figures::FigureKind;
 use crate::presentation::theme::{ButtonKind, TimingKind, TypeSize, zones};
 use crate::presentation::touch::InputMode;
 
@@ -51,6 +53,10 @@ pub enum SettingRow {
     BatColor,
     /// How an aluminum bat is built; shown only while the bat is aluminum (spec 012).
     BatShape,
+    /// The color of the batter's helmet, jersey and socks, at once (spec 013).
+    TeamColor,
+    /// The batter's skin tone, at once (spec 013).
+    SkinTone,
     CameraShake,
     TimingMeter,
     /// Which half of the screen loads (spec 006); shown only while touch UI shows.
@@ -63,7 +69,7 @@ pub enum SettingRow {
 impl SettingRow {
     /// The panel's rows, tab by tab (General, Customization, Video, Audio), each tab's in its focus order
     /// (spec 011 contracts/settings-rows.md `The tabs`).
-    pub const ALL: [SettingRow; 14] = [
+    pub const ALL: [SettingRow; 16] = [
         SettingRow::Batter,
         SettingRow::Pitcher,
         SettingRow::BallFlight,
@@ -72,6 +78,8 @@ impl SettingRow {
         SettingRow::Bat,
         SettingRow::BatColor,
         SettingRow::BatShape,
+        SettingRow::TeamColor,
+        SettingRow::SkinTone,
         SettingRow::Theme,
         SettingRow::InterfaceSize,
         SettingRow::Camera,
@@ -103,7 +111,7 @@ impl SettingRow {
 pub enum SettingsTab {
     #[default]
     General,
-    /// The bat, with its picture (spec 012).
+    /// The bat and the batter, with their pictures (specs 012 and 013).
     Customization,
     Video,
     Audio,
@@ -138,9 +146,13 @@ impl SettingsTab {
                 SettingRow::TimingMeter,
                 SettingRow::TouchZones,
             ],
-            SettingsTab::Customization => {
-                &[SettingRow::Bat, SettingRow::BatColor, SettingRow::BatShape]
-            }
+            SettingsTab::Customization => &[
+                SettingRow::Bat,
+                SettingRow::BatColor,
+                SettingRow::BatShape,
+                SettingRow::TeamColor,
+                SettingRow::SkinTone,
+            ],
             SettingsTab::Video => &[
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
@@ -211,6 +223,8 @@ pub fn apply_step(settings: &mut PlayerSettings, row: SettingRow, step: Step, to
         SettingRow::BatShape => {
             settings.aluminum_shape = settings.aluminum_shape.stepped(direction);
         }
+        SettingRow::TeamColor => settings.team_color = settings.team_color.stepped(direction),
+        SettingRow::SkinTone => settings.skin_tone = settings.skin_tone.stepped(direction),
         SettingRow::TouchZones => settings.touch_zones = settings.touch_zones.next(),
         SettingRow::Difficulty => settings.difficulty = settings.difficulty.stepped(direction),
         SettingRow::CameraShake | SettingRow::TimingMeter => {}
@@ -233,6 +247,8 @@ pub fn apply_toggle(settings: &mut PlayerSettings, row: SettingRow) {
         | SettingRow::Bat
         | SettingRow::BatColor
         | SettingRow::BatShape
+        | SettingRow::TeamColor
+        | SettingRow::SkinTone
         | SettingRow::TouchZones
         | SettingRow::Difficulty => {}
     }
@@ -252,6 +268,8 @@ pub fn row_label(row: SettingRow) -> &'static str {
         SettingRow::Bat => "Bat",
         SettingRow::BatColor => "Bat color",
         SettingRow::BatShape => "Bat shape",
+        SettingRow::TeamColor => "Team color",
+        SettingRow::SkinTone => "Skin tone",
         SettingRow::CameraShake => "Camera shake",
         SettingRow::TimingMeter => "Timing meter",
         SettingRow::TouchZones => "Touch zones",
@@ -293,6 +311,8 @@ pub fn row_value(
             BatMaterial::Aluminum => settings.aluminum_color.display_name().to_owned(),
         },
         SettingRow::BatShape => settings.aluminum_shape.display_name().to_owned(),
+        SettingRow::TeamColor => settings.team_color.display_name().to_owned(),
+        SettingRow::SkinTone => settings.skin_tone.display_name().to_owned(),
         SettingRow::CameraShake => {
             if settings.camera_shake && settings.effective_reduced_motion(system_reduced_motion) {
                 "Off (reduced motion)".to_owned()
@@ -369,6 +389,15 @@ pub struct VolumeBar;
 /// contracts/customization-tab.md `The picture`). It holds the look it was last drawn for.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BatPicture(Option<BatLook>);
+
+/// The picture of the batter to its right (spec 013 contracts/team-and-skin.md `The pictures`). It holds
+/// the look and the hand it was last drawn for.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BatterPicture(Option<(Look, Hand)>);
+
+/// The line under the Customization tab's rows that holds both pictures.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureLine;
 
 /// The labels | controls grid of rows.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,6 +604,8 @@ fn preview(parent: &mut ChildSpawnerCommands) {
 
 /// How wide the bat's picture is where the panel has the room, in node pixels.
 const BAT_PICTURE_WIDTH_PX: f32 = 480.0;
+/// The batter's picture is a square of this side, in node pixels, on every screen.
+const BATTER_PICTURE_PX: f32 = 80.0;
 
 pub fn spawn_settings(mut commands: Commands) {
     menu_frame(
@@ -624,18 +655,43 @@ pub fn spawn_settings(mut commands: Commands) {
                 });
                 preview(content);
             });
-            panel.spawn((
-                BatPicture::default(),
-                ImageNode::default(),
+            widgets::panel(
+                panel,
+                SurfaceRole::Clear,
+                SpacingRole::gap(SpaceSize::Md),
                 Node {
                     display: Display::None,
-                    width: Val::Px(BAT_PICTURE_WIDTH_PX),
-                    max_width: Val::Percent(zones::FULL),
-                    aspect_ratio: Some(PICTURE_SIZE.x as f32 / PICTURE_SIZE.y as f32),
-                    align_self: AlignSelf::Center,
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    width: Val::Percent(zones::FULL),
                     ..default()
                 },
-            ));
+            )
+            .insert(PictureLine)
+            .with_children(|line| {
+                line.spawn((
+                    BatPicture::default(),
+                    ImageNode::default(),
+                    // Narrower only where the line is too short for both.
+                    Node {
+                        width: Val::Px(BAT_PICTURE_WIDTH_PX),
+                        min_width: Val::ZERO,
+                        aspect_ratio: Some(PICTURE_SIZE.x as f32 / PICTURE_SIZE.y as f32),
+                        ..default()
+                    },
+                ));
+                line.spawn((
+                    BatterPicture::default(),
+                    ImageNode::default(),
+                    Node {
+                        width: Val::Px(BATTER_PICTURE_PX),
+                        height: Val::Px(BATTER_PICTURE_PX),
+                        flex_shrink: 0.0,
+                        ..default()
+                    },
+                ));
+            });
             action_row(
                 panel,
                 &[
@@ -922,34 +978,72 @@ pub fn show_preview_where_it_fits(
     }
 }
 
-/// Shows the bat's picture on the Customization tab only, and draws it again when it is up and the
-/// bat is not the one in it.
+/// Shows the two pictures on the Customization tab only.
+pub fn show_pictures_on_their_tab(
+    overlay: Option<Res<SettingsOverlay>>,
+    mut lines: Query<&mut Node, With<PictureLine>>,
+) {
+    let on_tab = shown_tab(overlay.as_deref()) == SettingsTab::Customization;
+    let display = if on_tab { Display::Flex } else { Display::None };
+    for mut line in &mut lines {
+        if line.display != display {
+            line.display = display;
+        }
+    }
+}
+
+/// Draws the bat's picture again when it is up and the bat is not the one in it.
 pub fn update_bat_picture(
     settings: Res<PlayerSettings>,
     overlay: Option<Res<SettingsOverlay>>,
     images: Option<ResMut<Assets<Image>>>,
-    mut pictures: Query<(&mut BatPicture, &mut ImageNode, &mut Node)>,
+    mut pictures: Query<(&mut BatPicture, &mut ImageNode)>,
 ) {
-    let Ok((mut picture, mut image, mut node)) = pictures.single_mut() else {
+    let Ok((mut picture, mut image)) = pictures.single_mut() else {
         return;
     };
     let on_tab = shown_tab(overlay.as_deref()) == SettingsTab::Customization;
-    let display = if on_tab { Display::Flex } else { Display::None };
-    if node.display != display {
-        node.display = display;
-    }
     let look = BatLook::of(&settings);
     let Some(mut images) = images.filter(|_| on_tab && picture.0 != Some(look)) else {
         return;
     };
-    // The first drawing makes the image, and the others are drawn over it.
-    if picture.0.is_none() {
-        image.image = images.add(bat_picture(look));
+    draw_picture(
+        &mut images,
+        &mut image,
+        picture.0.is_none(),
+        bat_picture(look),
+    );
+    picture.0 = Some(look);
+}
+
+/// Draws the batter's picture on the first frame, behind the loading screen, and again when a pick or
+/// the picked hand is not the one in it.
+pub fn update_batter_picture(
+    settings: Res<PlayerSettings>,
+    images: Option<ResMut<Assets<Image>>>,
+    mut pictures: Query<(&mut BatterPicture, &mut ImageNode)>,
+) {
+    let Ok((mut picture, mut image)) = pictures.single_mut() else {
+        return;
+    };
+    let look = Look::of(FigureKind::Batter, &settings);
+    let wanted = (look, settings.batter_hand);
+    let Some(mut images) = images.filter(|_| picture.0 != Some(wanted)) else {
+        return;
+    };
+    let drawn = batter_picture(look, settings.batter_hand);
+    draw_picture(&mut images, &mut image, picture.0.is_none(), drawn);
+    picture.0 = Some(wanted);
+}
+
+/// The first drawing makes the image, and the others are drawn over it.
+fn draw_picture(images: &mut Assets<Image>, node: &mut ImageNode, first: bool, drawn: Image) {
+    if first {
+        node.image = images.add(drawn);
     } else {
         // The handle is live (the node holds it), so the insert cannot fail.
-        let _ = images.insert(image.image.id(), bat_picture(look));
+        let _ = images.insert(node.image.id(), drawn);
     }
-    picture.0 = Some(look);
 }
 
 /// The line that holds the heading and the buttons on a phone: a touch button and a little room.
@@ -1336,6 +1430,8 @@ mod tests {
                 SettingRow::Bat,
                 SettingRow::BatColor,
                 SettingRow::BatShape,
+                SettingRow::TeamColor,
+                SettingRow::SkinTone,
                 SettingRow::Theme,
                 SettingRow::InterfaceSize,
                 SettingRow::Camera,
@@ -2484,7 +2580,7 @@ mod tests {
         );
         assert_eq!(
             SettingsTab::Customization.rows(),
-            [R::Bat, R::BatColor, R::BatShape]
+            [R::Bat, R::BatColor, R::BatShape, R::TeamColor, R::SkinTone]
         );
         assert_eq!(
             SettingsTab::Video.rows(),
@@ -2621,7 +2717,10 @@ mod tests {
                 R::ReducedMotion,
             ];
             for (tab, rows) in [
-                (SettingsTab::Customization, &[R::Bat, R::BatColor][..]),
+                (
+                    SettingsTab::Customization,
+                    &[R::Bat, R::BatColor, R::TeamColor, R::SkinTone][..],
+                ),
                 (SettingsTab::Video, &video[..]),
                 (SettingsTab::Audio, &[R::Volume]),
             ] {
@@ -2659,7 +2758,12 @@ mod tests {
             );
             assert_eq!(
                 shown_rows(&mut app),
-                [SettingRow::Bat, SettingRow::BatColor]
+                [
+                    SettingRow::Bat,
+                    SettingRow::BatColor,
+                    SettingRow::TeamColor,
+                    SettingRow::SkinTone
+                ]
             );
             press(&mut app, KeyCode::Tab);
             press(&mut app, KeyCode::Enter);
@@ -2810,7 +2914,12 @@ mod tests {
             ),
             (
                 SettingsTab::Customization,
-                &[(R::Bat, 1, 1), (R::BatColor, 2, 1)],
+                &[
+                    (R::Bat, 1, 1),
+                    (R::BatColor, 2, 1),
+                    (R::TeamColor, 1, 3),
+                    (R::SkinTone, 2, 3),
+                ],
             ),
             (
                 SettingsTab::Video,
@@ -3038,9 +3147,24 @@ mod tests {
             rect.min.y >= rows.max.y - 0.5,
             "{context}: {rect:?} is under the rows, {rows:?}"
         );
+        // The two pictures together are in the middle, the batter's on the right.
+        let batter = world
+            .query_filtered::<Entity, With<BatterPicture>>()
+            .single(world)
+            .expect("one picture of the batter");
+        let batter = drawn_rect(world, batter);
+        let both = rect.union(batter);
         assert!(
-            (rect.center().x - panel.center().x).abs() <= 1.0,
-            "{context}: {rect:?} in the middle of {panel:?}"
+            (both.center().x - panel.center().x).abs() <= 1.0,
+            "{context}: {both:?} in the middle of {panel:?}"
+        );
+        assert!(batter.min.x > rect.max.x, "{context}: {rect:?} {batter:?}");
+        assert!((batter.center().y - rect.center().y).abs() <= 1.0);
+        assert!(batter.min.y >= rows.max.y - 0.5, "{context}: {batter:?}");
+        let square = batter.size();
+        assert!(
+            (square.x - square.y).abs() <= 1.0 && square.min_element() >= 50.0,
+            "{context}: {square}"
         );
         let size = rect.size();
         assert!(size.x >= 300.0 && size.y >= 34.0, "{context}: {size}");
@@ -3134,7 +3258,7 @@ mod tests {
             assert!(app.world().get::<UiButton>(entity).is_none());
             assert!(app.world().get::<Focusable>(entity).is_none());
             // From the last row, the next stop is Back.
-            while focused_action(&mut app) != row_stop(SettingRow::BatColor) {
+            while focused_action(&mut app) != row_stop(SettingRow::SkinTone) {
                 press(&mut app, KeyCode::Tab);
             }
             press(&mut app, KeyCode::Tab);
@@ -3144,7 +3268,9 @@ mod tests {
 
     // --- Spec 012 T022: Bat color and Bat shape (contracts/customization-tab.md `The tab`) ---
 
-    use crate::platform::persistence::{AluminumColor, AluminumShape, WoodColor};
+    use crate::platform::persistence::{
+        AluminumColor, AluminumShape, SkinTone, TeamColor, WoodColor,
+    };
 
     /// What a row reads after each of `count` steps the same way.
     fn steps_read(
@@ -3271,6 +3397,7 @@ mod tests {
                     if bat == BatMaterial::Aluminum {
                         rows.push(R::BatShape);
                     }
+                    rows.extend([R::TeamColor, R::SkinTone]);
                     assert_eq!(shown_rows(&mut app), rows, "{context}");
                     let texts = shown_texts(&mut app);
                     for word in ["Bat shape", "One-piece"] {
@@ -3295,7 +3422,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_customization_has_the_shape_alone_on_the_right() {
+    fn compact_customization_has_the_bat_on_the_left_and_the_batter_on_the_right() {
         use SettingRow as R;
         let mut app = touch_ui_app(863, 360);
         app.world_mut().resource_mut::<PlayerSettings>().bat = BatMaterial::Aluminum;
@@ -3307,13 +3434,15 @@ mod tests {
             [
                 (R::Bat, Some(1), Some(1)),
                 (R::BatColor, Some(2), Some(1)),
-                (R::BatShape, Some(1), Some(3)),
+                (R::BatShape, Some(3), Some(1)),
+                (R::TeamColor, Some(1), Some(3)),
+                (R::SkinTone, Some(2), Some(3)),
             ]
         );
     }
 
     #[test]
-    fn restore_defaults_from_every_tab_puts_the_bat_back() {
+    fn restore_defaults_from_every_tab_puts_the_bat_and_the_batter_back() {
         for tab in SettingsTab::ALL {
             let mut app = desktop_ui_app(1280, 720);
             {
@@ -3322,6 +3451,8 @@ mod tests {
                 settings.wood_color = WoodColor::Cherry;
                 settings.aluminum_color = AluminumColor::Blue;
                 settings.aluminum_shape = AluminumShape::TwoPiece;
+                settings.team_color = TeamColor::Orange;
+                settings.skin_tone = SkinTone::Brown;
             }
             open_settings(&mut app);
             act(&mut app, UiAction::ShowTab(tab));
@@ -3373,8 +3504,12 @@ mod tests {
                         places
                     };
                     let mut before = None;
-                    for look in BatLook::all() {
-                        look.pick(&mut app.world_mut().resource_mut::<PlayerSettings>());
+                    // Every team color and skin tone too, in turn.
+                    for (index, look) in BatLook::all().into_iter().enumerate() {
+                        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
+                        look.pick(&mut settings);
+                        settings.team_color = TeamColor::ALL[index % TeamColor::ALL.len()];
+                        settings.skin_tone = SkinTone::ALL[index % SkinTone::ALL.len()];
                         settle(&mut app);
                         let context = format!("{width}x{height} {theme:?} {ui_size:?} {look:?}");
                         assert_menu_fits(&mut app, UiScreen::Settings, &context);
@@ -3397,6 +3532,240 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // --- Spec 013 T020: Team color and Skin tone (contracts/team-and-skin.md) ---
+
+    use super::{BatterPicture, row_label};
+    use crate::presentation::body::{Look, batter_picture};
+    use crate::presentation::figures::FigureKind;
+
+    const PICKS: [(SettingRow, &[&str], usize); 2] = [
+        (
+            SettingRow::TeamColor,
+            &["Blue", "Red", "Green", "Purple", "Orange", "Black"],
+            0,
+        ),
+        (
+            SettingRow::SkinTone,
+            &["Fair", "Light", "Tan", "Brown", "Dark"],
+            1,
+        ),
+    ];
+
+    #[test]
+    fn team_color_and_skin_tone_step_both_ways_and_wrap() {
+        for (row, names, first) in PICKS {
+            assert!(row.is_stepper());
+            let start = PlayerSettings::default();
+            let label = row_label(row);
+            assert_eq!(
+                row_text(row, &start, false),
+                format!("{label}: {}", names[first])
+            );
+            let from_default = |step: isize| {
+                let count = names.len() as isize;
+                (1..=count)
+                    .map(|at| names[(first as isize + step * at).rem_euclid(count) as usize])
+                    .collect::<Vec<_>>()
+            };
+            for (step, way) in [(Step::Next, 1), (Step::Previous, -1)] {
+                let mut settings = start;
+                let read = steps_read(&mut settings, row, step, names.len());
+                assert_eq!(read, from_default(way), "{row:?} {step:?}");
+                assert_eq!(settings, start, "only the pick changed, and it came round");
+                apply_toggle(&mut settings, row);
+                assert_eq!(settings, start, "a stepper, not a toggle");
+            }
+        }
+        assert_eq!(row_label(SettingRow::TeamColor), "Team color");
+        assert_eq!(row_label(SettingRow::SkinTone), "Skin tone");
+    }
+
+    #[test]
+    fn the_picks_change_by_key_and_by_their_arrows_and_save_at_once() {
+        let picks = |app: &App| {
+            let settings = app.world().resource::<PlayerSettings>();
+            (settings.team_color, settings.skin_tone)
+        };
+        // By their arrows: a click and a tap both send the row's step.
+        for mut app in [desktop_ui_app(1280, 720), touch_ui_app(1280, 720)] {
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+            act(
+                &mut app,
+                UiAction::StepSetting(SettingRow::TeamColor, Step::Next),
+            );
+            assert_eq!(value_shown(&mut app, SettingRow::TeamColor), "Red");
+            assert_eq!(picks(&app), (TeamColor::Red, SkinTone::Light));
+            act(
+                &mut app,
+                UiAction::StepSetting(SettingRow::SkinTone, Step::Previous),
+            );
+            assert_eq!(value_shown(&mut app, SettingRow::SkinTone), "Fair");
+            assert_eq!(picks(&app), (TeamColor::Red, SkinTone::Fair));
+        }
+        // By key, for both bats: past the bat's rows, then the two, then Back.
+        for bat in BatMaterial::ALL {
+            let mut app = desktop_ui_app(1280, 720);
+            app.world_mut().resource_mut::<PlayerSettings>().bat = bat;
+            open_settings(&mut app);
+            act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+            let last_of_the_bat = match bat {
+                BatMaterial::Wood => SettingRow::BatColor,
+                BatMaterial::Aluminum => SettingRow::BatShape,
+            };
+            while focused_action(&mut app) != row_stop(last_of_the_bat) {
+                press(&mut app, KeyCode::Tab);
+            }
+            press(&mut app, KeyCode::Tab);
+            assert_eq!(focused_action(&mut app), row_stop(SettingRow::TeamColor));
+            press(&mut app, KeyCode::ArrowLeft);
+            press(&mut app, KeyCode::Tab);
+            assert_eq!(focused_action(&mut app), row_stop(SettingRow::SkinTone));
+            press(&mut app, KeyCode::ArrowRight);
+            assert_eq!(picks(&app), (TeamColor::Black, SkinTone::Tan));
+            press(&mut app, KeyCode::Tab);
+            assert_eq!(focused_action(&mut app), UiAction::CloseSettings);
+        }
+    }
+
+    /// The colors change in the round in progress, so their rows never wait.
+    #[test]
+    fn a_pick_changed_while_paused_does_not_say_next_round() {
+        let mut app = desktop_ui_app(1280, 720);
+        pause_a_round_in_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        for (row, name) in [
+            (SettingRow::TeamColor, "Red"),
+            (SettingRow::SkinTone, "Tan"),
+        ] {
+            act(&mut app, UiAction::StepSetting(row, Step::Next));
+            assert_eq!(value_shown(&mut app, row), name);
+        }
+        let state = app.world().resource::<Initialization>().state();
+        assert_eq!(state, RoundState::Paused);
+    }
+
+    fn batters_picture(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        let mut pictures = world.query_filtered::<Entity, With<BatterPicture>>();
+        pictures.single(world).expect("one picture of the batter")
+    }
+
+    fn batters_dots(app: &mut App) -> Vec<u8> {
+        let picture = batters_picture(app);
+        let world = app.world();
+        let node = world.get::<ImageNode>(picture).expect("an image");
+        assert_eq!(node.color, Color::WHITE);
+        let images = world.resource::<Assets<Image>>();
+        let image = images.get(&node.image).expect("the picture is drawn");
+        image.data.clone().expect("its dots")
+    }
+
+    #[test]
+    fn the_batters_picture_is_the_picked_one_and_changes_on_the_same_frame_as_the_row() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+
+        let mut app = laid_out_app(1280, 720, false, PlayerSettings::default());
+        let right = |app: &mut App, context: &str| {
+            let settings = *app.world().resource::<PlayerSettings>();
+            let look = Look::of(FigureKind::Batter, &settings);
+            let wanted = batter_picture(look, settings.batter_hand).data;
+            assert!(Some(batters_dots(app)) == wanted, "{context}: {look:?}");
+        };
+        right(&mut app, "before Settings is opened");
+        let images = app.world().resource::<Assets<Image>>().len();
+        open_settings(&mut app);
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        for (row, names, _) in PICKS {
+            for _ in names {
+                act(&mut app, UiAction::StepSetting(row, Step::Next));
+                right(&mut app, "on the same frame");
+            }
+        }
+        // The bat's picture was made when its tab was first shown; no more are made for a change.
+        assert!(app.world().resource::<Assets<Image>>().len() <= images + 1);
+        // The hand is on another tab.
+        act(&mut app, UiAction::ShowTab(SettingsTab::General));
+        act(
+            &mut app,
+            UiAction::StepSetting(SettingRow::Batter, Step::Next),
+        );
+        act(&mut app, UiAction::ShowTab(SettingsTab::Customization));
+        assert_eq!(
+            app.world().resource::<PlayerSettings>().batter_hand,
+            Hand::Left
+        );
+        right(&mut app, "the picked hand");
+        for theme in ThemeId::ALL {
+            app.world_mut().resource_mut::<PlayerSettings>().theme = theme;
+            settle(&mut app);
+            right(&mut app, "in every theme");
+        }
+    }
+
+    #[test]
+    fn the_batters_picture_is_drawn_on_the_first_frame_and_again_only_for_a_pick_or_the_hand() {
+        use crate::presentation::ui::layout_support::{laid_out_app, settle};
+
+        // Behind the loading screen: with no more than the panels put up.
+        let mut app = desktop_ui_app(1280, 720);
+        if app.world().contains_resource::<Assets<Image>>() {
+            assert!(!batters_dots(&mut app).is_empty());
+        }
+
+        #[derive(Resource, Default)]
+        struct Redrawn(usize);
+        let mut app = laid_out_app(1280, 720, false, PlayerSettings::default());
+        let entity = batters_picture(&mut app);
+        let watched = app.world().get::<ImageNode>(entity).unwrap().image.id();
+        app.init_resource::<Redrawn>().add_systems(
+            Last,
+            move |mut events: MessageReader<AssetEvent<Image>>, mut redrawn: ResMut<Redrawn>| {
+                let is_it = |event: &&AssetEvent<Image>| event.is_modified(watched);
+                redrawn.0 += events.read().filter(is_it).count();
+            },
+        );
+        settle(&mut app);
+        app.world_mut().resource_mut::<Redrawn>().0 = 0;
+        open_settings(&mut app);
+        let redrawn = |app: &mut App, action| {
+            act(app, action);
+            settle(app);
+            std::mem::take(&mut app.world_mut().resource_mut::<Redrawn>().0)
+        };
+        let next = |row| UiAction::StepSetting(row, Step::Next);
+        for (action, times) in [
+            (UiAction::ShowTab(SettingsTab::Customization), 0),
+            (next(SettingRow::Bat), 0),
+            (next(SettingRow::Volume), 0),
+            (next(SettingRow::Pitcher), 0),
+            (next(SettingRow::TeamColor), 1),
+            (next(SettingRow::SkinTone), 1),
+            (next(SettingRow::Batter), 1),
+            (UiAction::ShowTab(SettingsTab::Video), 0),
+            (UiAction::RestoreDefaults, 1),
+        ] {
+            assert_eq!(redrawn(&mut app, action), times, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn the_batters_picture_is_on_its_tab_only_and_is_not_a_button() {
+        use crate::presentation::ui::widgets::UiButton;
+
+        for mut app in [desktop_ui_app(1280, 720), touch_ui_app(844, 390)] {
+            open_settings(&mut app);
+            let entity = batters_picture(&mut app);
+            for tab in SettingsTab::ALL {
+                act(&mut app, UiAction::ShowTab(tab));
+                let on_tab = tab == SettingsTab::Customization;
+                assert_eq!(shown(app.world(), entity), on_tab, "{tab:?}");
+            }
+            assert!(app.world().get::<UiButton>(entity).is_none());
+            assert!(app.world().get::<Focusable>(entity).is_none());
         }
     }
 }

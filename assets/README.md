@@ -23,6 +23,13 @@ or recording was copied.
 `audio/pitch.wav` and `audio/swing.wav` were made 12 dB quieter on 2026-12-21, each sample divided by 4,
 so that the bat is heard over them (spec 012). The louder originals are in the git history.
 
+## Players
+
+The batter, the pitcher and the catcher, clothes and gear included, are made for this project, in code:
+`src/presentation/body.rs` lists the rings that every part is made from (spec 013). There is no model file,
+no picture and no outside source, and no real team's, player's or maker's name, logo, number or uniform
+was copied.
+
 ## Fonts
 
 `fonts/` holds three typefaces licensed under the SIL Open Font License 1.1, subset to Basic Latin

@@ -674,8 +674,8 @@ mod tests {
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
         batter_contact_pose, batter_follow_through, batter_load_pose, batter_stance,
-        drawn::batter_parts, figure_points, forward_kinematics, hand_position, pitcher_anchor,
-        pitcher_pose,
+        drawn::batter_parts, drawn::v0_6_0_batter_parts, figure_points, forward_kinematics,
+        hand_position, pitcher_anchor, pitcher_pose,
     };
     use crate::presentation::stadium::{
         BATTERS_BOX_CENTER, BATTERS_BOX_SIZE, HOME_PLATE_HEIGHT, HOME_PLATE_POINTS,
@@ -1044,9 +1044,11 @@ mod tests {
     /// either. The heights are compared apart since the batter is nearest at the shin and the cap.
     #[test]
     fn no_pitch_touches_the_waiting_batter_before_it_crosses_the_plate() {
-        for height in CameraHeight::ALL {
-            check_no_pitch_touches_the_waiting_batter(height);
-        }
+        std::thread::scope(|scope| {
+            for height in CameraHeight::ALL {
+                scope.spawn(move || check_no_pitch_touches_the_waiting_batter(height));
+            }
+        });
     }
 
     fn check_no_pitch_touches_the_waiting_batter(height: CameraHeight) {
@@ -1059,23 +1061,10 @@ mod tests {
             .collect();
         let mut inside_balls = Vec::new();
         for difficulty in Difficulty::ALL {
-            let batter = waiting_outlines(&view, difficulty);
-            // The clear space between the ball's edge and the batter, in widths of the ball as it
-            // is drawn then, at its least on the way to the plate.
+            let batter = outlines_once(&view, difficulty, batter_parts);
             let clearance = |kind: PitchType, location: Location| {
                 let pitch = Pitch::new(0, difficulty, PitchPlan { kind, location });
-                (0..=pitch.plate_step())
-                    .map(|step| {
-                        let ball = pitch.position_at(step);
-                        let at = pixels(&view, ball);
-                        let width = view.drawn_height(ball, BALL_RADIUS) * GAP_VIEWPORT.y;
-                        let gap = batter
-                            .iter()
-                            .map(|part| distance_to_outline(at, part))
-                            .fold(f32::INFINITY, f32::min);
-                        gap / width - 0.5
-                    })
-                    .fold(f32::INFINITY, f32::min)
+                space_to(&view, &batter, &pitch)
             };
             let kinds: &[PitchType] = match difficulty {
                 Difficulty::Starter => &[PitchType::FourSeam],
@@ -1112,6 +1101,101 @@ mod tests {
                 gap < strike,
                 "{height:?} {kind:?} {location:?}: {gap} balls, no closer than a strike's {strike}"
             );
+        }
+    }
+
+    // --- Spec 013 T006: the rounded batter covers no more than v0.6.0's (research R3) ---
+
+    /// The outlines of a batter's parts in every waiting and loading pose, each pose once, with the
+    /// rectangle round each.
+    fn outlines_once(
+        view: &ScreenView,
+        difficulty: Difficulty,
+        parts: impl Fn(&Pose) -> Vec<Vec<Vec3>>,
+    ) -> Vec<(Rect, Vec<Vec2>)> {
+        let mut poses = waiting_poses(difficulty);
+        poses.dedup();
+        let on_screen = |part: Vec<Vec3>| {
+            let points: Vec<Vec2> = part.iter().map(|&point| pixels(view, point)).collect();
+            let around = Rect::from_corners(points[0], points[0]);
+            let around = points.iter().fold(around, |rect, &at| rect.union_point(at));
+            (around, outline(&points))
+        };
+        poses.iter().flat_map(parts).map(on_screen).collect()
+    }
+
+    /// The least clear space between a pitch and those outlines on its way to the plate, in widths of
+    /// the ball as it is drawn then.
+    fn space_to(view: &ScreenView, batter: &[(Rect, Vec<Vec2>)], pitch: &Pitch) -> f32 {
+        let mut least = f32::INFINITY;
+        for step in 0..=pitch.plate_step() {
+            let ball = pitch.position_at(step);
+            let at = pixels(view, ball);
+            let width = view.drawn_height(ball, BALL_RADIUS) * GAP_VIEWPORT.y;
+            for (around, part) in batter {
+                // Most parts are too far away to matter, which their rectangle tells.
+                if at.distance(at.clamp(around.min, around.max)) / width - 0.5 < least {
+                    least = least.min(distance_to_outline(at, part) / width - 0.5);
+                }
+            }
+        }
+        least
+    }
+
+    /// FR-012, SC-003, for each mode, beside the zone and for each pitch by itself: at least as much clear
+    /// space as v0.6.0's batter leaves, or two balls of it.
+    #[test]
+    fn the_waiting_batter_hides_no_more_than_v0_6_0s() {
+        std::thread::scope(|scope| {
+            for height in CameraHeight::ALL {
+                for difficulty in Difficulty::ALL {
+                    scope.spawn(move || check_it_hides_no_more(height, difficulty));
+                }
+            }
+        });
+    }
+
+    fn check_it_hides_no_more(height: CameraHeight, difficulty: Difficulty) {
+        /// Float noise, in widths of the ball.
+        const SAME: f32 = 1e-3;
+        /// Spec 009's clear space beside the zone. A pitch that far away is not hidden at all.
+        const CLEAR: f32 = 2.0;
+        let view = pitch_shot_view(height, GAP_VIEWPORT);
+        let now = outlines_once(&view, difficulty, batter_parts);
+        let before = outlines_once(&view, difficulty, v0_6_0_batter_parts);
+        // The batter stands to the left of the zone on the screen.
+        let nearest = |batter: &[(Rect, Vec<Vec2>)]| {
+            let edges = batter.iter().map(|(around, _)| around.max.x);
+            edges.fold(f32::NEG_INFINITY, f32::max) / ball_width_at_the_plate(&view)
+        };
+        let (new, old) = (nearest(&now), nearest(&before));
+        let context = format!("{height:?} {difficulty:?}");
+        assert!(
+            new <= old + SAME,
+            "{context}: {} nearer the zone",
+            new - old
+        );
+
+        let spots = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        let zone = spots.map(|u| spots.map(|v| Location::new(u, v).expect("finite")));
+        let kinds: &[PitchType] = match difficulty {
+            Difficulty::Starter => &[PitchType::FourSeam],
+            Difficulty::Medium | Difficulty::Hard => &PitchType::ALL,
+        };
+        for &kind in kinds {
+            let mut locations = zone.concat();
+            if difficulty == Difficulty::Hard {
+                locations.extend(places_outside(kind));
+            }
+            for location in locations {
+                let pitch = Pitch::new(0, difficulty, PitchPlan { kind, location });
+                let new = space_to(&view, &now, &pitch);
+                let old = space_to(&view, &before, &pitch);
+                assert!(
+                    new >= old.min(CLEAR) - SAME,
+                    "{context} {kind:?} {location:?}: {new} balls of space, not {old}"
+                );
+            }
         }
     }
 

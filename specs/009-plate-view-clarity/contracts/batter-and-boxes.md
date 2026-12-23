@@ -8,6 +8,9 @@ Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) an
 > left-hander stands in the first-base box at the mirror of the same spot, and "inside" is then the first-base side. The tests
 > check that a left-hander is the exact reflection, stays in the box and meets the ball. See [mirror-figures.md](../../011-handedness/contracts/mirror-figures.md).
 
+> **Changed by spec 013**: the batter is rounded. What the batter covers and stays clear of is now measured from the parts as drawn,
+> not from boxes. See [players-look.md](../../013-better-player-models/contracts/players-look.md).
+
 ## The batter
 
 - Stands 1.03 from the pitch's line, at the same depth as before, in both views and every mode.

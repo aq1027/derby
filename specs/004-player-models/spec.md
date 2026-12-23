@@ -167,6 +167,9 @@ catcher's glove, and after each hit the pitcher and the batter turn to follow th
 
 ### Functional Requirements
 
+> **Changed by spec 013**: the figures are rounded, not blocky (FR-001 and the assumption below), still built in code with no faces and
+> no real team's look. See [players-look.md](../013-better-player-models/contracts/players-look.md).
+
 - **FR-001**: The pitcher, the batter, and the catcher MUST be shown as blocky human figures built
   from simple solids, with a head, a body, two arms, and two legs, fully in view from the gameplay
   camera at every supported window size, with the limbs and the bat distinguishable at 960x540 (checked

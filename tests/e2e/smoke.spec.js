@@ -222,13 +222,16 @@ const SAVED_BY_V0_2_0 = {
   touch_zones: "left_loads",
 };
 
-/** What a save from before version 9 gets when it is read: the natural wood bat (spec 012). */
+/** What a save from before version 10 gets when it is read: a blue batter in the light skin tone (spec 013). */
+const VERSION_10 = { schema_version: 10, team_color: "blue", skin_tone: "light" };
+
+/** What a save from before version 9 gets: the natural wood bat too (spec 012). */
 const VERSION_9 = {
-  schema_version: 9,
   bat: "wood",
   wood_color: "natural",
   aluminum_color: "silver",
   aluminum_shape: "one_piece",
+  ...VERSION_10,
 };
 
 /** Opens the game with `settings` saved before, and lets a few pitches go; `name` starts each shot's. */
@@ -696,6 +699,7 @@ function tabControls(touch, bat = "wood") {
   if (touch) general.push("stepper");
   const customization = ["stepper", "stepper"];
   if (bat === "aluminum") customization.push("stepper");
+  customization.push("stepper", "stepper");
   return [general, customization, ["stepper", "stepper", "stepper", "toggle", "stepper"], ["stepper"]];
 }
 
@@ -790,12 +794,13 @@ test("Settings in tabs: each tab fits, a row changes in each, and Back leaves, b
 // --- Spec 011 User Story 3: the choice is kept (T023) -------------------------------------------
 
 /**
- * Which side of the plate the batter stands on in the plate view, by the blue of their shirt and
- * cap: "left" of the screen for a right-hander, "right" for a left-hander, null if not seen.
+ * Which side of the plate the batter stands on in the plate view, by the color of their shirt and
+ * cap ("blue" or "purple"): "left" of the screen for a right-hander, "right" for a left-hander, null
+ * if not seen.
  */
-async function batterSide(page) {
+async function batterSide(page, team = "blue") {
   const png = (await page.screenshot({ ...SHOT, scale: "css" })).toString("base64");
-  const blue = await page.evaluate(async (data) => {
+  const blue = await page.evaluate(async ({ data, team }) => {
     const image = new Image();
     image.src = `data:image/png;base64,${data}`;
     await image.decode();
@@ -806,17 +811,18 @@ async function batterSide(page) {
     const sides = { left: 0, right: 0, all: pixels.length / 4 };
     for (let i = 0; i < pixels.length; i += 4) {
       const [r, g, b] = [pixels[i], pixels[i + 1], pixels[i + 2]];
-      if (b > 130 && b > 2 * r && b > 1.8 * g) sides[(i / 4) % width < width / 2 ? "left" : "right"]++;
+      const worn = team === "blue" ? b > 130 && b > 2 * r && b > 1.8 * g : b > 70 && b > 1.3 * r && r > 1.4 * g;
+      if (worn) sides[(i / 4) % width < width / 2 ? "left" : "right"]++;
     }
     return sides;
-  }, png);
+  }, { data: png, team });
   if (blue.left + blue.right < 0.002 * blue.all) return null;
   return blue.left > blue.right ? "left" : "right";
 }
 
 /** Waits until the batter is seen, on `side` of the screen. */
-async function expectBatterOn(page, side, message) {
-  await expect.poll(() => batterSide(page), { message }).toBe(side);
+async function expectBatterOn(page, side, message, team = "blue") {
+  await expect.poll(() => batterSide(page, team), { message }).toBe(side);
 }
 
 /** Opens Settings from the title by keyboard and sets both hands, saved at once. */
@@ -1122,8 +1128,8 @@ test("a red two-piece aluminum bat is picked by key, click or tap in under 20 se
   if (!touch) {
     await seconds(async () => {
       await redTwoPieceByKeyboard(page);
-      // Bat shape, then Back.
-      await key(page, "Tab");
+      // Bat shape, Team color, Skin tone, then Back.
+      for (let i = 0; i < 3; i++) await key(page, "Tab");
       await key(page, "Enter");
     });
     await reloadGame(page);
@@ -1172,7 +1178,7 @@ test("a red two-piece aluminum bat is picked by key, click or tap in under 20 se
   expect(problems).toEqual([]);
 });
 
-test("the picture of the bat is never taken for a button", async ({ page }, testInfo) => {
+test("the pictures of the bat and the batter are never taken for buttons", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one browser is enough");
   test.setTimeout(240_000);
   const problems = await openGame(page);
@@ -1188,9 +1194,14 @@ test("the picture of the bat is never taken for a button", async ({ page }, test
       aluminum_shape: "two_piece",
     })),
   ];
-  for (const bat of bats) {
-    const name = Object.values(bat).join("-");
-    const saved = { ...SAVED_BY_V0_5_0, ...VERSION_9, ui_size: "medium", ...bat };
+  // Every team color, skin tone and hand too, in turn.
+  const teams = ["blue", "red", "green", "purple", "orange", "black"];
+  const skins = ["fair", "light", "tan", "brown", "dark"];
+  for (const [index, bat] of bats.entries()) {
+    const picks = { team_color: teams[index % teams.length], skin_tone: skins[index % skins.length] };
+    const name = Object.values({ ...bat, ...picks }).join("-");
+    const batter_hand = index % 2 ? "left" : "right";
+    const saved = { ...SAVED_BY_V0_5_0, ...VERSION_9, ui_size: "medium", batter_hand, ...picks, ...bat };
     await page.evaluate((saved) => localStorage.setItem("derby.settings", JSON.stringify(saved)), saved);
     await reloadGame(page);
     const layout = await customizationByPointer(page, false);
@@ -1219,5 +1230,129 @@ test("after picking a red two-piece aluminum bat, the first pitch and hit are as
   expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
   expect(pitches[0]).toBeLessThanOrEqual(pitches[1] + 50);
   expect(swings[0]).toBeLessThanOrEqual(swings[1] + 50);
+  expect(problems).toEqual([]);
+});
+
+// --- Spec 013 User Story 3: the team color and the skin tone (T021) ------------------------------
+
+/** What v0.6.0 saved (version 9), with nothing about the bat at its default. */
+const SAVED_BY_V0_6_0 = {
+  ...SAVED_BY_V0_5_0,
+  schema_version: 9,
+  bat: "aluminum",
+  wood_color: "walnut",
+  aluminum_color: "red",
+  aluminum_shape: "two_piece",
+};
+
+// FR-022: the picks are new, and nothing else changes.
+test("a v0.6.0 save opens with the blue team and the light skin, with every setting and best score kept", async ({
+  page,
+}, testInfo) => {
+  await olderSaveIsKept(page, testInfo, {
+    settings: SAVED_BY_V0_6_0,
+    bests: BESTS_BY_V0_4_0,
+    added: VERSION_10,
+    side: "right",
+    name: "v0-6-0",
+  });
+});
+
+const PURPLE_AND_TAN = { team_color: "purple", skin_tone: "tan" };
+
+/** From the title to Settings' Team color, by keyboard, with the wood bat. */
+async function teamColorByKeyboard(page) {
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, GENERAL);
+  await key(page, "Tab");
+  await key(page, "Enter");
+  await settingsOnTab(page, CUSTOMIZATION);
+  // Video, Audio, Bat, Bat color, then Team color.
+  for (let i = 0; i < 5; i++) await key(page, "Tab");
+}
+
+/** From the title to a purple team and the tan skin, by keyboard; Settings stays up, on Skin tone. */
+async function purpleAndTanByKeyboard(page) {
+  await teamColorByKeyboard(page);
+  for (let i = 0; i < 3; i++) await key(page, "ArrowRight");
+  await key(page, "Tab");
+  await key(page, "ArrowRight");
+  await expectSaved(page, PURPLE_AND_TAN);
+}
+
+// SC-008: from the title and back to it, in under 20 seconds.
+test("another team color and skin tone are picked by key, click or tap in under 20 seconds, and kept", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const touch = testInfo.project.metadata.touch;
+  const problems = await openGame(page);
+  const seconds = async (pick) => {
+    const start = Date.now();
+    await pick();
+    await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+    const taken = (Date.now() - start) / 1000;
+    console.log(`a purple team and the tan skin in ${taken.toFixed(1)} s`);
+    expect(taken).toBeLessThan(20);
+  };
+  if (!touch) {
+    await seconds(async () => {
+      await purpleAndTanByKeyboard(page);
+      await key(page, "Tab");
+      await key(page, "Enter");
+    });
+    await reloadGame(page);
+    await expectSettingsKept(page, await savedSettings(page), PURPLE_AND_TAN);
+    // Back to the defaults for the mouse.
+    await page.evaluate(() => localStorage.clear());
+    await reloadGame(page);
+  }
+  await seconds(async () => {
+    const { controls, back } = await customizationByPointer(page, touch);
+    // Bat and Bat color are the first two.
+    for (const team_color of ["red", "green", "purple"]) {
+      await pressAt(page, controls[2].next, touch);
+      await expectSaved(page, { team_color });
+    }
+    await pressAt(page, controls[3].next, touch);
+    await expectSaved(page, PURPLE_AND_TAN);
+    await pressAt(page, back, touch);
+  });
+  await reloadGame(page);
+  await expectSettingsKept(page, await savedSettings(page), PURPLE_AND_TAN);
+  const { back } = await customizationByPointer(page, touch);
+  await shot(page, testInfo, "purple-and-tan-picture");
+  await pressAt(page, back, touch);
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Back leaves Settings" }).toBeNull();
+  await startRound(page, touch);
+  await expectBatterOn(page, "left", "the batter in purple", "purple");
+  await shot(page, testInfo, "purple-and-tan-round");
+  expect(problems).toEqual([]);
+});
+
+// FR-024, SC-010: no color is seen for the first time with a pause.
+test("the first change of each pick, and the first pitch and swing after it, are as smooth as the second", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "one browser is enough");
+  await watchLoading(page);
+  const problems = await openGame(page);
+  await teamColorByKeyboard(page);
+  const teams = [await longestAfter(page, "ArrowRight"), await longestAfter(page, "ArrowRight")];
+  await key(page, "Tab");
+  const skins = [await longestAfter(page, "ArrowRight"), await longestAfter(page, "ArrowRight")];
+  await expectSaved(page, { team_color: "green", skin_tone: "brown" });
+  await key(page, "Escape");
+  await expect.poll(async () => (await settingsLayout(page)).tabs, { message: "Escape leaves Settings" }).toBeNull();
+  // Focus is back on the title's Settings button; Start is the stop before it.
+  await key(page, "Shift+Tab");
+  const { pitches, swings, missed } = await firstTwoPitches(page);
+  console.log(
+    `picks' longest frame: team colors ${teams.map(Math.round)}, skin tones ${skins.map(Math.round)}, ` +
+      `pitches ${pitches.map(Math.round)}, swings ${swings.map(Math.round)}; MISS pixels ${missed}`,
+  );
+  expect(missed[0], "the first swing hits the ball").toBeLessThan(MISS_PIXELS);
+  for (const [first, second] of [teams, skins, pitches, swings]) expect(first).toBeLessThanOrEqual(second + 50);
   expect(problems).toEqual([]);
 });

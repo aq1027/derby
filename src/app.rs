@@ -3608,20 +3608,32 @@ mod tests {
 
     // --- Spec 012 T011: every bat plays the same (FR-003, FR-015, SC-001) ---
 
-    use crate::platform::persistence::{AluminumColor, AluminumShape, BatMaterial, WoodColor};
+    use crate::platform::persistence::{
+        AluminumColor, AluminumShape, BatMaterial, SkinTone, TeamColor, WoodColor,
+    };
+
+    /// Picks a bat in the settings, or the batter's colors.
+    type Pick = Box<dyn Fn(&mut PlayerSettings)>;
 
     /// A bat as the settings hold it.
     type Bat = (BatMaterial, WoodColor, AluminumColor, AluminumShape);
 
-    fn pick_bat(app: &mut App, (bat, wood_color, aluminum_color, aluminum_shape): Bat) {
-        let mut settings = app.world_mut().resource_mut::<PlayerSettings>();
-        *settings = PlayerSettings {
-            bat,
-            wood_color,
-            aluminum_color,
-            aluminum_shape,
-            ..*settings
-        };
+    fn pick_bat((bat, wood_color, aluminum_color, aluminum_shape): Bat) -> Pick {
+        Box::new(move |settings| {
+            *settings = PlayerSettings {
+                bat,
+                wood_color,
+                aluminum_color,
+                aluminum_shape,
+                ..*settings
+            };
+        })
+    }
+
+    fn pick_colors(team_color: TeamColor, skin_tone: SkinTone) -> Pick {
+        Box::new(move |settings| {
+            (settings.team_color, settings.skin_tone) = (team_color, skin_tone);
+        })
     }
 
     /// All there is to see of a round: the ball at every step, every pitch and swing, and the end.
@@ -3638,8 +3650,8 @@ mod tests {
 
     /// Plays a round in Hard from one seed, swinging early, on time and late, with loads and
     /// without, letting some pitches go, with the figures drawn. It is paused with the sixth pitch
-    /// on its way, and `bat` becomes `then` there.
-    fn round_played_with(bat: Bat, then: Bat) -> PlayedRound {
+    /// on its way, and `then` is picked there.
+    fn round_played_with(pick: Pick, then: Pick) -> PlayedRound {
         use crate::presentation::figures::FiguresPlugin;
         use bevy::prelude::{Assets, Mesh, StandardMaterial};
         // Steps from the pitch's ideal contact, and how long the load was held.
@@ -3659,7 +3671,7 @@ mod tests {
             .insert_resource(FixedRoundSeed(11));
         app.world_mut().remove_resource::<PitchScript>();
         app.world_mut().resource_mut::<PlayerSettings>().difficulty = Difficulty::Hard;
-        pick_bat(&mut app, bat);
+        pick(&mut app.world_mut().resource_mut::<PlayerSettings>());
         app.world_mut().write_message(AssetsReady);
         app.update();
         app.world_mut().write_message(StartRound);
@@ -3681,7 +3693,7 @@ mod tests {
                 app.world_mut().write_message(PauseRequested);
                 app.update();
                 assert_eq!(state(&app), RoundState::Paused);
-                pick_bat(&mut app, then);
+                then(&mut app.world_mut().resource_mut::<PlayerSettings>());
                 app.update();
                 app.world_mut().write_message(PauseRequested);
                 app.update();
@@ -3730,7 +3742,7 @@ mod tests {
     #[test]
     fn one_round_is_the_same_with_every_bat_and_with_the_bat_changed_in_the_middle() {
         let default: Bat = Default::default();
-        let first = round_played_with(default, default);
+        let first = round_played_with(pick_bat(default), pick_bat(default));
         assert_eq!(first.swings.len(), 10);
         let hits = first.swings.iter().filter(|swing| swing.points > 0).count();
         assert!(
@@ -3752,9 +3764,38 @@ mod tests {
             AluminumShape::TwoPiece,
         );
         for bat in woods.into_iter().chain(metals) {
-            assert!(round_played_with(bat, bat) == first, "{bat:?}");
+            assert!(
+                round_played_with(pick_bat(bat), pick_bat(bat)) == first,
+                "{bat:?}"
+            );
         }
-        assert!(round_played_with(default, red) == first, "to red metal");
-        assert!(round_played_with(red, default) == first, "to wood");
+        let changed = |from, to| round_played_with(pick_bat(from), pick_bat(to));
+        assert!(changed(default, red) == first, "to red metal");
+        assert!(changed(red, default) == first, "to wood");
+    }
+
+    // --- Spec 013 T026: every team color and skin tone plays the same (FR-009, SC-001) ---
+
+    #[test]
+    fn one_round_is_the_same_in_every_color_and_with_both_changed_in_the_middle() {
+        let (blue, light) = (TeamColor::Blue, SkinTone::Light);
+        let played = |from: (TeamColor, SkinTone), to: (TeamColor, SkinTone)| {
+            round_played_with(pick_colors(from.0, from.1), pick_colors(to.0, to.1))
+        };
+        let first = played((blue, light), (blue, light));
+        assert_eq!(first.swings.len(), 10);
+        assert!(first.score > 0 && first.pitches.len() > 10);
+        for team in TeamColor::ALL {
+            assert!(played((team, light), (team, light)) == first, "{team:?}");
+        }
+        for skin in SkinTone::ALL {
+            assert!(played((blue, skin), (blue, skin)) == first, "{skin:?}");
+        }
+        let other = (TeamColor::Red, SkinTone::Dark);
+        assert!(
+            played((blue, light), other) == first,
+            "changed while paused"
+        );
+        assert!(played(other, (blue, light)) == first, "and back");
     }
 }

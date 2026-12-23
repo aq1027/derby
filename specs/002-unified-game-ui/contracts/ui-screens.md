@@ -61,6 +61,9 @@ opens (keyboard focus ring is visible only after a key press, per `InputFocusVis
 > **Changed by spec 012**: a fourth tab, Customization, comes after General, with the bat's rows and its picture. Focus order starts
 > with the four tabs. See [customization-tab.md](../../012-wood-aluminum-bats/contracts/customization-tab.md).
 
+> **Changed by spec 013**: Customization also has Team color and Skin tone, and a picture of the batter beside the bat's. See
+> [team-and-skin.md](../../013-better-player-models/contracts/team-and-skin.md).
+
 - Heading: "Settings". A live sample scoreboard and sample timing meter (IDEAL marker) preview the
   active theme and size.
 - Rows (stepper = ◀ value ▶; toggle = value text that flips on activate):
