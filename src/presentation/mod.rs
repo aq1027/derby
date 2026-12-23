@@ -1,5 +1,6 @@
 pub mod animation;
 pub mod bat;
+pub mod body;
 pub mod camera;
 pub mod figures;
 pub mod input;

@@ -1782,7 +1782,8 @@ pub fn figure_points(kind: FigureKind, anchor: Transform, pose: &Pose) -> Vec<Ve
 }
 
 /// The boxes the bat is measured by, as (size, center) from the `Grip` joint: the knob, the handle
-/// and the barrel. The drawn bat is round and inside them (spec 012 research R1).
+/// and the barrel. The drawn bat is round and inside them (spec 012 research R1), which its own test
+/// checks; the batter's outline is measured by the parts themselves (`drawn`).
 #[cfg(test)]
 fn bat_boxes() -> [(Vec3, Vec3); 3] {
     use crate::presentation::bat::{KNOB_DEPTH, KNOB_RADIUS};
@@ -1796,56 +1797,6 @@ fn bat_boxes() -> [(Vec3, Vec3); 3] {
         along(BAT_HANDLE_THICKNESS, 0.0, handle),
         along(BAT_BARREL_THICKNESS, handle, BAT_LENGTH),
     ]
-}
-
-/// The eight corners of every block drawn for the posed batter, and of the boxes round its bat
-/// (world). Checked against the spawned figure by `the_batters_part_corners_are_the_drawn_ones`.
-#[cfg(test)]
-pub(crate) fn batter_part_corners(pose: &Pose) -> Vec<[Vec3; 8]> {
-    let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
-    let cap = HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03);
-    let mut parts = vec![
-        (Joint::Pelvis, PELVIS_BLOCK_SIZE, Vec3::ZERO),
-        (Joint::Spine, TORSO_SIZE, Vec3::Y * TORSO_SIZE.y * 0.5),
-        (Joint::Neck, Vec3::splat(HEAD_SIZE), HEAD_CENTER),
-        (Joint::Neck, CAP_SIZE, cap),
-    ];
-    parts.extend(bat_boxes().map(|(size, at)| (Joint::Grip, size, at)));
-    let limb = |thickness: f32, length: f32| {
-        let size = Vec3::new(thickness, length, thickness);
-        (size, Vec3::NEG_Y * length * 0.5)
-    };
-    for side in Side::BOTH {
-        for (joint, (size, at)) in [
-            (side.shoulder(), limb(ARM_THICKNESS, UPPER_ARM_LENGTH)),
-            (side.elbow(), limb(ARM_THICKNESS, FOREARM_LENGTH)),
-            (
-                side.elbow(),
-                (Vec3::splat(HAND_SIZE), Vec3::NEG_Y * HAND_REACH),
-            ),
-            (side.hip(), limb(LEG_THICKNESS, THIGH_LENGTH)),
-            (side.knee(), limb(LEG_THICKNESS, SHIN_LENGTH)),
-            (
-                side.knee(),
-                (
-                    FOOT_SIZE,
-                    Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05),
-                ),
-            ),
-        ] {
-            parts.push((joint, size, at));
-        }
-    }
-    parts
-        .into_iter()
-        .map(|(joint, size, at)| {
-            std::array::from_fn(|corner| {
-                let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
-                let offset = size * Vec3::new(sign(0), sign(1), sign(2));
-                joints[joint.index()].transform_point(at + offset)
-            })
-        })
-        .collect()
 }
 
 /// A transform reflected across the pitch line, x = 0: the translation mirrored, and the rotation
@@ -2566,9 +2517,154 @@ fn update_swing_streak(
     visibility.set_if_neq(Visibility::Visible);
 }
 
+/// The figures' parts as they are really drawn, for the tests that measure or look at them (spec 013
+/// research R3, R9).
+#[cfg(test)]
+pub(crate) mod drawn {
+    use std::sync::OnceLock;
+
+    use super::*;
+
+    /// One drawn part, in the frame of the joint it hangs on.
+    pub struct DrawnPart {
+        pub joint: Joint,
+        pub points: Vec<Vec3>,
+        /// The way each point faces.
+        pub facings: Vec<Vec3>,
+        pub triangles: Vec<[usize; 3]>,
+        pub finish: Finish,
+    }
+
+    /// Every part of a figure, the batter's bat included, read once from the figures the game makes.
+    pub fn parts_of(kind: FigureKind) -> &'static [DrawnPart] {
+        static PARTS: OnceLock<[Vec<DrawnPart>; FigureKind::COUNT]> = OnceLock::new();
+        let parts = PARTS.get_or_init(|| {
+            let mut app = tests::app_with_figures();
+            FigureKind::ALL.map(|kind| read_parts(&mut app, kind))
+        });
+        &parts[kind.index()]
+    }
+
+    fn read_parts(app: &mut App, kind: FigureKind) -> Vec<DrawnPart> {
+        let world = app.world_mut();
+        let mut parts = world.query::<(
+            &Mesh3d,
+            &MeshMaterial3d<StandardMaterial>,
+            &Transform,
+            &ChildOf,
+        )>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let materials = world.resource::<Assets<StandardMaterial>>();
+        let on_a_joint = parts
+            .iter(world)
+            .filter_map(|(mesh, material, at, parent)| {
+                let joint = world.get::<FigureJoint>(parent.parent())?;
+                (joint.figure == kind).then_some((joint.joint, mesh, material, at))
+            });
+        on_a_joint
+            .map(|(joint, mesh, material, at)| {
+                let mesh = meshes.get(&mesh.0).expect("the part's mesh");
+                let values = |attribute| {
+                    let values = mesh.attribute(attribute).expect("the attribute");
+                    let values = values.as_float3().expect("three numbers");
+                    values.iter().map(|&value| Vec3::from(value))
+                };
+                let corners: Vec<usize> = mesh.indices().expect("triangles").iter().collect();
+                let material = materials.get(&material.0).expect("the part's material");
+                DrawnPart {
+                    joint,
+                    points: values(Mesh::ATTRIBUTE_POSITION)
+                        .map(|point| at.transform_point(point))
+                        .collect(),
+                    facings: values(Mesh::ATTRIBUTE_NORMAL)
+                        .map(|facing| at.rotation * facing)
+                        .collect(),
+                    triangles: corners.chunks(3).map(|t| [t[0], t[1], t[2]]).collect(),
+                    finish: Finish {
+                        color: material.base_color,
+                        metallic: material.metallic,
+                        roughness: material.perceptual_roughness,
+                        reflectance: material.reflectance,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    /// The points of each drawn part of the posed batter, bat included (world).
+    pub fn batter_parts(pose: &Pose) -> Vec<Vec<Vec3>> {
+        let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
+        parts_of(FigureKind::Batter)
+            .iter()
+            .map(|part| {
+                let joint = joints[part.joint.index()];
+                let points = part.points.iter();
+                points.map(|&point| joint.transform_point(point)).collect()
+            })
+            .collect()
+    }
+
+    /// The same for the batter as v0.6.0 drew it: the corners of its blocks, and its round bat.
+    pub fn v0_6_0_batter_parts(pose: &Pose) -> Vec<Vec<Vec3>> {
+        static PARTS: OnceLock<Vec<(Joint, Vec<Vec3>)>> = OnceLock::new();
+        let joints = forward_kinematics(FigureKind::Batter.anchor(), pose);
+        PARTS
+            .get_or_init(v0_6_0_batter)
+            .iter()
+            .map(|(joint, points)| {
+                let joint = joints[joint.index()];
+                let points = points.iter();
+                points.map(|&point| joint.transform_point(point)).collect()
+            })
+            .collect()
+    }
+
+    fn v0_6_0_batter() -> Vec<(Joint, Vec<Vec3>)> {
+        let cap = HEAD_CENTER + Vec3::new(0.0, (HEAD_SIZE + CAP_SIZE.y) * 0.5, 0.03);
+        let mut blocks = vec![
+            (Joint::Pelvis, PELVIS_BLOCK_SIZE, Vec3::ZERO),
+            (Joint::Spine, TORSO_SIZE, Vec3::Y * TORSO_SIZE.y * 0.5),
+            (Joint::Neck, Vec3::splat(HEAD_SIZE), HEAD_CENTER),
+            (Joint::Neck, CAP_SIZE, cap),
+        ];
+        let foot = Vec3::new(0.0, -SHIN_LENGTH - ANKLE_HEIGHT * 0.5, 0.05);
+        for side in Side::BOTH {
+            for (joint, thickness, length) in [
+                (side.shoulder(), ARM_THICKNESS, UPPER_ARM_LENGTH),
+                (side.elbow(), ARM_THICKNESS, FOREARM_LENGTH),
+                (side.hip(), LEG_THICKNESS, THIGH_LENGTH),
+                (side.knee(), LEG_THICKNESS, SHIN_LENGTH),
+            ] {
+                let size = Vec3::new(thickness, length, thickness);
+                blocks.push((joint, size, Vec3::NEG_Y * length * 0.5));
+            }
+            let hand = Vec3::NEG_Y * HAND_REACH;
+            blocks.push((side.elbow(), Vec3::splat(HAND_SIZE), hand));
+            blocks.push((side.knee(), FOOT_SIZE, foot));
+        }
+        let corners = |size: Vec3, at: Vec3| {
+            (0..8)
+                .map(|corner| {
+                    let sign = |bit: usize| if corner >> bit & 1 == 0 { -0.5 } else { 0.5 };
+                    at + size * Vec3::new(sign(0), sign(1), sign(2))
+                })
+                .collect()
+        };
+        let blocks = blocks
+            .into_iter()
+            .map(|(joint, size, at)| (joint, corners(size, at)));
+        let bat = bat_meshes(&one_piece())
+            .map(|part| (Joint::Grip, points(&part, Mesh::ATTRIBUTE_POSITION)));
+        blocks.chain(bat).collect()
+    }
+
+    use crate::presentation::bat::tests::points;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::persistence::CameraHeight;
 
     const EPSILON: f32 = 1e-4;
 
@@ -2916,7 +3012,7 @@ mod tests {
     // --- T014: the pitcher follows the rule clock ---
 
     /// The headless app with the figures added.
-    fn app_with_figures() -> App {
+    pub(super) fn app_with_figures() -> App {
         use crate::app::{AssetsReady, build_app};
         use crate::game::StartRound;
         let mut app = build_app();
@@ -2939,47 +3035,18 @@ mod tests {
             .1
     }
 
-    /// Spec 009 T003 measures the batter by these corners, so they have to be what is drawn.
+    // --- Spec 013 T003: the parts that are really drawn (research R3) ---
+
+    /// The bat is round, so it is measured by the boxes it is inside (spec 012 T003).
     #[test]
-    fn the_batters_part_corners_are_the_drawn_ones() {
-        let mut app = app_with_figures();
-        let world = app.world_mut();
-        let mut drawn = Vec::new();
-        let mut bat = Vec::new();
-        let mut parts = world.query::<(&Mesh3d, &Transform, &ChildOf)>();
-        let meshes = world.resource::<Assets<Mesh>>();
-        let pose = world.resource::<FigurePoses>().get(FigureKind::Batter).pose;
-        let joints = forward_kinematics(FigureKind::Batter.anchor(), &pose);
-        for (mesh, at, parent) in parts.iter(world) {
-            let Some(joint) = world.get::<FigureJoint>(parent.parent()) else {
-                continue;
-            };
-            if joint.figure != FigureKind::Batter {
-                continue;
-            }
-            let vertices = meshes.get(&mesh.0).unwrap();
-            let vertices = vertices.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
-            let vertices: Vec<Vec3> = vertices
-                .as_float3()
-                .unwrap()
-                .iter()
-                .map(|&vertex| at.transform_point(vertex.into()))
-                .collect();
-            if joint.joint == Joint::Grip {
-                bat.push(vertices);
-                continue;
-            }
-            let place = joints[joint.joint.index()];
-            drawn.push(
-                vertices
-                    .iter()
-                    .map(|&vertex| place.transform_point(vertex))
-                    .collect::<Vec<Vec3>>(),
-            );
-        }
-        // The bat is round, so it is measured by the boxes it is inside (spec 012 T003).
+    fn the_drawn_bat_is_inside_the_boxes_it_is_measured_by() {
+        let bat: Vec<_> = drawn::parts_of(FigureKind::Batter)
+            .iter()
+            .filter(|part| part.joint == Joint::Grip)
+            .map(|part| &part.points)
+            .collect();
         assert_eq!(bat.len(), 2, "the grip part and the body");
-        for &point in bat.iter().flatten() {
+        for &point in bat.iter().copied().flatten() {
             let inside = bat_boxes().iter().any(|&(size, at)| {
                 let limit = size * 0.5 + Vec3::splat(1e-6);
                 (point - at).abs().cmple(limit).all()
@@ -2991,23 +3058,42 @@ mod tests {
             bat.iter()
                 .all(|part| part.len() > 24 && across(part) > 0.02)
         );
-        let corners = batter_part_corners(&pose);
-        assert_eq!(corners.len(), drawn.len() + bat_boxes().len());
-        let grip = joints[Joint::Grip.index()];
-        let is_bat = |part: &[Vec3; 8]| {
-            let middle = part.iter().sum::<Vec3>() / 8.0;
-            bat_boxes()
-                .iter()
-                .any(|&(_, at)| grip.transform_point(at).distance(middle) < EPSILON)
+    }
+
+    /// Spec 009's tests measure the batter by its drawn parts, and spec 013's compare it with v0.6.0's.
+    /// While the blocks are still drawn, the two are the same on the screen, bat included.
+    #[test]
+    fn the_drawn_batter_has_the_outlines_of_v0_6_0s() {
+        use crate::presentation::plate_view::PlateViewPose;
+        use crate::presentation::plate_view::test_view::{
+            ScreenView, distance_to_outline, outline, waiting_poses,
         };
-        assert_eq!(corners.iter().filter(|part| is_bat(part)).count(), 3);
-        for part in corners.iter().filter(|part| !is_bat(part)) {
-            let same = |vertices: &Vec<Vec3>| {
-                let near = |a: &Vec3, b: &Vec3| a.distance(*b) < EPSILON;
-                vertices.iter().all(|v| part.iter().any(|c| near(v, c)))
-                    && part.iter().all(|c| vertices.iter().any(|v| near(v, c)))
+        let size = Vec2::new(1280.0, 720.0);
+        for height in CameraHeight::ALL {
+            let view = ScreenView::new(&PlateViewPose::pitch_shot(height, size.x / size.y), size);
+            let outlines = |parts: Vec<Vec<Vec3>>| -> Vec<Vec<Vec2>> {
+                let at = |&point: &Vec3| view.screen(point).expect("in view") * size;
+                parts
+                    .iter()
+                    .map(|part| outline(&part.iter().map(at).collect::<Vec<_>>()))
+                    .collect()
             };
-            assert_eq!(drawn.iter().filter(|part| same(part)).count(), 1);
+            for pose in waiting_poses(Difficulty::Starter).iter().step_by(6) {
+                let drawn = outlines(drawn::batter_parts(pose));
+                let mut before = outlines(drawn::v0_6_0_batter_parts(pose));
+                assert_eq!(drawn.len(), before.len(), "as many parts");
+                // Each outline is within a hundredth of a pixel of the other, both ways.
+                let within = |inner: &[Vec2], outer: &[Vec2]| {
+                    let mut inner = inner.iter();
+                    inner.all(|&at| distance_to_outline(at, outer) < 0.01)
+                };
+                for part in &drawn {
+                    let same = before
+                        .iter()
+                        .position(|other| within(part, other) && within(other, part));
+                    before.swap_remove(same.expect("v0.6.0 drew the same part"));
+                }
+            }
         }
     }
 
@@ -5226,5 +5312,235 @@ mod tests {
             }
         }
         assert!(waited > 400, "early hits that wait for the ball: {waited}");
+    }
+
+    // --- Spec 013 T004: the sheet of poses (research R9) ---
+
+    /// Draws every key pose of the three figures from two sides into one picture, without a browser, to
+    /// look at while a shape is tuned: gaps, parts through each other, anything not like a person. Run
+    /// it by hand; without `DERBY_SHEET` the picture is `derby-poses.bmp` in the system's temporary folder:
+    ///
+    /// ```sh
+    /// DERBY_SHEET=~/derby-poses.bmp cargo test --lib the_sheet_of_poses -- --ignored
+    /// ```
+    #[test]
+    #[ignore = "draws a picture to look at"]
+    fn the_sheet_of_poses() {
+        let rows = [
+            (FigureKind::Batter, batter_key_poses()),
+            (FigureKind::Pitcher, pitcher_key_poses()),
+            (FigureKind::Catcher, catcher_key_poses()),
+        ];
+        // From ahead of the figure and a little to its left, and from its right.
+        let sides = [Vec3::new(0.35, 0.25, 1.0), Vec3::new(-1.0, 0.25, 0.3)];
+        let mut sheet = Sheet::new(UVec2::new(8, (rows.len() * sides.len()) as u32));
+        for (row, (kind, poses)) in rows.iter().enumerate() {
+            for (column, pose) in poses.iter().enumerate() {
+                for (side, from) in sides.iter().enumerate() {
+                    let cell = UVec2::new(column as u32, (row * sides.len() + side) as u32);
+                    sheet.draw(cell, *kind, pose, *from);
+                }
+            }
+        }
+        let path = std::env::var_os("DERBY_SHEET").map_or_else(
+            || std::env::temp_dir().join("derby-poses.bmp"),
+            std::path::PathBuf::from,
+        );
+        std::fs::write(&path, sheet.bmp()).expect("the picture is written");
+        println!("{}", path.display());
+    }
+
+    /// The stance, the deepest load, contact at the earliest, middle and latest moment, the arms long
+    /// after it, the finish, and the turn to watch a hit.
+    fn batter_key_poses() -> [Pose; 8] {
+        let contact = |step| batter_contact_pose(met_ball(step));
+        let middle = contact(PITCH_IDEAL_CONTACT_STEP);
+        let finish = batter_follow_through(&middle, BATTER_FOLLOW_THROUGH_STEPS as f32);
+        let mut watching = finish;
+        let far_to_the_side = Vec3::new(-60.0, 0.0, 30.0);
+        watch_ball(
+            &mut watching,
+            FigureKind::Batter.anchor(),
+            far_to_the_side,
+            1.0,
+        );
+        [
+            batter_stance(),
+            batter_coil(),
+            contact(PITCH_WINDOW_START).pose,
+            middle.pose,
+            contact(PITCH_WINDOW_END).pose,
+            batter_follow_through(&middle, 4.0),
+            finish,
+            watching,
+        ]
+    }
+
+    /// The windup's keyframes after the set, to the fielding stance.
+    fn pitcher_key_poses() -> [Pose; 8] {
+        [
+            SET_END_STEP,
+            55,
+            LEG_LIFT_PEAK_STEP,
+            HANDS_BREAK_STEP,
+            ARM_COCK_STEP,
+            RELEASE_STEP,
+            RELEASE_STEP + 15,
+            RELEASE_STEP + PITCHER_FOLLOW_THROUGH_STEPS,
+        ]
+        .map(|step| pitcher_pose(step as f32))
+    }
+
+    /// The crouch, the lowest, the highest and the two widest catches, and rising to watch a hit.
+    fn catcher_key_poses() -> [Pose; 8] {
+        let catches: Vec<Vec3> = chased_pitches()
+            .map(|pitch| catch_point(Some(&pitch)))
+            .collect();
+        let most = |way: Vec3| {
+            let far = |a: &&Vec3, b: &&Vec3| a.dot(way).total_cmp(&b.dot(way));
+            catcher_crouch_reaching(*catches.iter().max_by(far).expect("a pitch"))
+        };
+        [
+            catcher_crouch(),
+            most(Vec3::NEG_Y),
+            most(Vec3::Y),
+            most(Vec3::X),
+            most(Vec3::NEG_X),
+            catcher_pose(0.35),
+            catcher_pose(0.65),
+            catcher_risen(),
+        ]
+    }
+
+    /// A picture in cells of one pose each, which keeps the nearest surface at each dot.
+    struct Sheet {
+        size: UVec2,
+        /// Each dot's color, from 0 to 1, and how near the eye it is.
+        dots: Vec<(Vec3, f32)>,
+    }
+
+    impl Sheet {
+        /// Dots to a dot of the picture, each way, so that edges are smooth.
+        const FINE: u32 = 2;
+        const CELL: UVec2 = UVec2::new(290 * Self::FINE, 250 * Self::FINE);
+        /// Dots to a unit of the figures.
+        const SCALE: f32 = 92.0 * Self::FINE as f32;
+        const GRASS: Vec3 = Vec3::new(0.36, 0.60, 0.40);
+
+        fn new(cells: UVec2) -> Self {
+            let size = cells * Self::CELL;
+            Self {
+                size,
+                dots: vec![(Self::GRASS, f32::NEG_INFINITY); size.element_product() as usize],
+            }
+        }
+
+        fn dot(&mut self, x: u32, y: u32) -> &mut (Vec3, f32) {
+            &mut self.dots[(y * self.size.x + x) as usize]
+        }
+
+        /// Draws the posed figure in a cell, seen `from` a direction in the figure's own frame.
+        fn draw(&mut self, cell: UVec2, kind: FigureKind, pose: &Pose, from: Vec3) {
+            let anchor = kind.anchor();
+            let eye = (anchor.rotation * from).normalize();
+            let right = Vec3::Y.cross(eye).normalize();
+            // Across the cell, up it, and nearness.
+            let seen = Mat3::from_cols(right, eye.cross(right), eye).transpose();
+            let middle =
+                anchor.translation + anchor.rotation * pose.root.with_y(0.0) + Vec3::Y * 1.1;
+            let corner = (cell * Self::CELL).as_vec2();
+            let center = corner + Self::CELL.as_vec2() * 0.5;
+            let place = |point: Vec3| {
+                let at = seen * (point - middle) * Self::SCALE;
+                Vec3::new(center.x + at.x, center.y - at.y, at.z)
+            };
+            let bounds = Rect::from_corners(corner, corner + Self::CELL.as_vec2());
+            let joints = forward_kinematics(anchor, pose);
+            for part in drawn::parts_of(kind) {
+                let joint = joints[part.joint.index()];
+                for triangle in &part.triangles {
+                    let at =
+                        triangle.map(|corner| place(joint.transform_point(part.points[corner])));
+                    let facing = triangle.map(|corner| joint.rotation * part.facings[corner]);
+                    self.fill(at, bounds, |shares| {
+                        let facing =
+                            facing[0] * shares.x + facing[1] * shares.y + facing[2] * shares.z;
+                        lit(part.finish, facing.normalize(), eye)
+                    });
+                }
+            }
+        }
+
+        /// Fills a triangle where it is the nearest so far. As in the game, one seen from behind is not
+        /// drawn, so a part that is inside out shows.
+        fn fill(&mut self, at: [Vec3; 3], bounds: Rect, color: impl Fn(Vec3) -> Vec3) {
+            let [a, b, c] = at.map(Vec3::xy);
+            // Down the picture is positive, so a triangle that faces the eye goes round the other way.
+            let area = (b - a).perp_dot(c - a);
+            if area >= 0.0 {
+                return;
+            }
+            let low = a.min(b).min(c).max(bounds.min).floor().as_uvec2();
+            let high = a.max(b).max(c).min(bounds.max).ceil().as_uvec2();
+            for y in low.y..high.y {
+                for x in low.x..high.x {
+                    let dot = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let shares = Vec3::new(
+                        (c - b).perp_dot(dot - b),
+                        (a - c).perp_dot(dot - c),
+                        (b - a).perp_dot(dot - a),
+                    ) / area;
+                    let near = shares.dot(Vec3::new(at[0].z, at[1].z, at[2].z));
+                    let kept = self.dot(x, y);
+                    if shares.min_element() >= 0.0 && near > kept.1 {
+                        *kept = (color(shares), near);
+                    }
+                }
+            }
+        }
+
+        /// The picture as an uncompressed `.bmp`: a header, then rows from the bottom up.
+        fn bmp(mut self) -> Vec<u8> {
+            const HEADER: u32 = 54;
+            let UVec2 {
+                x: width,
+                y: height,
+            } = self.size / Self::FINE;
+            // Each row is a multiple of four bytes.
+            let row = (width * 3).next_multiple_of(4);
+            let size = HEADER + row * height;
+            let mut file = b"BM".to_vec();
+            for number in [size, 0, HEADER, 40, width, height] {
+                file.extend(number.to_le_bytes());
+            }
+            // One layer of 24-bit colors, then six numbers that do not matter here.
+            file.extend([1, 0, 24, 0]);
+            file.extend([0; 24]);
+            for y in (0..height).rev() {
+                let start = file.len();
+                for x in 0..width {
+                    let mut sum = Vec3::ZERO;
+                    for fine in 0..Self::FINE * Self::FINE {
+                        let across = x * Self::FINE + fine % Self::FINE;
+                        let down = y * Self::FINE + fine / Self::FINE;
+                        sum += self.dot(across, down).0;
+                    }
+                    let color = sum / (Self::FINE * Self::FINE) as f32 * 255.0;
+                    file.extend([color.z as u8, color.y as u8, color.x as u8]);
+                }
+                file.resize(start + row as usize, 0);
+            }
+            file
+        }
+    }
+
+    /// About how the game lights a finish: the stadium's sun, and light from all round.
+    fn lit(finish: Finish, facing: Vec3, eye: Vec3) -> Vec3 {
+        let sun = Vec3::new(-0.38, 0.76, -0.53).normalize();
+        let light = 0.38 + 0.70 * facing.dot(sun).max(0.0) + 0.10 * facing.y;
+        let smooth = 1.0 - finish.roughness;
+        let shine = facing.dot((sun + eye).normalize()).max(0.0);
+        let shine = shine.powf(4.0 + 60.0 * smooth) * smooth * 0.8;
+        (finish.color.to_srgba().to_vec3() * light + shine).clamp(Vec3::ZERO, Vec3::ONE)
     }
 }
