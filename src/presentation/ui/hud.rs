@@ -4006,7 +4006,7 @@ mod callout_zone_tests {
     use crate::game::state::RoundState;
     use crate::game::swing::TimingClass;
     use crate::platform::persistence::{CameraHeight, PlayerSettings, ThemeId, UiSize};
-    use crate::presentation::figures::batter_part_corners;
+    use crate::presentation::figures::drawn::batter_parts;
     use crate::presentation::plate_view::{
         PLATE_VIEW_BALL_RADIUS, PlateViewPose,
         test_view::{ScreenView, distance_to_outline, outline, waiting_poses},
@@ -4227,16 +4227,15 @@ mod callout_zone_tests {
                 .into_iter()
                 .flat_map(|camera| {
                     let view = plate_view(camera, viewport);
-                    let at = move |corner: Vec3| view.screen(corner).expect("in view") * viewport;
+                    let at = move |&point: &Vec3| view.screen(point).expect("in view") * viewport;
                     Difficulty::ALL
                         .into_iter()
                         .flat_map(|difficulty| waiting_poses(difficulty).into_iter().step_by(6))
                         .map(move |pose| {
-                            let parts = batter_part_corners(&pose);
-                            (
-                                camera,
-                                parts.iter().map(|part| outline(&part.map(&at))).collect(),
-                            )
+                            let part = |part: &Vec<Vec3>| {
+                                outline(&part.iter().map(&at).collect::<Vec<_>>())
+                            };
+                            (camera, batter_parts(&pose).iter().map(part).collect())
                         })
                         .collect::<Vec<_>>()
                 })

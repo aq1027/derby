@@ -673,8 +673,8 @@ mod tests {
     use crate::presentation::figures::{
         BAT_LENGTH, BATTER_FOLLOW_THROUGH_STEPS, FigureKind, HEAD_CENTER, Joint,
         PITCHER_FOLLOW_THROUGH_STEPS, Pose, RELEASE_STEP, Side, ankle_position, bat_point,
-        batter_contact_pose, batter_follow_through, batter_load_pose, batter_part_corners,
-        batter_stance, figure_points, forward_kinematics, hand_position, pitcher_anchor,
+        batter_contact_pose, batter_follow_through, batter_load_pose, batter_stance,
+        drawn::batter_parts, figure_points, forward_kinematics, hand_position, pitcher_anchor,
         pitcher_pose,
     };
     use crate::presentation::stadium::{
@@ -991,8 +991,11 @@ mod tests {
     fn waiting_outlines(view: &ScreenView, difficulty: Difficulty) -> Vec<Vec<Vec2>> {
         waiting_poses(difficulty)
             .iter()
-            .flat_map(batter_part_corners)
-            .map(|corners| outline(&corners.map(|corner| pixels(view, corner))))
+            .flat_map(batter_parts)
+            .map(|part| {
+                let points: Vec<Vec2> = part.iter().map(|&point| pixels(view, point)).collect();
+                outline(&points)
+            })
             .collect()
     }
 

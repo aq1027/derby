@@ -435,7 +435,7 @@ pub fn bat_picture(look: BatLook) -> Image {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
 
     use super::*;
@@ -444,13 +444,13 @@ mod tests {
         HAND_SIZE,
     };
 
-    fn points(mesh: &Mesh, attribute: bevy::mesh::MeshVertexAttribute) -> Vec<Vec3> {
+    pub(crate) fn points(mesh: &Mesh, attribute: bevy::mesh::MeshVertexAttribute) -> Vec<Vec3> {
         let values = mesh.attribute(attribute).expect("the attribute");
         let values = values.as_float3().expect("three numbers");
         values.iter().map(|&value| value.into()).collect()
     }
 
-    fn triangles(mesh: &Mesh) -> Vec<[usize; 3]> {
+    pub(crate) fn triangles(mesh: &Mesh) -> Vec<[usize; 3]> {
         let indices: Vec<usize> = mesh.indices().expect("indices").iter().collect();
         indices.chunks(3).map(|t| [t[0], t[1], t[2]]).collect()
     }
@@ -597,7 +597,8 @@ mod tests {
         }
     }
 
-    fn assert_closed_and_facing_outward(meshes: &[Mesh; 2]) {
+    /// The spec 013 bodies are held to it too.
+    pub(crate) fn assert_closed_and_facing_outward(meshes: &[Mesh]) {
         let mut edges: HashMap<[[i32; 3]; 2], i32> = HashMap::new();
         let mut volume = 0.0;
         for mesh in meshes {
@@ -624,7 +625,7 @@ mod tests {
                 }
             }
         }
-        assert!(edges.values().all(|&ways| ways == 0), "a gap in the bat");
+        assert!(edges.values().all(|&ways| ways == 0), "a gap in the skin");
         assert!(volume > 0.0, "inside out");
     }
 
