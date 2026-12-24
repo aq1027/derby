@@ -59,6 +59,9 @@ Derived by `hitting::launch(contact, load, rng)`, per research R2, R3, R6.
 
 ## Flight (revised `BallFlight` summary)
 
+> **Changed by spec 014**: `crossed_fence` is judged at the fence's own distance in that direction, 330 to 400 ft, still at 8 ft
+> high. See [field-and-fence.md](../014-field-scale/contracts/field-and-fence.md).
+
 | Field | Type | Notes |
 |-------|------|-------|
 | `path` | Vec<Vec3> | One position per rule step, contact to rest; replayed by the presentation |

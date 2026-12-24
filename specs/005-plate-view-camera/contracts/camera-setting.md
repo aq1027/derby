@@ -6,6 +6,9 @@ and its settings panel and shortcut map. Decisions in [research.md](../research.
 > **Changed by spec 009**: the Camera row now steps through four choices (Plate, high; Plate, middle; Plate, low; Side view),
 > H steps the height, and settings are stored as version 6 with `camera_height`. C is unchanged. See [camera-height.md](../../009-plate-view-clarity/contracts/camera-height.md).
 
+> **Changed by spec 014**: while waiting and during a pitch the side view shows 1.35 times as much as before, so that the bigger
+> infield fits. See [hit-view.md](../../014-field-scale/contracts/hit-view.md).
+
 ## Version 3 value (written)
 
 ```json

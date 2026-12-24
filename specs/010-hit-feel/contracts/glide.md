@@ -5,6 +5,10 @@ Replaces the replay speed in spec 005's FR-018 and plate-view contract, and in s
 
 ## What the player sees
 
+> **Changed by spec 014**: the field is about twice as big and the fence further out, so a hit starts at 1.7 path points a step, not
+> 3, and takes longer to reach the fence. The rates and times below are replaced by
+> [hit-view.md](../../014-field-scale/contracts/hit-view.md).
+
 - Off the bat the ball is as fast as in v0.3.0. Over about a quarter of a second it eases to the glide's speed and stays there.
 - It lands where it always would have. The landing marker appears when the ball as drawn gets there. For a home run that is where it
   clears the fence.

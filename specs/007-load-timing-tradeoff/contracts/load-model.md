@@ -26,6 +26,11 @@ resolve(pitch_number, contact_step, load_started_step?, seed) -> SwingResult
 
 ## Load kinds
 
+> **Changed by spec 014**: the held steps follow the fastball's time: perfect is 45 to 90 in Starter, 39 to 104 in Medium and 36
+> to 95 in Hard. Exit speeds over 100 ft/s are scaled toward the new fence. See
+> [mound-and-timing.md](../../014-field-scale/contracts/mound-and-timing.md) and
+> [field-and-fence.md](../../014-field-scale/contracts/field-and-fence.md).
+
 > **Load times superseded by spec 008**: the held steps below are Starter's. In Medium and Hard a tap is 1–35 steps,
 > perfect is 36–95 and over is 96 or more. A swing at a pitch outside the zone is never a sweet spot or a crush. See
 > `Difficulty` in [data-model.md](../../008-pitch-variety/data-model.md) and
