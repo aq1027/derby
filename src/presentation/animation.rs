@@ -685,7 +685,7 @@ fn animate_ball_visual(
         _ => DrawnHit {
             ball: ball_position,
             shadow: ball_position.with_y(SHADOW_HEIGHT),
-            scale: ball_scale(view),
+            scale: pitched_ball_scale(view, ball_position),
         },
     };
     ball_transform.translation = hit.ball;
@@ -733,6 +733,32 @@ pub fn ball_scale(view: CameraView) -> f32 {
         CameraView::Side => SIDE_VIEW_SHARE,
         CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
     }
+}
+
+/// From the release to the plate in v0.7.0, in scene units (spec 014 research R7).
+const V070_RELEASE_TO_PLATE: f32 = 75.0 * 50.0 / 325.0;
+
+/// The scale of a ball held by the pitcher or on its way in at `point`. The mound is further back
+/// than in v0.7.0, so the plate view draws the ball bigger there, by as much as it is further from
+/// the eye: it looks as big as it did as far along the pitch, and is its own size from the plate on
+/// (spec 014 research R7).
+pub fn pitched_ball_scale(view: CameraView, point: Vec3) -> f32 {
+    let far = match view {
+        CameraView::Side => 1.0,
+        CameraView::Plate => {
+            let plate = PITCH_CONTACT_POSITION.z;
+            let out = point.z - plate;
+            let was = out * V070_RELEASE_TO_PLATE / (PITCH_RELEASE_POSITION.z - plate);
+            // The pitch shot's eye is as far behind the plate at every height.
+            let eye = plate - pitch_eye(CameraHeight::default()).z;
+            if out > 0.0 {
+                (eye + out) / (eye + was)
+            } else {
+                1.0
+            }
+        }
+    };
+    ball_scale(view) * far
 }
 
 /// Where an unhit `pitch` is drawn in the plate view `since_release` rule steps after its release:
@@ -1453,7 +1479,7 @@ mod tests {
 
     // --- Spec 014 T006: hits on the bigger field (contracts/hit-view.md) ---
 
-    use super::{BALL_RADIUS, drawn_hit};
+    use super::{BALL_RADIUS, ball_scale, drawn_hit};
     use crate::game::ball_flight::{Flight, fence_feet, simulate_flight};
     use crate::game::hitting::Launch;
     use crate::presentation::camera::side_zoom;
@@ -1529,6 +1555,31 @@ mod tests {
             home_runs > 50 && fair > 500 && foul > 500,
             "{home_runs} {fair} {foul}"
         );
+    }
+
+    /// Spec 014 T031: the ball is as easy to see on its way in as when the mound was closer.
+    #[test]
+    fn a_pitch_looks_as_big_all_the_way_in_as_in_v0_7_0() {
+        use super::pitched_ball_scale;
+        let (eye, plate, release) = (-5.5, -0.2, 75.0 * 50.0 / 325.0);
+        let pitch = crate::app::new_pitch(0);
+        let mut bigger = 0.0;
+        for step in 0..=pitch.glove_step() {
+            let point = pitch.position_at(step);
+            let scale = pitched_ball_scale(CameraView::Plate, point);
+            let share = step as f32 / pitch.plate_step() as f32;
+            let looks = BALL_RADIUS * scale / (point.z - eye);
+            if share <= 1.0 {
+                let was = PLATE_VIEW_BALL_RADIUS / (plate + release * (1.0 - share) - eye);
+                assert!((looks / was - 1.0).abs() < 1e-3, "step {step}: {looks}");
+            } else {
+                assert!((BALL_RADIUS * scale - PLATE_VIEW_BALL_RADIUS).abs() < 1e-6);
+            }
+            assert!(looks > bigger, "step {step}: it only grows");
+            bigger = looks;
+            let side = pitched_ball_scale(CameraView::Side, point);
+            assert_eq!(side, ball_scale(CameraView::Side));
+        }
     }
 
     #[test]

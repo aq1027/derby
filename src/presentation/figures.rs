@@ -3189,16 +3189,29 @@ mod tests {
 
     #[test]
     fn only_very_early_hits_wait_for_the_ball_and_never_long() {
-        let pitch = new_pitch(0);
-        for step in window() {
-            let wait = crate::app::meet_contact_step(&pitch, step) - step;
-            if step >= PITCH_IDEAL_CONTACT_STEP - IDEAL_BAND_STEPS as u64 {
-                assert_eq!(wait, 0, "step {step}: met where the ball is");
+        use crate::game::pitching::{Difficulty, Location, PitchPlan, PitchType};
+        for difficulty in Difficulty::ALL {
+            let plan = PitchPlan {
+                kind: PitchType::FourSeam,
+                location: Location::new(0.0, 0.0).expect("finite"),
+            };
+            let pitch = Pitch::new(1, difficulty, plan);
+            let ideal = pitch.ideal_contact_step();
+            for step in pitch.valid_window() {
+                // The pitch comes in faster from further back, so an early swing's ball is further
+                // out than in v0.7.0 (spec 014): up to a tenth of a second for the earliest.
+                let wait = crate::app::meet_contact_step(&pitch, step) - step;
+                let most = match step {
+                    step if step + 3 >= ideal => 0,
+                    step if step + IDEAL_BAND_STEPS as u64 >= ideal => 3,
+                    _ => 12,
+                };
+                assert!(wait <= most, "{difficulty:?}, step {step}: waits {wait}");
             }
-            assert!(wait <= 9, "step {step}: waits {wait} steps");
+            let start = *pitch.valid_window().start();
+            let wait = crate::app::meet_contact_step(&pitch, start) - start;
+            assert!(wait > 0, "the window's start is beyond the bat's reach");
         }
-        let wait = crate::app::meet_contact_step(&pitch, PITCH_WINDOW_START) - PITCH_WINDOW_START;
-        assert!(wait > 0, "the window's start is beyond the bat's reach");
     }
 
     #[test]
@@ -3323,7 +3336,8 @@ mod tests {
     }
 
     /// Recorded when spec 009 moved the batter off the plate, the one change it allows (SC-006);
-    /// before that, from the code before the batter leaned. The middle pitch is still today's.
+    /// before that, from the code before the batter leaned. Recorded again for spec 014, whose faster
+    /// pitch is met further out by an early swing; at the ideal moment nothing moved.
     #[test]
     fn a_middle_pitch_keeps_todays_contact_poses() {
         let mut hash = 0xCBF2_9CE4_8422_2325_u64;
@@ -3335,8 +3349,8 @@ mod tests {
             }
         }
         assert_eq!(
-            hash, 0xb651_d7f9_2afb_9846,
-            "the middle pitch's poses changed"
+            hash, 0xdbce_2348_a761_14f4,
+            "the middle pitch's poses changed: {hash:#x}"
         );
     }
 
@@ -3815,9 +3829,10 @@ mod tests {
         let mut app = app_with_figures();
         // Reduced motion keeps the finish still; watching the hit is checked with the reactions.
         reduce_motion(&mut app);
-        let contact_step = PITCH_IDEAL_CONTACT_STEP - 6;
+        // Late enough that the ball is within reach at the press.
+        let contact_step = PITCH_IDEAL_CONTACT_STEP - 3;
         swing_in(&mut app, contact_step);
-        let contact = batter_contact_pose(pitched_ball(contact_step));
+        let contact = batter_contact_pose(met_ball(contact_step));
         assert_eq!(
             drawn_batter(&app),
             contact.pose,
@@ -4134,7 +4149,7 @@ mod tests {
         let cues = hit_cues(press);
         let done = press + BATTER_FOLLOW_THROUGH_STEPS + 2 * REACTION_TURN_STEPS;
         for spray in [-50.0_f32, -30.0, 0.0, 30.0, 50.0] {
-            for feet in [60.0, 150.0, 400.0] {
+            for feet in [40.0, 150.0, 400.0] {
                 let landing = landing_at(spray, feet);
                 let inputs = FigureInputs {
                     step: done,

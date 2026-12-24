@@ -321,17 +321,12 @@ mod tests {
     fn a_swing_carries_the_load_start_and_ends_the_load() {
         let mut load = LoadControl::default();
         load.update(PRESS, RoundState::Ready, 200);
-        load.update(HOLD, RoundState::PitchInFlight, 260);
-        assert_eq!(load.take_for_swing(260), Some(200));
+        let parts = crate::game::pitching::Difficulty::Starter.load_parts();
+        let swing = 200 + parts.perfect_from();
+        load.update(HOLD, RoundState::PitchInFlight, swing);
+        assert_eq!(load.take_for_swing(swing), Some(200));
         assert_eq!(load.started_step(), None);
-        assert_eq!(
-            LoadState::at(
-                260,
-                Some(200),
-                crate::game::pitching::Difficulty::Starter.load_parts()
-            ),
-            LoadState::Perfect
-        );
+        assert_eq!(LoadState::at(swing, Some(200), parts), LoadState::Perfect);
     }
 
     #[test]

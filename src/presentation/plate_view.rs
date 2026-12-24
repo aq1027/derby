@@ -1532,7 +1532,7 @@ mod tests {
             pitches.0
         );
         assert_eq!(
-            follows.0, 0x0fa4_2759_4253_9353,
+            follows.0, 0xae72_0240_267b_86dd,
             "the follow moved: {:#x}",
             follows.0
         );
@@ -1981,6 +1981,58 @@ mod tests {
         ),
     ];
 
+    /// Spec 014 T028: from the set to the release, the pitcher and the ball in its hand are in the
+    /// picture and clear of the batter, whichever hands they use. The other two pairs of hands are
+    /// these two in a mirror.
+    #[test]
+    fn the_pitcher_and_the_release_are_seen_past_the_batter() {
+        use crate::game::pitching::mirror_point;
+        let batter: Vec<_> = Difficulty::ALL
+            .into_iter()
+            .flat_map(waiting_poses)
+            .step_by(6)
+            .flat_map(|pose| batter_capsules(&pose))
+            .collect();
+        let anchor = pitcher_anchor();
+        let mut seen = 0;
+        for step in (0..=RELEASE_STEP).step_by(5).chain([RELEASE_STEP]) {
+            let pose = pitcher_pose(step as f32);
+            let joints = forward_kinematics(anchor, &pose);
+            let mut points = vec![
+                joints[Joint::Neck.index()].transform_point(HEAD_CENTER),
+                joints[Joint::Pelvis.index()].translation,
+                crate::presentation::figures::pitcher_ball_position(anchor, &pose, step as f32),
+            ];
+            for side in Side::BOTH {
+                points.push(hand_position(&joints, side));
+                points.push(ankle_position(&joints, side));
+            }
+            if step == RELEASE_STEP {
+                points.push(crate::app::PITCH_RELEASE_POSITION);
+            }
+            for (index, right) in points.into_iter().enumerate() {
+                for point in [right, mirror_point(right)] {
+                    let context = format!("step {step}, point {index}: {point}");
+                    for (height, viewport) in at_each_height(framing_viewports()) {
+                        let view = pitch_shot_view(height, viewport);
+                        assert!(view.in_view(point), "{height:?} {viewport} {context}");
+                    }
+                    for height in CameraHeight::ALL {
+                        for &(start, end, radius) in &batter {
+                            assert!(
+                                segment_distance(pitch_eye(height), point, start, end) > radius,
+                                "{height:?} {context}: behind the batter"
+                            );
+                        }
+                    }
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 300, "{seen} points");
+    }
+
+    /// The pitcher is the one that moves: back with the mound, so it looks smaller (spec 014 FR-019).
     #[test]
     fn while_waiting_everything_near_home_is_where_it_was_in_v0_7_0() {
         let zone = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| {
@@ -2007,6 +2059,14 @@ mod tests {
                 .into_iter()
                 .zip(was.into_iter().zip(now))
             {
+                if what == "pitcher" {
+                    let tall = |edges: [f32; 4]| edges[3] - edges[1];
+                    let middle = |edges: [f32; 4]| (edges[0] + edges[2]) / 2.0;
+                    let share = tall(now) / tall(was);
+                    assert!((0.6..0.8).contains(&share), "{height:?}: {share} as tall");
+                    assert!((middle(now) - middle(was)).abs() <= 10.0, "{height:?}");
+                    continue;
+                }
                 for (was, now) in was.into_iter().zip(now) {
                     assert!(
                         (was - now).abs() <= 1.0,

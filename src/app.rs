@@ -6,7 +6,7 @@ use bevy::time::{Fixed, TimeUpdateStrategy};
 
 /// The pitch's geometry belongs to the rules; the presentation reads it from here.
 pub use crate::game::pitch::{
-    CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PITCH_UNITS_PER_FOOT,
+    CATCHER_GLOVE_DEPTH, FIELD_UNITS_PER_FOOT, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION,
     PITCHING_DISTANCE_FEET,
 };
 use crate::game::{
@@ -32,7 +32,7 @@ use crate::presentation::{
     pitch_view::PitchViewPlugin,
     plate_view::PLATE_VIEW_BALL_RADIUS,
     prepare::{PreparePlugin, Preparing},
-    stadium::{FIELD_UNITS_PER_FOOT, StadiumPlugin},
+    stadium::StadiumPlugin,
     theme::{FontFace, GameFonts},
     touch::TouchPlugin,
     ui::GameplayUiPlugin,
@@ -1840,10 +1840,10 @@ mod tests {
         while app.world().resource::<RuleClock>().step() < contact {
             app.world_mut().run_schedule(FixedUpdate);
         }
-        // Held for 60 steps, so it went down before the pitch was released: a perfect load.
+        let held = Difficulty::Starter.load_parts().perfect_from() + 8;
         app.world_mut().write_message(SwingRequested {
             fixed_step: contact,
-            load_started_step: Some(contact - 60),
+            load_started_step: Some(contact - held),
         });
         app.update();
 
@@ -2712,7 +2712,8 @@ mod tests {
 
     #[test]
     fn a_medium_round_times_the_load_by_mediums_parts() {
-        // Held 90 steps: an overswing in Starter, still perfect in Medium.
+        // An overswing in Starter, still perfect in Medium.
+        let held = Difficulty::Starter.load_parts().over_from() + 5;
         for (difficulty, expected) in [
             (Difficulty::Starter, LoadTiming::Over),
             (Difficulty::Medium, LoadTiming::Perfect),
@@ -2730,7 +2731,7 @@ mod tests {
             let now = step(&app);
             app.world_mut().write_message(SwingRequested {
                 fixed_step: now,
-                load_started_step: Some(now - 90),
+                load_started_step: Some(now - held),
             });
             app.update();
             // A crush is an overswing too.
@@ -2973,7 +2974,8 @@ mod tests {
 
     #[test]
     fn a_swing_is_judged_by_the_pitch_it_was_at() {
-        for (u, ideal) in [(0.5, 70), (-0.5, 74)] {
+        let plate = PITCH_IDEAL_CONTACT_STEP;
+        for (u, ideal) in [(0.5, plate - 2), (-0.5, plate + 2)] {
             let mut app = round_with(3, Some(vec![fastball_at(u, 0.0)]));
             swing_at(&mut app, ideal);
             let entry = snapshot(&app).last_result.expect("a swing");
@@ -3049,7 +3051,13 @@ mod tests {
 
     #[test]
     fn no_hit_is_met_lower_than_the_lowest_point_in_view() {
-        let low = Pitch::new(1, Difficulty::Starter, fastball_at(-1.0, -1.0));
+        // A curveball drops the most. The fastball no longer gets that low: from further back it
+        // comes in flatter (spec 014).
+        let curveball = PitchPlan {
+            kind: PitchType::Curveball,
+            ..fastball_at(-1.0, -1.0)
+        };
+        let low = Pitch::new(1, Difficulty::Starter, curveball);
         let window = low.valid_window();
         let raw = low.position_at(*window.end());
         assert!(
@@ -3077,12 +3085,13 @@ mod tests {
     #[test]
     fn the_review_appears_when_the_pitch_resolves_and_goes_at_the_next_pause() {
         let plan = fastball_at(0.5, 0.0);
+        let ideal = PITCH_IDEAL_CONTACT_STEP - 2;
         // (swing step, or let go; whether it was too late)
         for (swing, too_late) in [
             (Some(20), false),
-            (Some(70), false),
-            (Some(86), true),
-            (Some(100), true),
+            (Some(ideal), false),
+            (Some(ideal + 16), true),
+            (Some(ideal + 30), true),
             (None, false),
         ] {
             let context = format!("swing {swing:?}");
