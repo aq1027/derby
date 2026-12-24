@@ -35,6 +35,9 @@ validated by the seeded tests below.
 > held. `LOAD_POWER_GAIN` and `LOAD_LAUNCH_DROP_DEG` keep their values. See
 > [load-model.md](../../007-load-timing-tradeoff/contracts/load-model.md).
 
+> **Changed by spec 014**: the fence is 330 ft down the lines and 400 ft in center, and hits faster than 100 ft/s are scaled up
+> toward it after everything here. See [field-and-fence.md](../../014-field-scale/contracts/field-and-fence.md).
+
 | Constant | Starting value | Meaning |
 |----------|----------------|---------|
 | `SPRAY_RANGE_DEG` | 46 | Spray angle at the window edges |

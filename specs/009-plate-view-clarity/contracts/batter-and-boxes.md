@@ -19,6 +19,9 @@ Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) an
 
 ## The boxes
 
+> **Changed by spec 014**: the foul lines start at the boxes' front chalk and no longer run through them. See
+> [field-and-fence.md](../../014-field-scale/contracts/field-and-fence.md).
+
 - Both boxes are 1.27 × 1.91, mirrored, with their inside lines at x = ±0.45.
 - All chalk around home lies on the dirt circle, the outline's full width included.
 

@@ -1758,3 +1758,46 @@ The checks of T032 again, with these times:
 - Not looked at again in pictures. No real phone.
 
 "Yes, finish the spec" (2026-12-24), asked whether these times feel right, with a build that has them on the page.
+
+## Spec 014 every browser (T036) - scripted runs and an emulated iPhone, as for spec 013
+
+Recorded 2026-12-24. **Checked by Claude only**, on the owner's PC, in headless Chrome, Edge and Firefox, each with a fresh profile, on
+the build of T033. Window 1280x720: viewport 1264x625 in Chrome, 1256x628 in Edge, 1280x635 in Firefox. A script in the page sent the
+clicks and the keys; nobody watched live. The three ran at the same time, five visits each, with a swing at the first pitch in each.
+
+| Step of `Every browser` | Chrome | Edge | Firefox |
+|---|---|---|---|
+| 1. Plate view, started by mouse: first pitch, longest frame (later play) | 27 ms (19) | 26 ms (20) | 20 ms (21) |
+| 1. Plate view: first swing and hit, longest frame (second swing) | 32 ms (17) | 37 ms (17) | 28 ms (18) |
+| 1. Side view, started by key: first pitch (later play) | 21 ms (20) | 20 ms (25) | 26 ms (25) |
+| 1. Side view: first swing and hit (second swing) | 23 ms (17) | 23 ms (17) | 31 ms (23) |
+| 2. Ballpark, Arcade, Broadcast and Minimal: the ball seen in the far field, no flicker in three frames in a row | Pass | Pass | Pass |
+| The bests v0.7.0 saved are untouched | Pass | Pass | Pass |
+
+- Arcade's visit failed at first in all three: the script looked for a gold Start button, and Arcade's is not gold. Started by key, it
+  passed. The pictures looked at were Chrome's and Firefox's; Edge's were checked by the script only. Flicker was looked for in still
+  pictures, not in video.
+- 3. Safari: Playwright's WebKit as an **emulated** iPhone 15 landscape (734x343, touch): three or four pitches in each view. The mound,
+  the pitcher and the let-go are seen in both, and a home run was hit from the plate. No page errors. No real iPhone.
+- Seen there, and the same in v0.7.0: on a phone, a long result message reaches under the score box. Not from this spec, not fixed.
+
+## Spec 014 release gates (T037) - passed, run by Claude; no real phone
+
+Recorded 2026-12-24 on `014-field-scale` at `29d2908` plus the uncommitted changes of T002 to T035, on the build of T033. After that
+build only one unit test, one browser test's time limit and documents changed.
+
+- [x] User Stories 1 and 3 accepted (T013, T026), 2 and 4 kept (T022, T033). One release (FR-024).
+- [x] Format, lints, the wasm check, and `cargo test`: 747 and 25 passed, 2 ignored, in one full run.
+- [x] Playwright with WebKit: 97 passed, 33 skipped, two on a second try, explained in T033 above.
+- [x] `.wasm` 9,481,833 bytes and sounds 122,066, together 3,583 more than v0.7.0, of 96,003 allowed.
+- [x] Frame rate: T033 above.
+- [x] Opening time (SC-010), as for spec 013, builds alternating, medians of 10 runs each:
+
+      | Seconds until the title responds | v0.7.0 | Spec 014 | Longer | Allowed |
+      |---|---|---|---|---|
+      | First visit | 8.216 | 8.328 | 0.112 | 0.25 |
+      | Graphics data saved | 1.460 | 1.454 | -0.006 | 0.25 |
+- [x] Updating from v0.7.0 (desktop Chromium, both builds given their own offline version, on one local address): the first visit
+      replaces v0.7.0's offline copy. Every setting is kept (settings version 10, unchanged). The Starter and Hard bests are still saved
+      under their old names, and no best is shown under the new ones. The title then loads with the server stopped. No console errors.
+- Not checked: a real phone, as for v0.7.0.

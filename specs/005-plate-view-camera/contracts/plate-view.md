@@ -85,6 +85,10 @@ Checked at 960x540, 1280x720, 1920x1080, and 2560x1440, and at 1024x768:
 
 ## Follow (FR-006, FR-007, SC-002, SC-004)
 
+> **Changed by spec 014**: the follow keeps these limits on a field about twice as big, so its far distances and zoom are other
+> numbers, and the ball and its mark are drawn bigger when far. The reduced-motion shot stands further back. See
+> [hit-view.md](../../014-field-scale/contracts/hit-view.md).
+
 Checked for every contact step in the swing window (31 steps) across at least 200 round seeds, using
 the app's own `HitFlightCue` for each hit, at both 16:9 and 4:3 aspect ratios (the band is a share of
 the screen, so the window's shape matters; FR-014's resize case):

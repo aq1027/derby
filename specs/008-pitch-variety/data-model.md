@@ -8,6 +8,9 @@ change. Units: rule steps at 120 per second, scene units, degrees, feet per seco
 `Starter` (default) | `Medium` | `Hard`. Read from the settings when a round starts or restarts, then fixed for
 the round.
 
+> **Changed by spec 014**: the fastball takes 78, 66 and 54 steps, and the load parts follow it: 45, 91 in Starter, 39, 105 in
+> Medium, 36, 96 in Hard. See [mound-and-timing.md](../014-field-scale/contracts/mound-and-timing.md).
+
 | Field | Starter | Medium | Hard |
 |-------|---------|--------|------|
 | `fastball_steps` | 72 | 60 | 54 |
@@ -143,6 +146,10 @@ and keep every other field. `restore_defaults` keeps it.
 ## LocalBest (storage, revised)
 
 One `Option<LocalRecord>` per difficulty. The record format (version 1) is unchanged.
+
+> **Changed by spec 014**: the bests are under `derby.record.park`, `derby.record.park.medium` and `derby.record.park.hard`, and
+> start new, because the fence is further out. The three below are kept but no longer read. See
+> [field-and-fence.md](../014-field-scale/contracts/field-and-fence.md).
 
 | Difficulty | Key |
 |------------|-----|

@@ -286,6 +286,9 @@ zone and check that none of them uses a swing.
   | Medium | 0.5 s | 91 mph |
   | Hard | 0.45 s | 97 mph |
 
+> **Changed by spec 014**: the times are 0.65, 0.55 and 0.45 s, from a mound at 60.5 ft. The speeds shown are the same. See
+> [mound-and-timing.md](../014-field-scale/contracts/mound-and-timing.md).
+
 - **FR-019**: The Hard pitcher MUST choose each pitch from the recent pitches and how the player has handled
   them this round: more slow pitches after early swings, more fastballs after late swings, and more pitches
   outside the zone after chases.

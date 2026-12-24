@@ -32,6 +32,9 @@ Implemented in `src/app.rs` (published cues and replay state) and `src/presentat
 
 ## The hit's start (FR-010a)
 
+> **Changed by spec 014**: one foot is 0.318 units, not 0.154, and the constant is `FIELD_UNITS_PER_FOOT`. The hit's pace is in
+> [hit-view.md](../../014-field-scale/contracts/hit-view.md).
+
 - `display_offset_feet = (contact point - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT`.
 - Replayed point `i` is `path[i] + display_offset_feet × w(i)`, with
   `w(i) = 1 - smoothstep(0, blend_end, i)`, where `landing_index` is the path index nearest the

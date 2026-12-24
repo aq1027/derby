@@ -5,6 +5,10 @@ Extends spec 003's [hitting-model.md](../../003-hitting-model/contracts/hitting-
 (new), `pitch.rs`, `hitting.rs` and `swing.rs`. Pure functions; no Bevy systems. Values are in
 [data-model.md](../data-model.md).
 
+> **Changed by spec 014**: the pitcher lets go from further back, so the fastball takes 78, 66 and 54 steps to the plate. Every
+> pitch still crosses where it did, and can be hit as early or late. See
+> [mound-and-timing.md](../../014-field-scale/contracts/mound-and-timing.md).
+
 ## Flow
 
 ```text
