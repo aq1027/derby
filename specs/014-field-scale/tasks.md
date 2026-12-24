@@ -160,6 +160,7 @@ followed from the bat to where it stops, and the owner says it feels at least as
 - [X] T036 The `Every browser` steps of `specs/014-field-scale/quickstart.md`, in Chrome, Edge and Firefox by keyboard and mouse, and Safari by touch, recorded in `tests/browser-smoke.md` with browser, device, viewport, input and result. As for spec 013: the PC browsers by a script on the owner's PC, and Safari in Playwright's WebKit as an emulated iPhone, recorded as such
 - [X] T037 Run the `Release gates` in `specs/014-field-scale/quickstart.md` and record them in `tests/browser-smoke.md` (FR-024, FR-025, SC-010)
 - [X] T038 Set the status in `specs/014-field-scale/spec.md` to Complete, with any accepted exceptions and what the owner kept or turned down, and tick every finished task in this file. No release while T036 or T037 is open
+- [X] T039 Make the ball smaller in both views, to the size the owner picks from playable builds (research R10): the drawing rules in `src/presentation/animation.rs` and `plate_view.rs`, the glove and mitt pockets in `figures.rs`, their tests, and the notes in specs 004, 005 and 009. Then the release gates again, recorded in `tests/browser-smoke.md`
 
 ---
 

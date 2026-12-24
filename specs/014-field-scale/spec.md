@@ -4,9 +4,9 @@
 
 **Created**: 2026-12-23
 
-**Status**: Complete (2026-12-24; all tasks done, release gates pass (`.wasm` and sounds +3,583 bytes, within budget; opening time and frame
+**Status**: Complete (2026-12-24; all tasks done, release gates pass (`.wasm` and sounds +3,556 bytes, within budget; opening time and frame
 rate as v0.7.0). Kept by the owner: the full-size field, the real fence with the scaled hitting and new best scores, the hits' pace as
-built, and the mound at 60.5 ft with their own pitch times, 0.65, 0.55 and 0.45 s. Nothing was turned down. Accepted exceptions: overswings
+built, and the mound at 60.5 ft with their own pitch times, 0.65, 0.55 and 0.45 s. The ball was made smaller after that, to the size they picked (T039). Nothing was turned down. Accepted exceptions: overswings
 on Starter give 2.8 home runs per ten, not 3.4, and phones and tablets were emulated. Not released yet)
 
 **Input**: User description: "I am leaning on either fielders or field/ball and player scale first", then "I would say we should try to
@@ -268,7 +268,7 @@ keep.
 - **SC-004**: While the batter waits in the plate view, the batter, the pitcher, the plate and the strike zone are within 1 pixel of their
   place in v0.7.0 in a 1280x720 window.
 - **SC-005**: Over the same hits, the ball stays on the screen in the plate view, as spec 005 asks, and it is never drawn smaller than in
-  v0.7.0's furthest home run.
+  v0.7.0's furthest home run. *Changed by the owner on 2026-12-24*: the ball is smaller everywhere, by the size they picked (research R10).
 - **SC-006**: The owner plays a round in each view and says that hits feel at least as good as in v0.7.0: not too fast, not floaty.
 - **SC-007**: The owner plays a round on each difficulty with the mound moved, and says keep it or leave it out. If it is left out, the
   game's pitches match v0.7.0's exactly.
@@ -283,8 +283,8 @@ keep.
 - The field grows and the players do not shrink. Smaller players would change the batter accepted in spec 013, the strike zone on the
   screen, and the low, close camera the owner chose in spec 009.
 - Full scale, a real field's dimensions, was picked by the owner on 2026-12-23, after playing it next to today's and a middle size.
-- "Ball scale" means that the ball can be seen at the new distances. While batting, it stays about twice its real size, which was chosen
-  so that pitches can be read.
+- "Ball scale" means that the ball can be seen at the new distances. While batting, it was to stay about twice its real size,
+  which was chosen so that pitches can be read. The owner then found it too big, and picked about 1.4 times (research R10).
 - "Sync in the timing again" means the windup, the release, the pitch's flight and the swing are tuned to the new pitching distance. If
   the pitch takes as long as today, the ball crosses more ground in that time and looks faster; if it looks as fast as today, there is
   more time to swing. The playtest decides between them.

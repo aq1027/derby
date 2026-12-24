@@ -62,5 +62,5 @@ The value's fields do not change. With the real fence, the old three are neither
 | Fastball: steps from release to plate | 72, 60, 54 | 78, 66, 54, the owner's own pick (research R7) |
 | Fastball: steps from the plate to the glove | 15.9, 13.3, 11.9 | As today, whatever the time before the plate |
 | Load: perfect from, overswing from | 42 and 84 of 72 steps; 36 and 96 of 60; 36 and 96 of 54 | The same shares of the fastball's time |
-| Ball's size on its way in, plate view | Its own | As big on the screen as at the same share of the way in v0.7.0 |
+| Ball's size on its way in, plate view | Its own | 0.65 of its size on the screen at the same share of the way in v0.7.0 (research R10) |
 | Where it crosses, window, speed shown | | As today |

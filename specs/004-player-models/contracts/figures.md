@@ -40,6 +40,9 @@ scene unthemed). The spec 002 UI audit (`src/presentation/ui/`) is unaffected.
 > **Changed by spec 009**: the batter stands further from the plate, in a bigger box, so the natural stride below is now
 > up to +0.22. The bat's reach comes from the height of the ball being met. See [batter-and-boxes.md](../../009-plate-view-clarity/contracts/batter-and-boxes.md).
 
+> **Changed by spec 014**: the drawn ball is smaller, so one ball radius below is 0.052, the plate view's. See
+> [research.md](../../014-field-scale/research.md) R10.
+
 | Check | Tolerance | Spec |
 |-------|-----------|------|
 | Pitcher's throwing hand at the release keyframe equals `PITCH_RELEASE_POSITION` | 0.01 | SC-001, FR-004 |

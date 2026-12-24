@@ -259,9 +259,15 @@ fn camera_tracking_offset_for(ball: BallPresentation, batter: Hand) -> Vec3 {
 /// the screen as it did (spec 014 research R5). By the distance from home along the ground only, so
 /// a bounce or a pause changes nothing.
 pub fn side_zoom(point: Vec3) -> f32 {
+    SIDE_VIEW_SHARE + (FIELD_GROWTH - SIDE_VIEW_SHARE) * way_out(point)
+}
+
+/// How far out a hit at `point` is: 0 by the infield, where the side view starts to zoom, to 1 where
+/// it ends.
+pub fn way_out(point: Vec3) -> f32 {
     let feet = (point - PITCH_CONTACT_POSITION).xz().length() / FIELD_UNITS_PER_FOOT;
     let (near, far) = SIDE_ZOOM_FEET;
-    SIDE_VIEW_SHARE + (FIELD_GROWTH - SIDE_VIEW_SHARE) * smoothstep((feet - near) / (far - near))
+    smoothstep((feet - near) / (far - near))
 }
 
 /// The side view's projection scale: 1 for the waiting view, more as a hit leaves the infield.

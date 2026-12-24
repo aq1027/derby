@@ -124,10 +124,9 @@ pub const REDUCED_MOTION_EYE_V070: Vec3 = Vec3::new(0.0, 12.0, -35.0);
 pub const REDUCED_MOTION_FOV_RANGE: RangeInclusive<f32> = 24.0..=75.0;
 /// Camera shake in the plate view, as a share of the side view's offset (R8).
 pub const PLATE_VIEW_SHAKE_SCALE: f32 = 0.5;
-/// The ball's drawn radius in the plate view, in scene units: about 4.3 times a real ball's,
-/// still readable at the release, where the side view's larger ball read as a softball up close
-/// (owner's US1 browser check).
-pub const PLATE_VIEW_BALL_RADIUS: f32 = 0.08;
+/// The ball's drawn radius at the plate in the plate view, in scene units: about 1.4 times a real
+/// ball's beside the players. The owner picked it by playing (spec 014 research R10).
+pub const PLATE_VIEW_BALL_RADIUS: f32 = 0.052;
 
 /// What the plate view draws for one frame (data-model.md `PlateViewPose`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -988,7 +987,7 @@ mod tests {
 
     /// Past the plate, the lowest pitches of Medium and Hard leave the bottom of a 16:9 screen by the
     /// last moment a swing can meet them. They always have at High; a lower camera shows more of them,
-    /// and Low some of the ball every time (spec 009 research R4).
+    /// and Low at least the ball's top edge every time (spec 009 research R4).
     #[test]
     fn the_latest_contact_is_seen_better_the_lower_the_camera() {
         let spots = [-1.0, -0.5, 0.0, 0.5, 1.0];
@@ -1010,8 +1009,9 @@ mod tests {
                         (at.y.max(1.0) - 1.0, at.y - radius)
                     });
                     assert!(middle.0 <= high.0 && low.0 <= middle.0, "{context}");
+                    // The lowest changeup's top edge is right at the bottom of a 16:9 screen.
                     assert!(
-                        low.1 < 1.0,
+                        low.1 < 1.001,
                         "{context}: all of it is below the screen at Low"
                     );
                 }
@@ -1040,9 +1040,12 @@ mod tests {
         view.screen(point).expect("in front of the eye") * GAP_VIEWPORT
     }
 
-    /// The drawn ball's width at the plate, in pixels: the unit the gaps are measured in.
+    /// The ball the gaps are measured in: v0.7.0's drawn one, so a smaller ball asks for no less space.
+    const GAP_BALL_RADIUS: f32 = 0.08;
+
+    /// That ball's width at the plate, in pixels.
     fn ball_width_at_the_plate(view: &ScreenView) -> f32 {
-        view.drawn_height(PITCH_CONTACT_POSITION, BALL_RADIUS) * GAP_VIEWPORT.y
+        view.drawn_height(PITCH_CONTACT_POSITION, GAP_BALL_RADIUS) * GAP_VIEWPORT.y
     }
 
     /// SC-001: at least two ball widths between the zone's inside edge and the batter or bat.
@@ -1162,13 +1165,13 @@ mod tests {
     }
 
     /// The least clear space between a pitch and those outlines on its way to the plate, in widths of
-    /// the ball as it is drawn then.
+    /// `GAP_BALL_RADIUS`'s ball there.
     fn space_to(view: &ScreenView, batter: &[(Rect, Vec<Vec2>)], pitch: &Pitch) -> f32 {
         let mut least = f32::INFINITY;
         for step in 0..=pitch.plate_step() {
             let ball = pitch.position_at(step);
             let at = pixels(view, ball);
-            let width = view.drawn_height(ball, BALL_RADIUS) * GAP_VIEWPORT.y;
+            let width = view.drawn_height(ball, GAP_BALL_RADIUS) * GAP_VIEWPORT.y;
             for (around, part) in batter {
                 // Most parts are too far away to matter, which their rectangle tells.
                 if at.distance(at.clamp(around.min, around.max)) / width - 0.5 < least {

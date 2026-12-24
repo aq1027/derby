@@ -13,7 +13,7 @@ use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{
     BatMaterial, CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
-use crate::presentation::camera::{SIDE_VIEW_SHARE, side_zoom};
+use crate::presentation::camera::{side_zoom, way_out};
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
 use crate::presentation::plate_view::{
     FOLLOW_EYE, PLATE_VIEW_BALL_EXIT_DEPTH, PLATE_VIEW_BALL_RADIUS, PlateShot, PlateViewInputs,
@@ -24,9 +24,15 @@ use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 /// Height of the ball's shadow: just above home plate, the highest flat marking on the ground.
 const SHADOW_HEIGHT: f32 = 0.035;
-/// The ball's radius in scene units in the side view, about 7.5 times a real ball's so it reads
-/// from that distant camera; the plate view draws it at `PLATE_VIEW_BALL_RADIUS`.
-pub const BALL_RADIUS: f32 = 0.14;
+/// The ball's radius in scene units in the side view until it is hit, about twice a real ball's
+/// beside the players; the plate view draws it at `PLATE_VIEW_BALL_RADIUS`. The owner picked both by
+/// playing (spec 014 research R10).
+pub const BALL_RADIUS: f32 = 0.08;
+/// How much bigger the side view draws a hit that is all the way out, where that view shows more.
+const SIDE_VIEW_FAR_BALL: f32 = 2.0;
+/// How much bigger the plate view draws a hit that is all the way out, on top of `plate_view_far_size`:
+/// it is only a dot there.
+const PLATE_VIEW_FAR_BALL: f32 = 1.385;
 const CONTACT_FLASH_SECONDS: f32 = 0.18;
 /// The contact flash's radius in the side view, before any scale.
 const CONTACT_FLASH_RADIUS: f32 = 0.55;
@@ -605,12 +611,14 @@ pub struct DrawnHit {
     pub scale: f32,
 }
 
-/// How a ball in play at `point` is drawn in `view`: as big on the screen as in v0.7.0, and never
-/// lower than on the grass or the mound. `still` is the plate view's reduced-motion shot.
+/// How a ball in play at `point` is drawn in `view`: at the bat its own size, then growing on the way
+/// out so it can still be seen, and never lower than on the grass or the mound. `still` is the plate
+/// view's reduced-motion shot.
 pub fn drawn_hit(view: CameraView, point: Vec3, still: bool) -> DrawnHit {
+    let grown = |far: f32| ball_scale(view) * (1.0 + (far - 1.0) * way_out(point));
     let scale = match view {
-        CameraView::Side => side_zoom(point),
-        CameraView::Plate => ball_scale(view) * plate_view_far_size(point, still),
+        CameraView::Side => grown(SIDE_VIEW_FAR_BALL),
+        CameraView::Plate => grown(PLATE_VIEW_FAR_BALL) * plate_view_far_size(point, still),
     };
     let radius = BALL_RADIUS * scale;
     let ground = ground_height(point, radius);
@@ -727,10 +735,10 @@ pub fn drawn_ball_position(
 }
 
 /// The ball's (and its shadow's) scale for the chosen view, until it is hit: the plate view's ball is
-/// smaller, and the side view's as big on the screen as before that view showed more (spec 014).
+/// smaller.
 pub fn ball_scale(view: CameraView) -> f32 {
     match view {
-        CameraView::Side => SIDE_VIEW_SHARE,
+        CameraView::Side => 1.0,
         CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
     }
 }
@@ -740,8 +748,8 @@ const V070_RELEASE_TO_PLATE: f32 = 75.0 * 50.0 / 325.0;
 
 /// The scale of a ball held by the pitcher or on its way in at `point`. The mound is further back
 /// than in v0.7.0, so the plate view draws the ball bigger there, by as much as it is further from
-/// the eye: it looks as big as it did as far along the pitch, and is its own size from the plate on
-/// (spec 014 research R7).
+/// the eye: it grows on the way in as it did in v0.7.0, and is its own size from the plate on (spec 014
+/// research R7).
 pub fn pitched_ball_scale(view: CameraView, point: Vec3) -> f32 {
     let far = match view {
         CameraView::Side => 1.0,
@@ -1557,9 +1565,13 @@ mod tests {
         );
     }
 
-    /// Spec 014 T031: the ball is as easy to see on its way in as when the mound was closer.
+    /// How big the plate view draws the ball on its way in, against v0.7.0's: the owner's pick (spec
+    /// 014 research R10).
+    const SHARE_OF_V070: f32 = 0.65;
+
+    /// Spec 014 T031: the ball grows on its way in just as when the mound was closer.
     #[test]
-    fn a_pitch_looks_as_big_all_the_way_in_as_in_v0_7_0() {
+    fn a_pitch_looks_the_same_share_of_v0_7_0s_all_the_way_in() {
         use super::pitched_ball_scale;
         let (eye, plate, release) = (-5.5, -0.2, 75.0 * 50.0 / 325.0);
         let pitch = crate::app::new_pitch(0);
@@ -1570,8 +1582,11 @@ mod tests {
             let share = step as f32 / pitch.plate_step() as f32;
             let looks = BALL_RADIUS * scale / (point.z - eye);
             if share <= 1.0 {
-                let was = PLATE_VIEW_BALL_RADIUS / (plate + release * (1.0 - share) - eye);
-                assert!((looks / was - 1.0).abs() < 1e-3, "step {step}: {looks}");
+                let was = 0.08 / (plate + release * (1.0 - share) - eye);
+                assert!(
+                    (looks / was - SHARE_OF_V070).abs() < 1e-3,
+                    "step {step}: {looks}"
+                );
             } else {
                 assert!((BALL_RADIUS * scale - PLATE_VIEW_BALL_RADIUS).abs() < 1e-6);
             }
@@ -1582,12 +1597,20 @@ mod tests {
         }
     }
 
+    /// On the screen, at the same feet: the size the owner picked near the bat, and less of a cut far
+    /// out, where the ball is small already (spec 014 research R10).
     #[test]
-    fn a_hit_looks_as_big_as_it_did_at_the_same_feet_in_v0_7_0() {
+    fn a_hit_is_a_set_share_of_v0_7_0s_size_near_the_bat_and_far_out() {
         for view in [CameraView::Side, CameraView::Plate] {
-            let at_the_bat = match view {
-                CameraView::Side => 1.35,
-                CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
+            let at_the_bat = ball_scale(view);
+            let (near, far) = match view {
+                CameraView::Side => (0.423, 0.553),
+                CameraView::Plate => (SHARE_OF_V070, 0.9),
+            };
+            let expected = |feet: i32, share: f32| match feet {
+                0..=20 => (share / near - 1.0).abs() < 0.01,
+                180.. => (share / far - 1.0).abs() < 0.01,
+                _ => (near * 0.99..=far * 1.01).contains(&share),
             };
             let bat = drawn_hit(view, PITCH_CONTACT_POSITION, false);
             assert!(
@@ -1613,9 +1636,14 @@ mod tests {
                         let share = size / v070_ball_size(view, offset);
                         let context =
                             format!("{view:?} {degrees} deg, {feet} ft, up {up}: {share}");
-                        assert!(share > 0.9999, "{context}");
-                        // Never smaller than at the bat, which is all that may make it bigger.
-                        assert!(share < 1.01 || drawn.scale == at_the_bat, "{context}");
+                        assert!(drawn.scale >= at_the_bat, "{context}");
+                        // Closer to the eye than the bat is, it is not drawn smaller to match.
+                        let closer = view == CameraView::Plate
+                            && super::plate_view_far_size(point, false) == 1.0;
+                        assert!(
+                            expected(feet, share) || closer && share >= near * 0.99,
+                            "{context}"
+                        );
 
                         // The reduced-motion still, from where its eye was in v0.7.0.
                         if view == CameraView::Plate {
@@ -1624,7 +1652,7 @@ mod tests {
                             let still = drawn_hit(view, point, true);
                             let now =
                                 BALL_RADIUS * still.scale / point.distance(REDUCED_MOTION_EYE);
-                            assert!((now / size - 1.0).abs() < 0.01, "{context}, still");
+                            assert!(expected(feet, now / size), "{context}, still {now}");
                         }
                     }
                 }
@@ -2011,13 +2039,13 @@ mod tests {
 
     #[test]
     fn the_plate_view_draws_a_smaller_ball_than_the_side_view() {
-        use super::{BALL_RADIUS, SIDE_VIEW_SHARE, ball_scale};
+        use super::{BALL_RADIUS, ball_scale};
         use crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS;
-        assert_eq!(ball_scale(CameraView::Side), SIDE_VIEW_SHARE);
+        assert_eq!(ball_scale(CameraView::Side), 1.0);
         assert!(
             (ball_scale(CameraView::Plate) * BALL_RADIUS - PLATE_VIEW_BALL_RADIUS).abs() < 1e-6
         );
-        const { assert!(PLATE_VIEW_BALL_RADIUS < BALL_RADIUS * 0.6) };
+        const { assert!(PLATE_VIEW_BALL_RADIUS < BALL_RADIUS * 0.7) };
     }
 
     #[test]

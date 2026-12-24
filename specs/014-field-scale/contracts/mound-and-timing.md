@@ -7,7 +7,7 @@ Built last, and only if the earlier stories are accepted. Reasons in [research.m
 - The time from release to plate is one number for each difficulty. The meter, the load, the ideal moment and the let-go moment come from
   it.
 - From the plate to the glove a pitch takes v0.7.0's time, so a swing may be as late as before.
-- In the plate view the ball looks as big at each share of the way in as it did in v0.7.0.
+- In the plate view the ball looks 0.65 as big at each share of the way in as it did in v0.7.0 (research R10).
 - Each pitch type to each spot crosses the plate where it does today, for both hands of pitcher.
 - The contact window, the perfect and ideal bands, and the hitting do not change. Neither do the speeds shown.
 - No best score is reset by this story (FR-023).
