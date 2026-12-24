@@ -3419,6 +3419,53 @@ mod tests {
         }
     }
 
+    /// Spec 014 T023 (contracts/hit-view.md `Pace`), on the longest and the shortest hit of each
+    /// type and of the home runs.
+    #[test]
+    fn hits_jump_off_the_bat_and_the_three_settings_stay_apart() {
+        use HitType::{FlyBall, Grounder, LineDrive, PopUp};
+        let hits = sample_hits();
+        for (kind, home_run) in [
+            (Some(Grounder), false),
+            (Some(LineDrive), false),
+            (Some(FlyBall), false),
+            (Some(PopUp), false),
+            (None, true),
+        ] {
+            let mut of_type: Vec<_> = hits
+                .iter()
+                .filter(|hit| kind.is_none_or(|kind| hit.kind == kind))
+                .filter(|hit| hit.home_run == home_run && hit.ground() > 0)
+                .collect();
+            of_type.sort_by_key(|hit| hit.ground());
+            for hit in [of_type[0], of_type[of_type.len() - 1]] {
+                let context = format!("{kind:?} {}", hit.context);
+                let times = BallFlight::ALL.map(|flight| {
+                    let pace = hit.pace(flight);
+                    let first = pace.position(1);
+                    let natural = super::glide_rate(BallFlight::Natural);
+                    assert!(first > natural, "{context}: {first} a step");
+                    // A grounder is on the ground at once: its time is to where it stops.
+                    let shown = if kind == Some(Grounder) {
+                        pace.end_step()
+                    } else {
+                        pace.step_of(hit.ground())
+                    };
+                    seconds(shown)
+                });
+                println!("{kind:?}: {times:.2?} s");
+                assert!(times[0] <= 4.5, "{context}: {times:?}");
+                // The longest pop-ups last as long as any hit may, on Natural and on Quick.
+                let longest = seconds(super::GLIDE_LONGEST_STEPS);
+                assert!(
+                    times[0] > times[1] || times[1] >= longest,
+                    "{context}: {times:?}"
+                );
+                assert!(times[1] > times[2], "{context}: {times:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_replay_is_over_soon_after_a_landing_and_at_rest_for_the_others() {
         let hits = sample_hits();

@@ -1690,3 +1690,29 @@ Recorded 2026-12-23 on `014-field-scale` at `29d2908` plus the uncommitted chang
 Asked whether to keep the real fence with the scaled hitting, next to User Story 1's build with the 325 ft fence, with the steps of `The
 real fence` listed. **Kept** (FR-014, SC-009), so best scores start new. No browser, viewport or input was named. The build given was the
 one checked above, on the PC. Phone and tablet: emulated, checked by Claude only, above.
+
+## Spec 014 User Story 3, how hits feel (T025) - passed, run by Claude; phones and tablets emulated
+
+Recorded 2026-12-23 on `014-field-scale` at `29d2908` plus the uncommitted changes of T002 to T023. T023 adds a test only: the `.wasm` is
+byte for byte T021's (9,481,617 bytes). Two paces are ready for the owner: A, that build (Natural 1.5 and Quick 1.8 path points a step),
+and B, 1.65 and 2.0, built outside the repository. Turbo is 3.0 in both.
+
+- [x] Format, lints, the wasm check, and `cargo test`: 743 and 25 passed, 2 ignored. T023: every setting starts faster than Natural
+      glides, and Natural, Quick and Turbo take less time in that order, on the longest and shortest hit of each type. One exception: the
+      longest pop-ups take the 4.2 s limit on both Natural and Quick.
+- [x] A typical home run to the fence, A: 2.38, 2.03 and 1.32 s. B on Natural: 2.18 s. Over B, only the recorded follow and the time
+      windows in the tests differ; the camera's limits all pass unedited.
+- [x] Playwright with WebKit, in two halves at the same time: 97 passed, 33 skipped, two of them on the second try. The tablet's touch
+      round had an error from the PC's audio device, and the desktop smoothness test one frame of 217 ms. Alone, both passed first time,
+      with the first pitch and hit as smooth as the second (83 ms each; 50 ms more is allowed).
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720), four swings: 55.8 frames a second, a median of 18.0 ms and no
+      frame over 20 ms, the same for A, B and v0.7.0.
+- [x] Looked at, 1280x720: a line drive, a pop-up and a fly ball from the plate, home runs in the side view, and a fly ball and a home run
+      with reduced motion, whole in one still shot.
+- Not looked at: hits next to v0.7.0 as recordings. No real phone.
+
+### T026, the owner's playtest (2026-12-23): "A: as it is"
+
+Asked which pace feels better on Natural, with the four `The hits` steps listed and v0.7.0 on the same page. **A is kept**: Natural 1.5,
+Quick 1.8 and Turbo 3.0 path points a step, from a start of 1.7 (SC-006). No browser, viewport or input was named. The build given was the
+one checked above, on the PC. Phone and tablet: emulated, checked by Claude only, above.
