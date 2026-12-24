@@ -902,6 +902,7 @@ fn golden_flight_checksum() -> (u64, usize) {
     (hash, points)
 }
 
+/// Recorded again for spec 014's real fence: three hard hits go further. The rest is spec 003's.
 #[test]
 fn spec_003_golden_round_is_unchanged() {
     let (snapshot, _) = play_traced_round(GOLDEN_SEED);
@@ -924,12 +925,12 @@ fn spec_003_golden_round_is_unchanged() {
     assert_eq!(
         log,
         [
-            (Ideal, HomeRun, 388, 196, 0),
+            (Ideal, HomeRun, 468, 216, 0),
             (Miss, Missed, 0, 0, -20),
             (FoulTiming, Foul, 141, 0, -15),
             (Early, InPlay, 247, 61, -9),
-            (Ideal, HomeRun, 354, 188, -3),
-            (Ideal, InPlay, 262, 65, 4),
+            (Ideal, HomeRun, 421, 205, -3),
+            (Ideal, InPlay, 320, 80, 4),
             (Late, InPlay, 204, 50, 11),
             (Late, InPlay, 135, 33, 15),
         ]
@@ -943,16 +944,16 @@ fn spec_003_golden_round_is_unchanged() {
                 .count(),
             swings.iter().map(|entry| entry.distance_feet).max()
         ),
-        (593, 2, Some(388))
+        (645, 2, Some(468))
     );
     assert_eq!(
         swing_log_hash(swings),
-        0x3bf7_14c8_9cf6_55ff,
+        0x8121_bc3d_69ca_9d19,
         "swing log changed"
     );
     assert_eq!(
         (path_hash, path_points),
-        (0xe6e3_c8b4_cc74_f087, 4272),
+        (0x79a3_d948_75b7_dbd5, 4452),
         "a rule flight path changed"
     );
 }
@@ -1057,6 +1058,7 @@ fn loaded_flight_checksum() -> (u64, usize) {
     (hash, points)
 }
 
+/// Recorded again for spec 014's real fence: the hits go further, with the same results.
 #[test]
 fn spec_007_loaded_round_is_unchanged() {
     use derby::game::hitting::LoadTiming::{Crush, None as Unloaded, Over, Perfect, Tap};
@@ -1105,18 +1107,18 @@ fn spec_007_loaded_round_is_unchanged() {
     assert_eq!(
         log,
         [
-            (Ideal, HomeRun, 368, 191, 0),
-            (Ideal, HomeRun, 409, 202, 0),
-            (Ideal, HomeRun, 421, 205, 0),
-            (Ideal, InPlay, 133, 33, 2),
+            (Ideal, HomeRun, 445, 211, 0),
+            (Ideal, HomeRun, 491, 222, 0),
+            (Ideal, HomeRun, 458, 214, 0),
+            (Ideal, InPlay, 156, 38, 2),
             // The crush: the longest hit of the round.
-            (Ideal, HomeRun, 497, 224, 0),
+            (Ideal, HomeRun, 522, 230, 0),
             // A +7 tap: labelled late, but inside the tap's band.
-            (Late, HomeRun, 347, 186, 7),
-            (Early, InPlay, 215, 53, -10),
-            (Ideal, HomeRun, 365, 191, -5),
-            (Late, InPlay, 309, 77, 9),
-            (Ideal, InPlay, 135, 33, 4),
+            (Late, HomeRun, 413, 203, 7),
+            (Early, InPlay, 226, 56, -10),
+            (Ideal, HomeRun, 421, 205, -5),
+            (Late, InPlay, 338, 84, 9),
+            (Ideal, InPlay, 157, 39, 4),
         ]
     );
     assert_eq!(
@@ -1125,7 +1127,7 @@ fn spec_007_loaded_round_is_unchanged() {
             snapshot.home_runs,
             snapshot.longest_hit_feet
         ),
-        (1395, 6, 497)
+        (1502, 6, 522)
     );
     let late_tap = &snapshot.swing_log[5];
     assert_eq!(
@@ -1136,12 +1138,12 @@ fn spec_007_loaded_round_is_unchanged() {
 
     assert_eq!(
         swing_log_hash(&snapshot.swing_log),
-        0x328c_5b0b_4421_2605,
+        0x1d61_d53d_af5e_1d22,
         "loaded swing log changed"
     );
     assert_eq!(
         loaded_flight_checksum(),
-        (0xa933_4469_5e9d_bc02, 5443),
+        (0x3e1f_421d_0c7e_7167, 5860),
         "a loaded rule flight path changed"
     );
 }

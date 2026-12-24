@@ -288,7 +288,9 @@ impl SwingResult {
 #[cfg(test)]
 mod tests {
     use super::{SwingResult, TimingClass};
+    use crate::game::ball_flight::fence_feet;
     use crate::game::hitting::{EXIT_SPEED_MAX, FieldZone, LoadTiming, spray_deg_of};
+    use bevy::math::Vec3Swizzles;
 
     #[test]
     fn classifies_early_ideal_and_late_contact() {
@@ -359,7 +361,7 @@ mod tests {
         let landing = ideal.landing().expect("a hit lands");
         assert!(ideal.is_home_run());
         assert!(
-            (landing.length() - 325.0).abs() < 0.01,
+            (landing.length() - fence_feet(landing.xz())).abs() < 0.01,
             "a home run is judged where it crosses the fence"
         );
 

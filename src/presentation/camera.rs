@@ -16,7 +16,7 @@ use crate::presentation::figures::{reflected, smoothstep};
 use crate::presentation::plate_view::{
     PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
 };
-use crate::presentation::stadium::{FENCE_RADIUS, FIELD_GROWTH, FIELD_UNITS_PER_FOOT};
+use crate::presentation::stadium::{FENCE_CENTER_RADIUS, FIELD_GROWTH, FIELD_UNITS_PER_FOOT};
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
@@ -37,7 +37,7 @@ const FIELD_VIEW_SIZE: Vec2 = Vec2::new(38.0 * SIDE_VIEW_SHARE, 25.0 * SIDE_VIEW
 const SIDE_ZOOM_FEET: (f32, f32) = (20.0, 180.0);
 /// How far behind the side camera things are still drawn: a high ball by the near foul line is
 /// closer to the first-base side than the camera is.
-const SIDE_VIEW_BEHIND: f32 = 2.0 * FENCE_RADIUS;
+const SIDE_VIEW_BEHIND: f32 = 2.0 * FENCE_CENTER_RADIUS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct GameplayCamera;
@@ -361,7 +361,7 @@ mod tests {
         side_view_zoom, side_zoom, spawn_gameplay_camera, update_gameplay_camera,
     };
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
-    use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
+    use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, fence_feet, simulate_flight};
     use crate::game::hitting::HitType;
     use crate::game::pitching::Hand;
     use crate::game::swing::SwingResult;
@@ -649,7 +649,8 @@ mod tests {
     fn landings_on_the_foul_lines_at_the_fence_stay_in_view() {
         for spray_deg in [45.0_f32, -45.0, 0.0] {
             let spray = spray_deg.to_radians();
-            let landing = Vec3::new(spray.sin(), 0.0, spray.cos()) * 325.0;
+            let toward = Vec3::new(spray.sin(), 0.0, spray.cos());
+            let landing = toward * fence_feet(toward.xz());
             let offset_feet = landing - CONTACT_ORIGIN_FEET;
             let tracking = camera_tracking_offset(BallPresentation::Flight {
                 offset_feet,

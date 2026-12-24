@@ -877,13 +877,13 @@ fn normalize_volume(raw: f64) -> u8 {
 pub const RECORD_SCHEMA_VERSION: u32 = 1;
 const MAX_HOME_RUNS: u32 = 10;
 
-/// Where a mode's best score is saved. Starter keeps the key from before there were modes, so an
-/// existing best is Starter's.
+/// Where a mode's best score is saved. Bests from before the real fence (spec 014 FR-009) stay under
+/// `derby.record`, `derby.record.medium` and `derby.record.hard`, which are not read or written.
 pub fn record_key(difficulty: Difficulty) -> &'static str {
     match difficulty {
-        Difficulty::Starter => "derby.record",
-        Difficulty::Medium => "derby.record.medium",
-        Difficulty::Hard => "derby.record.hard",
+        Difficulty::Starter => "derby.record.park",
+        Difficulty::Medium => "derby.record.park.medium",
+        Difficulty::Hard => "derby.record.park.hard",
     }
 }
 
@@ -1772,9 +1772,9 @@ mod tests {
 
     #[test]
     fn each_mode_keeps_and_saves_its_own_best() {
-        assert_eq!(record_key(Difficulty::Starter), "derby.record", "unchanged");
-        assert_eq!(record_key(Difficulty::Medium), "derby.record.medium");
-        assert_eq!(record_key(Difficulty::Hard), "derby.record.hard");
+        assert_eq!(record_key(Difficulty::Starter), "derby.record.park");
+        assert_eq!(record_key(Difficulty::Medium), "derby.record.park.medium");
+        assert_eq!(record_key(Difficulty::Hard), "derby.record.park.hard");
 
         let mut best = LocalBest::default();
         assert!(best.submit(Difficulty::Starter, record(2000, 4, 430.0)));
@@ -1791,7 +1791,7 @@ mod tests {
         let saved: Vec<_> = records_to_save(&before, &best).collect();
         assert_eq!(
             saved,
-            [("derby.record.medium", record(900, 1, 380.0))],
+            [("derby.record.park.medium", record(900, 1, 380.0))],
             "only that mode's key"
         );
         assert!(!best.submit(Difficulty::Medium, record(800, 1, 380.0)));
@@ -1800,17 +1800,42 @@ mod tests {
         let before = best;
         assert!(best.submit(Difficulty::Hard, record(300, 0, 310.0)));
         let saved: Vec<_> = records_to_save(&before, &best).collect();
-        assert_eq!(saved, [("derby.record.hard", record(300, 0, 310.0))]);
+        assert_eq!(saved, [("derby.record.park.hard", record(300, 0, 310.0))]);
+    }
+
+    /// Spec 014 US2 (FR-009): bests set on the old fence are neither shown nor touched.
+    #[test]
+    fn bests_from_before_the_real_fence_are_left_alone() {
+        const OLD: [&str; 3] = ["derby.record", "derby.record.medium", "derby.record.hard"];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let mut best = LocalBest::load(|key| {
+            asked.borrow_mut().push(key.to_owned());
+            OLD.contains(&key)
+                .then(|| record(4_000, 9, 500.0).to_storage_value())
+        });
+        assert!(
+            OLD.iter()
+                .all(|old| !asked.borrow().iter().any(|key| key == old))
+        );
+        for difficulty in Difficulty::ALL {
+            assert_eq!(best.record(difficulty), None, "no best shown yet");
+            let before = best;
+            assert!(best.submit(difficulty, record(10, 0, 40.0)), "a first best");
+            for (key, _) in records_to_save(&before, &best) {
+                assert_eq!(key, record_key(difficulty));
+                assert!(!OLD.contains(&key), "{key}");
+            }
+        }
     }
 
     #[test]
-    fn a_damaged_best_is_lost_alone_and_the_old_record_is_starters() {
+    fn a_damaged_best_is_lost_alone() {
         let (starter, medium) = (record(1880, 3, 420.0), record(640, 1, 360.0));
         let load = |stored: [Option<String>; 2]| {
             LocalBest::load(|key| {
                 stored[match key {
-                    "derby.record" => 0,
-                    "derby.record.medium" => 1,
+                    "derby.record.park" => 0,
+                    "derby.record.park.medium" => 1,
                     _ => return None,
                 }]
                 .clone()
@@ -1818,9 +1843,9 @@ mod tests {
         };
         let (starter_raw, medium_raw) = (starter.to_storage_value(), medium.to_storage_value());
 
-        let old_game = load([Some(starter_raw.clone()), None]);
-        assert_eq!(old_game.record(Difficulty::Starter), Some(starter));
-        assert_eq!(old_game.record(Difficulty::Medium), None);
+        let one_mode = load([Some(starter_raw.clone()), None]);
+        assert_eq!(one_mode.record(Difficulty::Starter), Some(starter));
+        assert_eq!(one_mode.record(Difficulty::Medium), None);
 
         let damaged_starter = load([Some("{".to_owned()), Some(medium_raw)]);
         assert_eq!(damaged_starter.record(Difficulty::Starter), None);
@@ -2049,7 +2074,7 @@ mod tests {
         assert_eq!(best.record(Difficulty::Hard), Some(record(4_000, 4, 410.0)));
         assert_eq!(
             record_key(Difficulty::Hard),
-            "derby.record.hard",
+            "derby.record.park.hard",
             "unchanged"
         );
     }

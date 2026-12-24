@@ -6,7 +6,7 @@ use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
 use crate::app::{PITCH_CONTACT_POSITION, PITCH_UNITS_PER_FOOT};
-use crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
+use crate::game::ball_flight::{FENCE_CENTER_FEET, fence_feet};
 
 /// Scene units a foot of the field and of a hit is drawn as: the players' own scale, at which 1.9
 /// units are 6 ft (spec 014 research R1). Drawing only: the rules work in feet.
@@ -17,7 +17,13 @@ pub const FIELD_UNITS_PER_FOOT: f32 = 0.318;
 /// the views keep (spec 014 research R4, R5).
 pub const FIELD_GROWTH: f32 = FIELD_UNITS_PER_FOOT / (50.0 / 325.0);
 
-pub const FENCE_RADIUS: f32 = feet(DEFAULT_FENCE_DISTANCE_FEET);
+/// The fence at its deepest, in center.
+pub const FENCE_CENTER_RADIUS: f32 = feet(FENCE_CENTER_FEET);
+/// Width of the warning track in front of the fence.
+const WARNING_TRACK_WIDTH: f32 = feet(14.95);
+/// Bands of grass mowed the other way between home and the fence, each as wide as the gap to the
+/// next, shaped like the fence.
+const MOWED_BANDS: u32 = 5;
 pub const FENCE_HEIGHT: f32 = feet(8.0);
 const FOUL_POLE_HEIGHT: f32 = feet(39.0);
 const ARC_SEGMENTS: usize = 64;
@@ -160,11 +166,15 @@ pub fn spawn_stadium(
         Transform::default(),
     ));
 
-    for band in 0..5 {
-        let inner = band as f32 * feet(65.0);
+    for band in 0..MOWED_BANDS {
+        let edge = |half: u32| half as f32 / (2 * MOWED_BANDS) as f32;
+        let (inner, outer) = (edge(2 * band), edge(2 * band + 1));
         commands.spawn((
             StadiumPart::Field,
-            Mesh3d(meshes.add(ring_mesh(inner, inner + feet(32.5), -FRAC_PI_4, FRAC_PI_4))),
+            Mesh3d(meshes.add(fence_ring_mesh(
+                |fence| fence * inner,
+                |fence| fence * outer,
+            ))),
             MeshMaterial3d(mowed_grass.clone()),
             Transform::from_xyz(0.0, MOWED_GRASS_HEIGHT, 0.0),
         ));
@@ -201,11 +211,9 @@ pub fn spawn_stadium(
 
     commands.spawn((
         StadiumPart::Field,
-        Mesh3d(meshes.add(ring_mesh(
-            FENCE_RADIUS - feet(14.95),
-            FENCE_RADIUS,
-            -FRAC_PI_4,
-            FRAC_PI_4,
+        Mesh3d(meshes.add(fence_ring_mesh(
+            |fence| fence - WARNING_TRACK_WIDTH,
+            |fence| fence,
         ))),
         MeshMaterial3d(dirt.clone()),
         Transform::from_xyz(0.0, WARNING_TRACK_HEIGHT, 0.0),
@@ -252,7 +260,8 @@ pub fn spawn_stadium(
         ));
     }
 
-    let line_length = FENCE_RADIUS - FOUL_LINE_START;
+    let line_end = feet(fence_feet(Vec2::ONE));
+    let line_length = line_end - FOUL_LINE_START;
     let chalk_mesh = meshes.add(strip_mesh(Vec2::new(FOUL_LINE_WIDTH, line_length) * 0.5));
     for angle in [-FRAC_PI_4, FRAC_PI_4] {
         let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
@@ -270,7 +279,7 @@ pub fn spawn_stadium(
             Mesh3d(meshes.add(Cylinder::new(0.09, FOUL_POLE_HEIGHT))),
             MeshMaterial3d(yellow.clone()),
             Transform::from_translation(
-                HOME + direction * FENCE_RADIUS + Vec3::Y * FOUL_POLE_HEIGHT * 0.5,
+                HOME + direction * line_end + Vec3::Y * FOUL_POLE_HEIGHT * 0.5,
             ),
         ));
     }
@@ -428,9 +437,18 @@ fn fan_mesh(center: Vec3, perimeter: &[Vec3]) -> Mesh {
     surface_mesh(vertices)
 }
 
-fn ring_mesh(inner: f32, outer: f32, start: f32, end: f32) -> Mesh {
-    let inside = arc_points(HOME, inner, start, end);
-    let outside = arc_points(HOME, outer, start, end);
+/// Points from the right-field line round to the left-field line, `edge` of the fence's distance
+/// from home. The fence is where the rules judge it.
+fn fence_arc(edge: impl Fn(f32) -> f32) -> Vec<Vec3> {
+    arc_points(Vec3::ZERO, 1.0, -FRAC_PI_4, FRAC_PI_4)
+        .into_iter()
+        .map(|direction| HOME + direction * edge(feet(fence_feet(direction.xz()))))
+        .collect()
+}
+
+/// The ground between the lines from the `inner` to the `outer` edge, as in `fence_arc`.
+fn fence_ring_mesh(inner: impl Fn(f32) -> f32, outer: impl Fn(f32) -> f32) -> Mesh {
+    let (inside, outside) = (fence_arc(inner), fence_arc(outer));
     let mut vertices = Vec::with_capacity(ARC_SEGMENTS * 6);
     for index in 0..ARC_SEGMENTS {
         vertices.extend([
@@ -446,7 +464,7 @@ fn ring_mesh(inner: f32, outer: f32, start: f32, end: f32) -> Mesh {
 }
 
 fn build_fence_mesh() -> Mesh {
-    let points = arc_points(HOME, FENCE_RADIUS, -FRAC_PI_4, FRAC_PI_4);
+    let points = fence_arc(|fence| fence);
     let mut combined = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -504,7 +522,6 @@ mod tests {
         }
         assert!((BASE_SIZE - 0.48).abs() < 1e-6);
         assert!((feet(HOME_DIRT_RADIUS) - 13.0).abs() < 0.01);
-        assert!((feet(FENCE_RADIUS) - 325.0).abs() < 0.01);
         assert!((feet(FENCE_HEIGHT) - 8.0).abs() < 0.01);
     }
 
@@ -570,10 +587,15 @@ mod tests {
 
     #[test]
     fn fence_follows_the_scoring_radius_between_both_foul_lines() {
-        let points = arc_points(HOME, FENCE_RADIUS, -FRAC_PI_4, FRAC_PI_4);
+        let points = fence_arc(|fence| fence);
+        let away = |point: Vec3| point.distance(HOME) / FIELD_UNITS_PER_FOOT;
         for point in &points {
-            assert!((point.distance(HOME) / FIELD_UNITS_PER_FOOT - 325.0).abs() < 0.001);
+            assert!((away(*point) - fence_feet((*point - HOME).xz())).abs() < 0.001);
         }
+        // Spec 014 US2: 330 ft at both lines, 400 in center.
+        assert!((away(points[0]) - 330.0).abs() < 0.01);
+        assert!((away(points[ARC_SEGMENTS / 2]) - 400.0).abs() < 0.01);
+        assert!((away(points[ARC_SEGMENTS]) - 330.0).abs() < 0.01);
         for point in [points[0], points[ARC_SEGMENTS]] {
             assert!((point.x.abs() - (point.z - HOME.z)).abs() < 0.001);
         }
@@ -748,7 +770,8 @@ mod tests {
                 assert!(across.abs() < half.x, "{corner} misses the box's front");
             }
             let far = corners[corners.len() - 1].xz().length();
-            assert!((far - FENCE_RADIUS).abs() < 0.01, "ends at {far}");
+            let fence = feet(fence_feet(Vec2::ONE));
+            assert!((far - fence).abs() < 0.01, "ends at {far}");
         }
         assert_eq!(lines, 2);
     }

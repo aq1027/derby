@@ -11,8 +11,9 @@
 
 use std::ops::RangeInclusive;
 
-use bevy::math::Vec3;
+use bevy::math::{Vec2, Vec3};
 
+use super::ball_flight::{FENCE_CENTER_FEET, fence_feet};
 use super::pitching::Location;
 use super::{NormalizedDirection, ball_flight};
 
@@ -211,8 +212,6 @@ pub const GROUNDER_MAX_FEET: f32 = 180.0;
 
 // --- Field (unchanged from spec 001) ---
 
-/// Fence distance in feet, a circle around home plate.
-pub const FENCE_FEET: f32 = ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 /// Fence height in feet; a ball crossing above it in fair territory is a home run.
 pub const FENCE_HEIGHT_FEET: f32 = ball_flight::HOME_RUN_HEIGHT_FEET;
 
@@ -705,6 +704,56 @@ pub fn spin_rpm(launch_deg: f32, spray_deg: f32, rng: &mut HitRng) -> (f32, f32)
     (backspin, sidespin)
 }
 
+// --- Hitting to match the fence (spec 014 research R3) ---
+
+/// The fence every direction had when the hitting was tuned, in feet.
+const TUNED_FENCE_FEET: f32 = 325.0;
+/// Most of its speed a hit gains, toward center.
+const FENCE_BOOST: f32 = 0.15;
+/// Exit speeds, in feet per second, between which the gain grows from none to all of it.
+const FENCE_BOOST_FROM: f32 = 100.0;
+const FENCE_BOOST_FULL: f32 = 122.0;
+/// A perfect load already reaches the deepest fence: between these exit speeds its gain falls to
+/// `PERFECT_BOOST_LEAST` of it.
+const PERFECT_BOOST_FALLS_FROM: f32 = 142.0;
+const PERFECT_BOOST_FALLS_TO: f32 = 168.0;
+const PERFECT_BOOST_LEAST: f32 = 0.4;
+/// Launch angles, in degrees, over which the gain goes away: a pop-up cannot reach the fence, and
+/// would only go higher.
+const FENCE_BOOST_GONE_FROM_DEG: f32 = 58.0;
+const FENCE_BOOST_GONE_BY_DEG: f32 = 68.0;
+
+/// `exit_speed` with what a hit toward `spray_deg` at `launch_deg` needs to homer as often as it did at
+/// `TUNED_FENCE_FEET`. Weak hits and pop-ups stay as they are, and a harder swing never comes out slower.
+pub fn speed_for_the_fence(
+    exit_speed: f32,
+    spray_deg: f32,
+    launch_deg: f32,
+    load: LoadState,
+) -> f32 {
+    let smooth = |value: f32, from: f32, to: f32| {
+        let share = ((value - from) / (to - from)).clamp(0.0, 1.0);
+        share * share * (3.0 - 2.0 * share)
+    };
+    let (across, out) = spray_deg.to_radians().sin_cos();
+    let deeper = (fence_feet(Vec2::new(across, out)) - TUNED_FENCE_FEET)
+        / (FENCE_CENTER_FEET - TUNED_FENCE_FEET);
+    let perfect = if load == LoadState::Perfect {
+        let hard = smooth(exit_speed, PERFECT_BOOST_FALLS_FROM, PERFECT_BOOST_FALLS_TO);
+        1.0 - (1.0 - PERFECT_BOOST_LEAST) * hard
+    } else {
+        1.0
+    };
+    let hit = smooth(exit_speed, FENCE_BOOST_FROM, FENCE_BOOST_FULL);
+    let low = 1.0
+        - smooth(
+            launch_deg,
+            FENCE_BOOST_GONE_FROM_DEG,
+            FENCE_BOOST_GONE_BY_DEG,
+        );
+    exit_speed * (1.0 + FENCE_BOOST * deeper * hit * low * perfect)
+}
+
 // --- The crush (spec 007 research R4) ---
 
 /// Whether an overswing crushes: in the raw ideal band, not forced foul, and its roll `roll`
@@ -755,6 +804,7 @@ pub fn launch(
         speed = (speed * CHASE_SPEED).min(CHASE_SPEED_MAX);
     }
     let angle = (angle + height_tilt_deg(location)).clamp(LAUNCH_MIN_DEG, LAUNCH_MAX_DEG);
+    let speed = speed_for_the_fence(speed, spray, angle, load);
     let (backspin, sidespin) = spin_rpm(angle, spray, rng);
     let sweet_spot = is_sweet_spot(contact, load) && !chase;
     Launch::new(spray, angle, speed, backspin, sidespin, sweet_spot, crush)
@@ -1841,6 +1891,8 @@ mod tests {
         }
     }
 
+    /// Recorded again for spec 014, whose real fence gives hard hits more speed; what must not differ
+    /// is held by `only_the_speed_of_hard_hits_differs_from_v0_7_0`.
     /// Hash of every result at offsets -15 to +15 by 50 seeds for one load. The launch is hashed
     /// field by field, so a new `Launch` field does not change the hash.
     fn pinned_results_hash(load: LoadState) -> u64 {
@@ -1871,32 +1923,116 @@ mod tests {
     fn unloaded_and_full_load_results_are_pinned() {
         assert_eq!(
             pinned_results_hash(LoadState::None),
-            0x4ddb_64c1_6f04_f519,
+            0xba13_aaf7_9273_f1a2,
             "unloaded results changed"
         );
         assert_eq!(
             pinned_results_hash(LoadState::from_held(60, STARTER)),
-            0x3ead_9f9d_bd55_1dcb,
+            0x1b64_d637_748e_8f10,
             "full-load results changed"
         );
         // Spec 008 T001: recorded before any spec 008 rule change (FR-010).
         assert_eq!(
             pinned_results_hash(LoadState::from_held(20, STARTER)),
-            0xac7b_9c1e_01f9_ed3b,
+            0xd413_2c6a_d303_66f8,
             "tap results changed"
         );
         assert_eq!(
             pinned_results_hash(LoadState::from_held(100, STARTER)),
-            0x7c4e_3dc1_5c20_ae83,
+            0xdeb3_45ff_22da_0cf8,
             "overswing results changed"
         );
+    }
+
+    // --- Spec 014 US2: hitting to match the real fence (contracts/field-and-fence.md) ---
+
+    /// Two hashes over 31 steps by 200 seeds for one load: every launch's direction, angle and spin
+    /// and its flags, and the exit speed too of those of 100 ft/s or less.
+    fn kept_launches_hash(load: LoadState) -> (u64, u64) {
+        let (mut shapes, mut soft) = (0xCBF2_9CE4_8422_2325, 0xCBF2_9CE4_8422_2325);
+        for step in WINDOW {
+            for seed in 0..200u64 {
+                let launch = loaded_swing(seed % 10 + 1, step, load, 1_400_000 + seed).launch();
+                let shape = [
+                    launch.spray_deg(),
+                    launch.launch_deg(),
+                    launch.backspin_rpm(),
+                    launch.sidespin_rpm(),
+                ];
+                for value in shape {
+                    fnv1a(&mut shapes, &value.to_bits().to_le_bytes());
+                }
+                let flags = [u8::from(launch.sweet_spot()), u8::from(launch.crush())];
+                fnv1a(&mut shapes, &flags);
+                if launch.exit_speed() <= 100.0 {
+                    fnv1a(&mut soft, &seed.to_le_bytes());
+                    fnv1a(&mut soft, &launch.exit_speed().to_bits().to_le_bytes());
+                }
+            }
+        }
+        (shapes, soft)
+    }
+
+    /// The fence's gain (FR-011): none for a weak hit, never a slower ball from a faster swing, the
+    /// same for both hands, and nothing toward a fence as near as the old one.
+    #[test]
+    fn a_hit_gains_speed_only_as_the_fence_needs() {
+        for load in kinds() {
+            for spray in (-60..=60).map(|deg| deg as f32) {
+                let mut last = 0.0;
+                for speed in (0..=1_850).map(|tenths| tenths as f32 * 0.1) {
+                    let now = speed_for_the_fence(speed, spray, 25.0, load);
+                    let context = format!("{load:?} {spray} deg, {speed} ft/s: {now}");
+                    assert!(now >= speed && now <= speed * 1.15 + 1e-3, "{context}");
+                    assert!(now >= last, "{context}, after {last}");
+                    if speed <= 100.0 {
+                        assert_eq!(now, speed, "{context}");
+                    }
+                    let mirrored = speed_for_the_fence(speed, -spray, 25.0, load);
+                    assert!((now - mirrored).abs() < 1e-3, "{context}");
+                    last = now;
+                }
+            }
+            let gain = |spray| speed_for_the_fence(130.0, spray, 25.0, load) / 130.0;
+            assert!((gain(0.0) - 1.15).abs() < 1e-3, "{load:?} to center");
+            assert!((gain(45.0) - 1.01).abs() < 1e-3, "{load:?} down the line");
+        }
+        // Nothing for a pop-up, and no jump on the way there.
+        let mut last = 1.15;
+        for angle in (0..=800).map(|tenths| tenths as f32 * 0.1) {
+            let gain = speed_for_the_fence(130.0, 0.0, angle, LoadState::None) / 130.0;
+            assert!(
+                (0.0..0.003).contains(&(last - gain + 1e-5)),
+                "{angle}: {gain}"
+            );
+            assert!(angle < 68.0 || gain == 1.0, "{angle}: {gain}");
+            last = gain;
+        }
+        let hard = |load| speed_for_the_fence(168.0, 0.0, 25.0, load) / 168.0;
+        assert!((hard(LoadState::Perfect) - 1.06).abs() < 1e-3);
+        assert!((hard(LoadState::Over) - 1.15).abs() < 1e-3);
+    }
+
+    /// Recorded from v0.7.0's code, in the order of `kinds()` (FR-011, FR-012).
+    const KEPT: [(u64, u64); 4] = [
+        (0xbbc9_7709_71da_a9e3, 0xa61a_a336_0e7c_c0b0),
+        (0x939c_75a6_6487_c403, 0x7f67_be77_17d0_1ad3),
+        (0x49a9_e191_c436_faa1, 0xd433_ae98_b18d_9d0a),
+        (0xbe5d_cebc_5f68_3b6f, 0x37dd_6357_8c08_729a),
+    ];
+
+    #[test]
+    fn only_the_speed_of_hard_hits_differs_from_v0_7_0() {
+        let now = kinds().map(kept_launches_hash);
+        assert_eq!(now, KEPT, "{now:#018x?}");
     }
 
     // --- Spec 007 US1: the load kinds (contracts/load-model.md `Rules the tests enforce`) ---
 
     use super::{
         CRUSH_LAUNCH_MAX_DEG, CRUSH_LAUNCH_MIN_DEG, CRUSH_SPEED_MAX, CRUSH_SPEED_MIN,
-        LOAD_POWER_GAIN, TAP_EXTRA_IDEAL_STEPS, V_TOP, launch, launch_deg, spray_deg,
+        EXIT_SPEED_MAX, LOAD_POWER_GAIN, TAP_EXTRA_IDEAL_STEPS, V_TOP, launch, launch_deg,
+        speed_for_the_fence, spray_deg,
     };
     use crate::game::scoring::calculate_points;
 
@@ -2074,10 +2210,20 @@ mod tests {
         assert!(!crushes.is_empty(), "some well-timed overswings crush");
         for result in &crushes {
             let launch = result.launch();
-            let speed = launch.exit_speed() / loaded_top;
+            // With what the fence needs in its direction on top (spec 014).
+            let [least, most] = [CRUSH_SPEED_MIN, CRUSH_SPEED_MAX].map(|share| {
+                speed_for_the_fence(
+                    share * loaded_top,
+                    launch.spray_deg(),
+                    launch.launch_deg(),
+                    LoadState::Over,
+                )
+                .min(EXIT_SPEED_MAX)
+            });
+            let speed = launch.exit_speed();
             assert!(
-                (CRUSH_SPEED_MIN - 1e-4..=CRUSH_SPEED_MAX + 1e-4).contains(&speed),
-                "speed {speed} of the loaded top"
+                (least - 0.01..=most + 0.01).contains(&speed),
+                "speed {speed} outside {least} to {most}"
             );
             assert!(
                 (CRUSH_LAUNCH_MIN_DEG..=CRUSH_LAUNCH_MAX_DEG).contains(&launch.launch_deg()),
@@ -2425,9 +2571,14 @@ mod tests {
                 .collect()
         });
         for (difficulty, load, was, now) in measured {
+            println!(
+                "{difficulty:?} {load:?}: {:.2} home runs, was {:.2}",
+                now.home_runs, was.home_runs
+            );
             let context = format!("{difficulty:?} {load:?}: {now:?}, was {was:?}");
-            assert!((now.home_runs - was.home_runs).abs() <= 0.002, "{context}");
-            assert!((now.fouls - was.fouls).abs() <= 0.002, "{context}");
+            // Within 1 home run per ten (SC-008).
+            assert!((now.home_runs - was.home_runs).abs() <= 1.0, "{context}");
+            assert!((now.fouls - was.fouls).abs() <= 0.2, "{context}");
             for (now, was) in now.kinds.into_iter().zip(was.kinds) {
                 assert!((now - was).abs() <= 0.002, "{context}");
             }

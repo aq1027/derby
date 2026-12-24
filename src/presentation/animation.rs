@@ -1454,13 +1454,13 @@ mod tests {
     // --- Spec 014 T006: hits on the bigger field (contracts/hit-view.md) ---
 
     use super::{BALL_RADIUS, drawn_hit};
-    use crate::game::ball_flight::{Flight, simulate_flight};
+    use crate::game::ball_flight::{Flight, fence_feet, simulate_flight};
     use crate::game::hitting::Launch;
     use crate::presentation::camera::side_zoom;
     use crate::presentation::plate_view::{
         FOLLOW_EYE, PLATE_VIEW_BALL_RADIUS, REDUCED_MOTION_EYE, test_view::v070_ball_size,
     };
-    use crate::presentation::stadium::{FENCE_HEIGHT, FENCE_RADIUS, ground_height};
+    use crate::presentation::stadium::{FENCE_HEIGHT, FIELD_UNITS_PER_FOOT, ground_height};
 
     /// Hits in every direction, at every height and speed.
     fn flights_everywhere() -> Vec<Flight> {
@@ -1504,11 +1504,15 @@ mod tests {
                 continue;
             }
             assert!(degrees < 45.0 + 1e-3, "a fair ball comes down at {degrees}");
-            let from_home = |point: Vec3| (point - home).with_y(0.0).length();
+            // How far past the drawn fence a point is, in its own direction.
+            let past_the_fence = |point: Vec3| {
+                let from_home = (point - home).xz();
+                from_home.length() - fence_feet(from_home) * FIELD_UNITS_PER_FOOT
+            };
             if flight.crossed_fence {
                 home_runs += 1;
                 let over = drawn_path(&flight)
-                    .find(|&point| from_home(point) >= FENCE_RADIUS - 1e-2)
+                    .find(|&point| past_the_fence(point) >= -1e-2)
                     .expect("a home run reaches the fence");
                 assert!(
                     over.y >= FENCE_HEIGHT,
@@ -1517,10 +1521,7 @@ mod tests {
             } else {
                 fair += 1;
                 for point in drawn_path(&flight) {
-                    assert!(
-                        from_home(point) <= FENCE_RADIUS + 1e-2,
-                        "past the fence: {point}"
-                    );
+                    assert!(past_the_fence(point) <= 1e-2, "past the fence: {point}");
                 }
             }
         }

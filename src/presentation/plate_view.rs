@@ -64,7 +64,7 @@ pub const FOLLOW_EYE: Vec3 = Vec3::new(0.0, 6.0, -8.0);
 /// Shown flight points averaged for the follow's aim, so bounces do not jolt the turn (R5).
 pub const FOLLOW_AIM_LAG_POINTS: usize = 9;
 /// Share of the gap between the view and the aim the follow's turn closes each step (R5).
-pub const FOLLOW_TURN_GAIN: f32 = 0.2;
+pub const FOLLOW_TURN_GAIN: f32 = 0.18;
 /// The most the follow's turn speed may change in one rule step while the ball has room, in
 /// degrees per step (R5).
 pub const FOLLOW_TURN_ACCEL_DEG: f32 = 0.3;
@@ -1491,8 +1491,9 @@ mod tests {
     /// Spec 009 T002 (FR-007): High is exactly the camera of v0.2.0. The pitch shot's value is of
     /// that release's numbers. The hits' was recorded again for spec 010, whose glide shows the
     /// flight slower and gives the return 6 more steps; before the glide went in, the follow still
-    /// gave v0.2.0's value. It was recorded once more for spec 014's bigger field and its tuning. The follow is taken at the ideal contact step, which the bat meets with
-    /// no wait wherever the batter stands.
+    /// gave v0.2.0's value. It was recorded twice more for spec 014: for the bigger field, and for
+    /// the harder hits of the real fence. The follow is taken at the ideal contact step, which the
+    /// bat meets with no wait wherever the batter stands.
     #[test]
     fn the_high_camera_is_exactly_the_recorded_one() {
         struct Recorded(u64);
@@ -1531,7 +1532,7 @@ mod tests {
             pitches.0
         );
         assert_eq!(
-            follows.0, 0x87fb_0fdb_6a03_a3ac,
+            follows.0, 0x0fa4_2759_4253_9353,
             "the follow moved: {:#x}",
             follows.0
         );
