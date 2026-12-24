@@ -6,8 +6,8 @@ use bevy::time::{Fixed, TimeUpdateStrategy};
 
 /// The pitch's geometry belongs to the rules; the presentation reads it from here.
 pub use crate::game::pitch::{
-    CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PITCHING_DISTANCE_FEET,
-    SCENE_UNITS_PER_FOOT,
+    CATCHER_GLOVE_DEPTH, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PITCH_UNITS_PER_FOOT,
+    PITCHING_DISTANCE_FEET,
 };
 use crate::game::{
     CoreGamePlugin, PauseRequested, PitchResolved, RestartRound, ReturnToTitle, StartRound,
@@ -32,7 +32,7 @@ use crate::presentation::{
     pitch_view::PitchViewPlugin,
     plate_view::PLATE_VIEW_BALL_RADIUS,
     prepare::{PreparePlugin, Preparing},
-    stadium::StadiumPlugin,
+    stadium::{FIELD_UNITS_PER_FOOT, StadiumPlugin},
     theme::{FontFace, GameFonts},
     touch::TouchPlugin,
     ui::GameplayUiPlugin,
@@ -359,7 +359,7 @@ impl FlightDisplay {
             nearest.0
         });
         Self {
-            display_offset_feet: (contact_point - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT,
+            display_offset_feet: (contact_point - PITCH_CONTACT_POSITION) / FIELD_UNITS_PER_FOOT,
             landing_index,
             blend_end: landing_index.max(MIN_BLEND_POINTS),
         }
@@ -391,16 +391,19 @@ fn between_points(count: usize, position: f32, point: impl Fn(usize) -> Vec3) ->
     point(index).lerp(point(index + 1), position.max(0.0) - index as f32)
 }
 
-/// Path points a hit's replay shows per rule step as the ball leaves the bat: three times real
-/// speed.
-pub const GLIDE_START_RATE: f32 = 3.0;
+/// Path points a hit's replay shows per rule step as the ball leaves the bat. It was 3.0 on
+/// v0.7.0's field, half the size; at more than this a high ball outruns the camera's limits, and
+/// it still leaves the bat faster on the screen than it did there (spec 014 research R4).
+pub const GLIDE_START_RATE: f32 = 1.7;
+/// Path points per rule step of the quickest setting, which a hit's spin is measured against.
+const GLIDE_TOP_RATE: f32 = 3.0;
 
 /// Path points per rule step the replay eases to, by the Ball flight setting (spec 010 FR-007).
 const fn glide_rate(flight: BallFlight) -> f32 {
     match flight {
         BallFlight::Natural => 1.5,
         BallFlight::Quick => 1.8,
-        BallFlight::Turbo => GLIDE_START_RATE,
+        BallFlight::Turbo => GLIDE_TOP_RATE,
     }
 }
 
@@ -639,12 +642,12 @@ impl HitSpin {
     /// leaves the bat, then rolling the way it moves, so it stops when it does.
     fn turn(&self, path: &[Vec3], from: f32, to: f32) -> Quat {
         let turns = if to < self.ground_index as f32 {
-            self.turns_a_second / FIXED_UPDATE_HZ as f32 * ((to - from) / GLIDE_START_RATE)
+            self.turns_a_second / FIXED_UPDATE_HZ as f32 * ((to - from) / GLIDE_TOP_RATE)
         } else {
             let at = |position| between_points(path.len(), position, |index| path[index]);
             let moved = (at(to) - at(from)).with_y(0.0);
             let around = std::f32::consts::TAU * PLATE_VIEW_BALL_RADIUS;
-            (Vec3::Y.cross(moved) * SCENE_UNITS_PER_FOOT / around)
+            (Vec3::Y.cross(moved) * FIELD_UNITS_PER_FOOT / around)
                 .clamp_length_max(HIT_MAX_TURNS_A_SECOND / FIXED_UPDATE_HZ as f32)
         };
         Quat::from_scaled_axis(turns * std::f32::consts::TAU)
@@ -2142,9 +2145,9 @@ mod tests {
     // --- Spec 004 T019: the contact point, the hit's start, and unhit pitches ---
 
     use super::{
-        BallPresentation, CATCHER_GLOVE_DEPTH, ContactCue, ContactKind, FlightDisplay,
-        FlightReplay, MIN_BLEND_POINTS, PITCH_CONTACT_POSITION, PITCH_WINDOW_START,
-        SCENE_UNITS_PER_FOOT, between_points, meet_contact_step, new_pitch,
+        BallPresentation, CATCHER_GLOVE_DEPTH, ContactCue, ContactKind, FIELD_UNITS_PER_FOOT,
+        FlightDisplay, FlightReplay, MIN_BLEND_POINTS, PITCH_CONTACT_POSITION, PITCH_WINDOW_START,
+        between_points, meet_contact_step, new_pitch,
     };
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::hitting::LoadState;
@@ -2152,7 +2155,7 @@ mod tests {
 
     /// A flight-frame point (feet) in the scene.
     fn scene_point(point_feet: bevy::math::Vec3) -> bevy::math::Vec3 {
-        PITCH_CONTACT_POSITION + (point_feet - CONTACT_ORIGIN_FEET) * SCENE_UNITS_PER_FOOT
+        PITCH_CONTACT_POSITION + (point_feet - CONTACT_ORIGIN_FEET) * FIELD_UNITS_PER_FOOT
     }
 
     /// Runs to the pitch and swings `contact_step` steps after the launch.
@@ -2249,7 +2252,7 @@ mod tests {
                 let context = format!("seed {seed}, contact {contact_step}");
                 assert_eq!(
                     display.display_offset_feet,
-                    (contact - PITCH_CONTACT_POSITION) / SCENE_UNITS_PER_FOOT
+                    (contact - PITCH_CONTACT_POSITION) / FIELD_UNITS_PER_FOOT
                 );
                 assert!(
                     scene_point(display.shown(&path, 0.0)).distance(contact) < 1e-3,
@@ -2280,11 +2283,11 @@ mod tests {
                     );
                 }
 
-                let rate = GLIDE_START_RATE as usize;
+                let rate = super::GLIDE_TOP_RATE as usize;
                 for index in (rate..=path.len() + rate).step_by(rate) {
                     let added = (display.offset_at(index) - display.offset_at(index - rate))
                         .length()
-                        * SCENE_UNITS_PER_FOOT;
+                        * FIELD_UNITS_PER_FOOT;
                     assert!(added <= 0.5, "{context}: the blend adds {added} at {index}");
                 }
                 assert_eq!(display.offset_at(display.blend_end), bevy::math::Vec3::ZERO);
@@ -3168,7 +3171,8 @@ mod tests {
     use crate::game::hitting::Launch;
     use bevy::math::Vec3;
 
-    const REPLAY: usize = GLIDE_START_RATE as usize;
+    /// Path points between the turns below: the quickest any hit is shown.
+    const REPLAY: usize = super::GLIDE_TOP_RATE as usize;
     /// The most any shown ball turns in a rule step, in radians.
     const MOST_A_STEP: f32 = HIT_MAX_TURNS_A_SECOND * std::f32::consts::TAU / 120.0 + 1e-3;
 
@@ -3286,6 +3290,7 @@ mod tests {
     use super::{AFTER_LANDING_STEPS, RESULT_LINGER_STEPS, ReplayPace};
     use crate::game::hitting::HitType;
     use crate::platform::persistence::BallFlight;
+    use crate::presentation::stadium::FIELD_GROWTH;
 
     /// One simulated hit, as the replay sees it.
     struct SampleHit {
@@ -3358,27 +3363,27 @@ mod tests {
     }
 
     #[test]
-    fn every_glide_starts_as_fast_as_before_then_slows_without_a_step() {
+    fn every_glide_starts_as_fast_as_before_then_eases_to_its_rate_without_a_step() {
         let hits = sample_hits();
         for flight in [BallFlight::Natural, BallFlight::Quick] {
             for hit in &hits {
                 let pace = hit.pace(flight);
                 let context = format!("{flight:?} {}", hit.context);
-                // SC-003: a twentieth of a second off the bat.
+                // Spec 010 SC-003: a twentieth of a second off the bat, as far as it is drawn: a
+                // foot was drawn half as long then (spec 014).
                 let covered = between_points(hit.path.len(), pace.position(6), |at| hit.path[at])
-                    .distance(hit.path[0]);
+                    .distance(hit.path[0])
+                    * FIELD_GROWTH;
                 let before = hit.path[18].distance(hit.path[0]);
                 assert!(covered >= 0.9 * before, "{context}: {covered} of {before}");
                 let shown = |step| pace.position(step) - pace.position(step - 1);
                 assert!(shown(1) > 0.97 * GLIDE_START_RATE, "{context}");
                 for step in 2..=pace.end_step() {
-                    let slowed = shown(step - 1) - shown(step);
-                    assert!((-1e-3..=0.06).contains(&slowed), "{context}: {slowed}");
+                    let changed = (shown(step - 1) - shown(step)).abs();
+                    assert!(changed <= 0.06, "{context}: {changed}");
                 }
-                assert!(
-                    shown(pace.end_step()) < 0.95 * GLIDE_START_RATE,
-                    "{context}: it glides"
-                );
+                let settled = shown(pace.end_step());
+                assert!((settled - pace.rate).abs() < 0.1, "{context}: {settled}");
             }
         }
     }
@@ -3403,9 +3408,11 @@ mod tests {
             let round = 10.0 * longer / hits.len() as f32;
             println!("{flight:?}: fence {typical:.2} s, a round {round:.1} s longer");
             let expected = match flight {
-                BallFlight::Natural => 1.65..=1.85,
-                BallFlight::Quick => 1.4..=1.6,
-                BallFlight::Turbo => 0.95..=1.05,
+                // About a fifth of a second longer than spec 010's, for the gentler start (spec 014
+                // research R4).
+                BallFlight::Natural => 1.85..=2.05,
+                BallFlight::Quick => 1.55..=1.75,
+                BallFlight::Turbo => 1.05..=1.15,
             };
             assert!(expected.contains(&typical), "{flight:?}: {typical} s");
             assert!(round <= 15.0, "{flight:?}: {round} s longer");
@@ -3439,11 +3446,13 @@ mod tests {
     }
 
     #[test]
-    fn turbo_shows_v0_3_0s_speed_all_the_way() {
+    fn turbo_eases_to_v0_3_0s_speed() {
         for hit in sample_hits().iter().step_by(7) {
             let pace = hit.pace(BallFlight::Turbo);
-            for step in [0, 1, 2, 7, 100, 301] {
-                assert_eq!(pace.position(step), 3.0 * step as f32, "{}", hit.context);
+            assert_eq!(pace.rate, 3.0, "{}", hit.context);
+            for step in [150, 301] {
+                let shown = pace.position(step) - pace.position(step - 1);
+                assert!((shown - 3.0).abs() < 0.02, "{}: {shown}", hit.context);
             }
         }
     }

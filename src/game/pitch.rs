@@ -2,17 +2,17 @@ use std::ops::RangeInclusive;
 
 use bevy::math::Vec3;
 
-use super::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 use super::pitching::{Difficulty, Location, MatchUp, PitchPlan};
 
-/// One scale for regulation field dimensions and rule-owned flight distances.
-pub const SCENE_UNITS_PER_FOOT: f32 = 50.0 / DEFAULT_FENCE_DISTANCE_FEET;
+/// Scene units a foot of the pitching distance and the mound is drawn as. The field and the hits
+/// have a scale of their own, `presentation::stadium::FIELD_UNITS_PER_FOOT` (spec 014 research R1).
+pub const PITCH_UNITS_PER_FOOT: f32 = 50.0 / 325.0;
 /// Lengthened from the regulation 60.5 feet so the pitch stays readable in the wider camera view.
 pub const PITCHING_DISTANCE_FEET: f32 = 75.0;
 pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
     0.0,
     2.0,
-    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * SCENE_UNITS_PER_FOOT,
+    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * PITCH_UNITS_PER_FOOT,
 );
 /// The middle of the strike zone, at the plate.
 pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
@@ -582,7 +582,7 @@ mod tests {
 
     // --- Spec 011 T015: a left-handed pitcher's pitch is the mirror (SC-003, FR-014) ---
 
-    use super::SCENE_UNITS_PER_FOOT;
+    use super::PITCH_UNITS_PER_FOOT;
     use crate::game::hitting::HitRng;
     use crate::game::pitching::{PitcherRead, choose, mirror_point, pitch_rng};
 
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn a_left_handed_pitchers_pitch_is_the_mirror_of_a_right_handers() {
-        let inch = SCENE_UNITS_PER_FOOT / 12.0;
+        let inch = PITCH_UNITS_PER_FOOT / 12.0;
         let mut steps = 0;
         for (difficulty, plan) in every_plan() {
             for batter in [Hand::Right, Hand::Left] {

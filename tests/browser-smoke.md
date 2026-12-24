@@ -1629,3 +1629,37 @@ No real phone was used.
       stopped. No console errors.
 - Not checked, known before release: the frame rate on a real phone (T031), and the iPhone freeze from spec 010 (T013 and T020), which
   only the published site can settle.
+
+## Spec 014 starting point (T001) - v0.7.0, run by Claude
+
+Recorded 2026-12-23 on `014-field-scale` at `29d2908`, before any code of spec 014. That build is kept outside the repository.
+
+- [x] Format, lints, the wasm check, and `cargo test`: 725 and 25 passed, 2 ignored. `.wasm` 9,478,250 bytes, sounds 122,066.
+- [x] Playwright with WebKit, in two halves at the same time: 96 passed, 33 skipped. The tablet's red two-piece bat took over 20 s, twice,
+      while the PC was compiling; alone it took 9.2 s and passed. Two desktop smoothness tests passed on their second try.
+
+## Spec 014 User Story 1, the bigger field (T012) - passed, run by Claude; phones and tablets emulated
+
+Recorded 2026-12-23 on `014-field-scale` at `29d2908` plus the uncommitted changes of T002 to T011.
+
+- [x] Format, lints, the wasm check, and `cargo test`: 736 and 25 passed, 2 ignored. Every recorded pitch, hit, flight and round of
+      v0.7.0 unedited (SC-002). `src/game` differs from `main` only by the scale's name (T002) and tests (T003).
+- [x] The follow over at least 16,700 hits, three camera heights and two window shapes: the ball in the frame at every step, and spec 005's
+      limits on each step kept.
+- [x] Playwright with WebKit, in two halves at the same time: 97 passed, 33 skipped, no retries.
+- [x] `.wasm` 9,480,493 bytes, 2,243 more than v0.7.0. The sounds are the same.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720), a round's first four swings: 60.0 frames a second, a median of
+      16.7 ms and no frame over 20 ms, in three runs of this build and two of v0.7.0. A third run of v0.7.0 failed to load.
+- [x] Looked at: waiting, grounders, line drives, fly balls, home runs and misses in both views at 1280x720; the other three themes; an
+      **emulated** iPhone 15 landscape and a 1194x834 window; reduced motion in both views, one of them with a left-handed batter. No
+      flicker seen in still pictures, no edge of the world that v0.7.0 did not have. The reduced-motion ball was a speck and is fixed.
+- Not looked at: a foul, and a home run that only just clears the fence (both are covered by the sweep in `cargo test`). No real phone.
+
+### T013, the owner's playtest (2026-12-23): "looks good, but I do see two problems"
+
+Asked, after a round in each view next to v0.7.0, whether the bigger field looks and plays right (SC-001), with the three `The bigger
+field` steps listed. No browser, viewport or input was named. The build given was the one checked above, on the PC. Phone and tablet:
+emulated, checked by Claude only, above.
+
+- The foul lines ran through the batter's boxes to the plate, as in v0.7.0. Fixed: they start at the boxes' front chalk, with a test.
+- The mound is too close to home. Known, and told before the playtest: User Story 4 moves it (T027 to T033).

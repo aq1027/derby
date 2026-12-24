@@ -1,29 +1,46 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::math::Vec3Swizzles;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-use crate::app::{PITCH_CONTACT_POSITION, SCENE_UNITS_PER_FOOT};
+use crate::app::{PITCH_CONTACT_POSITION, PITCH_UNITS_PER_FOOT};
 use crate::game::ball_flight::DEFAULT_FENCE_DISTANCE_FEET;
 
-pub const FENCE_RADIUS: f32 = DEFAULT_FENCE_DISTANCE_FEET * SCENE_UNITS_PER_FOOT;
-const FENCE_HEIGHT: f32 = 8.0 * SCENE_UNITS_PER_FOOT;
+/// Scene units a foot of the field and of a hit is drawn as: the players' own scale, at which 1.9
+/// units are 6 ft (spec 014 research R1). Drawing only: the rules work in feet.
+#[allow(clippy::approx_constant, reason = "a measured scale, not 1/pi")]
+pub const FIELD_UNITS_PER_FOOT: f32 = 0.318;
+
+/// How many times bigger the field is drawn than in v0.7.0, whose sizes on the screen the hits and
+/// the views keep (spec 014 research R4, R5).
+pub const FIELD_GROWTH: f32 = FIELD_UNITS_PER_FOOT / (50.0 / 325.0);
+
+pub const FENCE_RADIUS: f32 = feet(DEFAULT_FENCE_DISTANCE_FEET);
+pub const FENCE_HEIGHT: f32 = feet(8.0);
+const FOUL_POLE_HEIGHT: f32 = feet(39.0);
 const ARC_SEGMENTS: usize = 64;
-const BASE_PATH: f32 = 90.0 * SCENE_UNITS_PER_FOOT;
+const BASE_PATH: f32 = feet(90.0);
 const BASE_CORNER: f32 = BASE_PATH * std::f32::consts::FRAC_1_SQRT_2;
 const HOME: Vec3 = Vec3::new(0.0, 0.0, PITCH_CONTACT_POSITION.z);
+/// How far out the grass is drawn between the foul lines: past where the rules end every flight.
+const GROUND_RADIUS: f32 = feet(620.0);
+/// A length on the field, in scene units.
+const fn feet(length: f32) -> f32 {
+    length * FIELD_UNITS_PER_FOOT
+}
 /// Height of the mound's flat top above the field, where the pitcher and the rubber stand.
 pub const MOUND_TOP_HEIGHT: f32 = 0.26;
 /// The mound's half-widths: across the pitch line (X) and along it (Z). An oval, a little
 /// longer toward home than it is wide.
-pub const MOUND_RADII: Vec2 = Vec2::new(9.0 * SCENE_UNITS_PER_FOOT, 10.0 * SCENE_UNITS_PER_FOOT);
+pub const MOUND_RADII: Vec2 = Vec2::new(9.0 * PITCH_UNITS_PER_FOOT, 10.0 * PITCH_UNITS_PER_FOOT);
 /// Share of the mound's radius that is its flat top; beyond it the slope eases down to meet the
 /// field with no lip.
 const MOUND_PLATEAU_SHARE: f32 = 0.30;
 const _: () = assert!(MOUND_RADII.y > MOUND_RADII.x, "an oval, longer toward home");
 /// The rubber sits this far behind the mound's center, as on a regulation mound.
-const RUBBER_BEHIND_CENTER: f32 = 1.5 * SCENE_UNITS_PER_FOOT;
+const RUBBER_BEHIND_CENTER: f32 = 1.5 * PITCH_UNITS_PER_FOOT;
 /// Rings and segments of the mound's mesh.
 const MOUND_RINGS: u32 = 24;
 const MOUND_SEGMENTS: u32 = 64;
@@ -55,18 +72,22 @@ pub const CHALK_HEIGHT: f32 = 0.024;
 pub const HOME_PLATE_HEIGHT: f32 = 0.03;
 /// Radius of the dirt circle around home plate, clear of the boxes' far corners, 2.07 from home
 /// (spec 009 research R3).
-const HOME_DIRT_RADIUS: f32 = 2.2;
+const HOME_DIRT_RADIUS: f32 = feet(13.0);
 /// Width of the foul lines' chalk.
 const FOUL_LINE_WIDTH: f32 = 0.09;
 /// Width of the batter's boxes' chalk outline.
 const BOX_LINE_WIDTH: f32 = 0.07;
+/// How far from home the foul lines start: on the front chalk of the batter's boxes, where they
+/// come out of them. As on a real field, they are not drawn through the boxes.
+const FOUL_LINE_START: f32 = (BATTERS_BOX_SIZE.y - BOX_LINE_WIDTH) * 0.5 * std::f32::consts::SQRT_2;
 const BASES: [Vec3; 3] = [
     Vec3::new(-BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
     Vec3::new(0.0, 0.0, HOME.z + 2.0 * BASE_CORNER),
     Vec3::new(BASE_CORNER, 0.0, HOME.z + BASE_CORNER),
 ];
 
-const BASE_SIZE: f32 = 0.6;
+/// 18 in, a real base's width since 2023.
+const BASE_SIZE: f32 = 0.48;
 /// The bases' height; they sit on the infield dirt.
 const BASE_HEIGHT: f32 = 0.12;
 
@@ -113,6 +134,13 @@ fn spawn_stadium_lights(mut commands: Commands) {
     ));
 }
 
+/// The grass's edge round home: far out between the foul lines, and close behind the plate.
+fn ground_outline() -> Vec<Vec3> {
+    let mut outline = arc_points(HOME, GROUND_RADIUS, -0.86, 0.86);
+    outline.extend(arc_points(HOME, feet(32.5), FRAC_PI_2, 3.0 * FRAC_PI_2));
+    outline
+}
+
 pub fn spawn_stadium(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -125,20 +153,18 @@ pub fn spawn_stadium(
     let fence = materials.add(Color::srgb(0.08, 0.23, 0.21));
     let yellow = materials.add(Color::srgb(0.95, 0.74, 0.12));
 
-    let mut perimeter = arc_points(HOME, FENCE_RADIUS + 4.0, -0.86, 0.86);
-    perimeter.extend(arc_points(HOME, 5.0, FRAC_PI_2, 3.0 * FRAC_PI_2));
     commands.spawn((
         StadiumPart::Field,
-        Mesh3d(meshes.add(fan_mesh(HOME, &perimeter))),
+        Mesh3d(meshes.add(fan_mesh(HOME, &ground_outline()))),
         MeshMaterial3d(grass.clone()),
         Transform::default(),
     ));
 
     for band in 0..5 {
-        let inner = band as f32 * 10.0;
+        let inner = band as f32 * feet(65.0);
         commands.spawn((
             StadiumPart::Field,
-            Mesh3d(meshes.add(ring_mesh(inner, inner + 5.0, -FRAC_PI_4, FRAC_PI_4))),
+            Mesh3d(meshes.add(ring_mesh(inner, inner + feet(32.5), -FRAC_PI_4, FRAC_PI_4))),
             MeshMaterial3d(mowed_grass.clone()),
             Transform::from_xyz(0.0, MOWED_GRASS_HEIGHT, 0.0),
         ));
@@ -147,8 +173,8 @@ pub fn spawn_stadium(
     // The dirt arc keeps its regulation center even though the gameplay mound sits farther back.
     let mut infield_arc = vec![HOME];
     infield_arc.extend(arc_points(
-        HOME + Vec3::Z * 60.5 * SCENE_UNITS_PER_FOOT,
-        14.5,
+        HOME + Vec3::Z * feet(60.5),
+        feet(94.25),
         -1.26,
         1.26,
     ));
@@ -159,7 +185,7 @@ pub fn spawn_stadium(
         Transform::from_xyz(0.0, INFIELD_DIRT_HEIGHT, 0.0),
     ));
     let infield_center = HOME + Vec3::Z * BASE_CORNER;
-    let inset = BASE_CORNER - 1.1;
+    let inset = BASE_CORNER - feet(7.15);
     let diamond = [
         infield_center - Vec3::Z * inset,
         infield_center - Vec3::X * inset,
@@ -176,7 +202,7 @@ pub fn spawn_stadium(
     commands.spawn((
         StadiumPart::Field,
         Mesh3d(meshes.add(ring_mesh(
-            FENCE_RADIUS - 2.3,
+            FENCE_RADIUS - feet(14.95),
             FENCE_RADIUS,
             -FRAC_PI_4,
             FRAC_PI_4,
@@ -226,7 +252,8 @@ pub fn spawn_stadium(
         ));
     }
 
-    let chalk_mesh = meshes.add(strip_mesh(Vec2::new(FOUL_LINE_WIDTH, FENCE_RADIUS) * 0.5));
+    let line_length = FENCE_RADIUS - FOUL_LINE_START;
+    let chalk_mesh = meshes.add(strip_mesh(Vec2::new(FOUL_LINE_WIDTH, line_length) * 0.5));
     for angle in [-FRAC_PI_4, FRAC_PI_4] {
         let direction = Vec3::new(angle.sin(), 0.0, angle.cos());
         commands.spawn((
@@ -234,15 +261,17 @@ pub fn spawn_stadium(
             Mesh3d(chalk_mesh.clone()),
             MeshMaterial3d(white.clone()),
             Transform::from_translation(
-                HOME + direction * FENCE_RADIUS * 0.5 + Vec3::Y * CHALK_HEIGHT,
+                HOME + direction * (FOUL_LINE_START + line_length * 0.5) + Vec3::Y * CHALK_HEIGHT,
             )
             .with_rotation(Quat::from_rotation_y(angle)),
         ));
         commands.spawn((
             StadiumPart::Fence,
-            Mesh3d(meshes.add(Cylinder::new(0.09, 6.0))),
+            Mesh3d(meshes.add(Cylinder::new(0.09, FOUL_POLE_HEIGHT))),
             MeshMaterial3d(yellow.clone()),
-            Transform::from_translation(HOME + direction * FENCE_RADIUS + Vec3::Y * 3.0),
+            Transform::from_translation(
+                HOME + direction * FENCE_RADIUS + Vec3::Y * FOUL_POLE_HEIGHT * 0.5,
+            ),
         ));
     }
     // Each batter's box is a chalk outline of four flat strips on the dirt around home.
@@ -297,6 +326,12 @@ pub fn mound_height(offset: Vec2) -> f32 {
     let reach = (offset / MOUND_RADII).length();
     let slope = ((reach - MOUND_PLATEAU_SHARE) / (1.0 - MOUND_PLATEAU_SHARE)).clamp(0.0, 1.0);
     MOUND_TOP_HEIGHT * (1.0 - slope * slope * (3.0 - 2.0 * slope))
+}
+
+/// The highest the ground is within `reach` of `point`: the mound's surface, or 0 off it.
+pub fn ground_height(point: Vec3, reach: f32) -> f32 {
+    let from_center = (point - mound_center()).xz();
+    mound_height(from_center - from_center.clamp_length_max(reach))
 }
 
 /// The mound's upward surface normal `offset` from its center.
@@ -445,14 +480,68 @@ mod tests {
     fn diamond_uses_regulation_distances_and_the_mound_sits_inside_it() {
         let diamond = [HOME, BASES[0], BASES[1], BASES[2], HOME];
         for pair in diamond.windows(2) {
-            assert!((pair[0].distance(pair[1]) / SCENE_UNITS_PER_FOOT - 90.0).abs() < 0.001);
+            assert!((pair[0].distance(pair[1]) / FIELD_UNITS_PER_FOOT - 90.0).abs() < 0.001);
         }
         let release = Vec3::new(0.0, 0.0, crate::app::PITCH_RELEASE_POSITION.z);
-        let pitching_distance = HOME.distance(release) / SCENE_UNITS_PER_FOOT;
+        let pitching_distance = HOME.distance(release) / PITCH_UNITS_PER_FOOT;
         assert!((pitching_distance - crate::app::PITCHING_DISTANCE_FEET).abs() < 0.001);
         assert!(pitching_distance >= 60.5);
         let mound = mound_center();
         assert!(mound.z > HOME.z && mound.z + MOUND_RADII.y < BASES[1].z);
+    }
+
+    #[test]
+    fn the_field_is_drawn_at_the_players_scale() {
+        // Spec 014: 1.9 units are a 6 ft player (research R1).
+        let picked = 318.0 / 1_000.0;
+        assert_eq!(FIELD_UNITS_PER_FOOT, picked);
+        let feet = |units: f32| units / picked;
+        let square = [HOME, BASES[0], BASES[1], BASES[2]];
+        for corner in 0..4 {
+            let to = |next: usize| square[(corner + next) % 4] - square[corner];
+            assert!((feet(to(1).length()) - 90.0).abs() < 0.01);
+            assert!(to(1).dot(to(3)).abs() < 1e-3, "square at corner {corner}");
+        }
+        assert!((BASE_SIZE - 0.48).abs() < 1e-6);
+        assert!((feet(HOME_DIRT_RADIUS) - 13.0).abs() < 0.01);
+        assert!((feet(FENCE_RADIUS) - 325.0).abs() < 0.01);
+        assert!((feet(FENCE_HEIGHT) - 8.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_ground_reaches_past_every_flight_in_fair_territory() {
+        let ground = fan_mesh(HOME, &ground_outline());
+        let corners = ground
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        for degrees in -45..=45 {
+            let angle = (degrees as f32).to_radians();
+            let point =
+                Vec2::new(angle.sin(), angle.cos()) * 600.0 * FIELD_UNITS_PER_FOOT + HOME.xz();
+            let covered = corners.as_chunks::<3>().0.iter().any(|triangle| {
+                let [a, b, c] = triangle.map(|corner| Vec3::from(corner).xz());
+                let sides =
+                    [(a, b), (b, c), (c, a)].map(|(from, to)| (to - from).perp_dot(point - from));
+                sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)
+            });
+            assert!(covered, "no ground 600 ft out at {degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn what_stands_at_the_plate_and_the_mound_is_where_it_was_in_v0_7_0() {
+        let old = 50.0 / 325.0;
+        assert_eq!(HOME, Vec3::new(0.0, 0.0, -0.2));
+        assert_eq!(MOUND_RADII, Vec2::new(9.0 * old, 10.0 * old));
+        assert!((pitcher_rubber_z() - 12.418462).abs() < 1e-4);
+        assert!((mound_center().z - (pitcher_rubber_z() - 1.5 * old)).abs() < 1e-4);
+        assert_eq!(
+            BATTERS_BOX_CENTER,
+            Vec3::new(1.085, 0.0, PITCH_CONTACT_POSITION.z)
+        );
+        assert_eq!(BATTERS_BOX_SIZE, Vec2::new(1.27, 1.91));
     }
 
     #[test]
@@ -483,7 +572,7 @@ mod tests {
     fn fence_follows_the_scoring_radius_between_both_foul_lines() {
         let points = arc_points(HOME, FENCE_RADIUS, -FRAC_PI_4, FRAC_PI_4);
         for point in &points {
-            assert!((point.distance(HOME) / SCENE_UNITS_PER_FOOT - 325.0).abs() < 0.001);
+            assert!((point.distance(HOME) / FIELD_UNITS_PER_FOOT - 325.0).abs() < 0.001);
         }
         for point in [points[0], points[ARC_SEGMENTS]] {
             assert!((point.x.abs() - (point.z - HOME.z)).abs() < 0.001);
@@ -597,7 +686,7 @@ mod tests {
         let dirt = HOME_DIRT_RADIUS * (std::f32::consts::PI / ARC_SEGMENTS as f32).cos();
         let mut boxes = [None::<Rect>; 2];
         for (part, mesh, pose) in parts.iter(world) {
-            // The foul lines, the only turned chalk, run on out to the fence.
+            // Not the foul lines, the only turned chalk: they run on out to the fence.
             if !matches!(part, StadiumPart::Chalk) || pose.rotation != Quat::IDENTITY {
                 continue;
             }
@@ -620,6 +709,48 @@ mod tests {
             assert!(near(chalk.min.x, 0.45), "box {side}: inside line");
             assert!(near(chalk.center().y, HOME.z), "box {side}: {chalk:?}");
         }
+    }
+
+    /// Spec 014 US1 playtest: as on a real field, the foul lines start at the boxes' outside edge
+    /// and are not drawn through them. They meet the box's chalk with no gap.
+    #[test]
+    fn the_foul_lines_start_at_the_batters_boxes_and_reach_the_fence() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(Startup, spawn_stadium);
+        app.update();
+
+        let world = app.world_mut();
+        let mut parts = world.query::<(&StadiumPart, &Mesh3d, &Transform)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let half = BATTERS_BOX_SIZE * 0.5;
+        let mut lines = 0;
+        for (part, mesh, pose) in parts.iter(world) {
+            if !matches!(part, StadiumPart::Chalk) || pose.rotation == Quat::IDENTITY {
+                continue;
+            }
+            lines += 1;
+            let vertices = meshes.get(&mesh.0).unwrap();
+            let vertices = vertices.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let mut corners: Vec<Vec3> = vertices
+                .as_float3()
+                .unwrap()
+                .iter()
+                .map(|&vertex| pose.transform_point(vertex.into()) - HOME)
+                .collect();
+            corners.sort_by(|a, b| a.xz().length().total_cmp(&b.xz().length()));
+            let near = corners[0].z.min(corners[1].z);
+            assert!(near >= half.y - BOX_LINE_WIDTH, "{near} is inside the box");
+            for corner in &corners[..2] {
+                assert!(corner.z <= half.y, "a gap at {corner}");
+                let across = corner.x.abs() - BATTERS_BOX_CENTER.x;
+                assert!(across.abs() < half.x, "{corner} misses the box's front");
+            }
+            let far = corners[corners.len() - 1].xz().length();
+            assert!((far - FENCE_RADIUS).abs() < 0.01, "ends at {far}");
+        }
+        assert_eq!(lines, 2);
     }
 
     #[test]

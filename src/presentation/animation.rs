@@ -3,8 +3,8 @@ use bevy::prelude::*;
 
 use crate::app::{
     BallPresentation, CATCHER_GLOVE_DEPTH, FigureCues, FlightReplay, GameAssets, GameRulesSet,
-    Initialization, Outcome, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION, PresentationSnapshot,
-    RuleClock, SCENE_UNITS_PER_FOOT, SwingLogEntry,
+    HitFlightCue, Initialization, Outcome, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION,
+    PresentationSnapshot, RuleClock, SwingLogEntry,
 };
 use crate::game::ball_flight::CONTACT_ORIGIN_FEET;
 use crate::game::hitting::HitType;
@@ -13,10 +13,13 @@ use crate::game::{SwingRequested, state::RoundState};
 use crate::platform::persistence::{
     BatMaterial, CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
+use crate::presentation::camera::{SIDE_VIEW_SHARE, side_zoom};
 use crate::presentation::figures::{FigurePoseSet, FigurePoses};
 use crate::presentation::plate_view::{
-    PLATE_VIEW_BALL_EXIT_DEPTH, PLATE_VIEW_BALL_RADIUS, pitch_eye, pitch_look_at,
+    FOLLOW_EYE, PLATE_VIEW_BALL_EXIT_DEPTH, PLATE_VIEW_BALL_RADIUS, PlateShot, PlateViewInputs,
+    REDUCED_MOTION_EYE, REDUCED_MOTION_EYE_V070, pitch_eye, pitch_look_at,
 };
+use crate::presentation::stadium::{FIELD_GROWTH, FIELD_UNITS_PER_FOOT, ground_height};
 use crate::presentation::theme::{ActiveTheme, TimingKind};
 
 /// Height of the ball's shadow: just above home plate, the highest flat marking on the ground.
@@ -488,6 +491,8 @@ pub(crate) fn update_landing_marker(
     initialization: Res<Initialization>,
     replay: Option<Res<FlightReplay>>,
     theme: Option<Res<ActiveTheme>>,
+    settings: Option<Res<PlayerSettings>>,
+    preference: Option<Res<SystemMotionPreference>>,
     mut latch: ResMut<LandingMarkerLatch>,
     mut marker_query: Query<(&mut Visibility, &mut Transform), With<LandingMarker>>,
     mut shape_query: Query<
@@ -521,7 +526,21 @@ pub(crate) fn update_landing_marker(
     let Some(landing) = entry.landing else {
         return;
     };
+    let view = settings
+        .as_ref()
+        .map_or(CameraView::default(), |settings| settings.camera_view);
     transform.translation = landing_marker_position(landing);
+    transform.scale = Vec3::splat(match view {
+        CameraView::Side => side_zoom(transform.translation),
+        CameraView::Plate => {
+            let still = settings.is_some_and(|settings| {
+                settings.effective_reduced_motion(
+                    preference.is_some_and(|preference| preference.prefers_reduced_motion),
+                )
+            });
+            plate_view_far_size(transform.translation, still)
+        }
+    });
     // The same theme timing role as the callout and flash; a ball ruled foul takes the foul role.
     let kind = if entry.outcome == Outcome::Foul {
         TimingKind::Foul
@@ -548,10 +567,58 @@ pub(crate) fn update_landing_marker(
     }
 }
 
-/// Scene position of the marker: under the landing point, just above the grass.
+/// Scene position of the marker: under the landing point, just above the grass or the mound.
 pub fn landing_marker_position(landing: Vec3) -> Vec3 {
-    let point = flight_scene_position(landing - CONTACT_ORIGIN_FEET);
-    Vec3::new(point.x, LANDING_MARKER_HEIGHT, point.z)
+    landing_marker_under(flight_scene_position(landing - CONTACT_ORIGIN_FEET))
+}
+
+/// The marker's place under a ball at `point` in the scene.
+pub fn landing_marker_under(point: Vec3) -> Vec3 {
+    // As wide as the marker is drawn by the mound, in either view.
+    let reach = LANDING_MARKER_OUTER_RADIUS * 1.5;
+    Vec3::new(
+        point.x,
+        LANDING_MARKER_HEIGHT + ground_height(point, reach),
+        point.z,
+    )
+}
+
+/// How much bigger the plate view draws a ball in play at `point`, its shadow and its landing mark:
+/// by as much as the bigger field moved the point from the follow's eye, so it looks as big as it
+/// did at the same distance in feet in v0.7.0, and never smaller than at the bat (spec 014 research
+/// R4). `still` is the reduced-motion shot, whose eye is further back than it was.
+fn plate_view_far_size(point: Vec3, still: bool) -> f32 {
+    let was = PITCH_CONTACT_POSITION + (point - PITCH_CONTACT_POSITION) / FIELD_GROWTH;
+    let (eye, eye_was) = if still {
+        (REDUCED_MOTION_EYE, REDUCED_MOTION_EYE_V070)
+    } else {
+        (FOLLOW_EYE, FOLLOW_EYE)
+    };
+    (point.distance(eye) / was.distance(eye_was)).max(1.0)
+}
+
+/// A hit ball as it is drawn: the ball's center, its shadow's, and the scale of both.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawnHit {
+    pub ball: Vec3,
+    pub shadow: Vec3,
+    pub scale: f32,
+}
+
+/// How a ball in play at `point` is drawn in `view`: as big on the screen as in v0.7.0, and never
+/// lower than on the grass or the mound. `still` is the plate view's reduced-motion shot.
+pub fn drawn_hit(view: CameraView, point: Vec3, still: bool) -> DrawnHit {
+    let scale = match view {
+        CameraView::Side => side_zoom(point),
+        CameraView::Plate => ball_scale(view) * plate_view_far_size(point, still),
+    };
+    let radius = BALL_RADIUS * scale;
+    let ground = ground_height(point, radius);
+    DrawnHit {
+        ball: point.with_y(point.y.max(ground + radius)),
+        shadow: point.with_y(ground + SHADOW_HEIGHT),
+        scale,
+    }
 }
 
 /// Every result but a miss makes contact and flashes at the plate.
@@ -562,9 +629,12 @@ pub fn shows_contact_flash(outcome: Outcome) -> bool {
 /// A drawn part's position and whether it is shown.
 type DrawnPart = (&'static mut Transform, &'static mut Visibility);
 
+#[allow(clippy::too_many_arguments)]
 fn animate_ball_visual(
     ball: Res<BallPresentation>,
     settings: Option<Res<PlayerSettings>>,
+    preference: Option<Res<SystemMotionPreference>>,
+    hit: Option<Res<HitFlightCue>>,
     clock: Option<Res<RuleClock>>,
     cues: Option<Res<FigureCues>>,
     figures: Option<Res<FigurePoses>>,
@@ -574,10 +644,14 @@ fn animate_ball_visual(
     let Ok((mut ball_transform, mut ball_visibility)) = ball_query.single_mut() else {
         return;
     };
+    let reduced_motion = settings.as_ref().is_some_and(|settings| {
+        settings.effective_reduced_motion(
+            preference.is_some_and(|preference| preference.prefers_reduced_motion),
+        )
+    });
     let view = settings.map_or(CameraView::default(), |settings| settings.camera_view);
-    let scale = Vec3::splat(ball_scale(view));
-    ball_transform.scale = scale;
     let cues = cues.map_or(FigureCues::default(), |cues| *cues);
+    let step = clock.as_ref().map_or(0, |clock| clock.step());
     let since_release = clock
         .zip(cues.release_step)
         .and_then(|(clock, release)| clock.step().checked_sub(release));
@@ -596,12 +670,31 @@ fn animate_ball_visual(
         }
         return;
     };
-    ball_transform.translation = ball_position;
+    // The shot the camera takes this step, so the ball is sized for it.
+    let still = PlateViewInputs {
+        step,
+        meet_step: cues.contact.map(|contact| contact.meet_step),
+        hit: hit.as_deref(),
+        reduced_motion,
+        ..default()
+    }
+    .shot()
+        == PlateShot::ReducedStill;
+    let hit = match *ball {
+        BallPresentation::Flight { .. } => drawn_hit(view, ball_position, still),
+        _ => DrawnHit {
+            ball: ball_position,
+            shadow: ball_position.with_y(SHADOW_HEIGHT),
+            scale: ball_scale(view),
+        },
+    };
+    ball_transform.translation = hit.ball;
+    ball_transform.scale = Vec3::splat(hit.scale);
 
     if let Ok((mut shadow_transform, mut shadow_visibility)) = shadow_query.single_mut() {
         shadow_visibility.set_if_neq(Visibility::Inherited);
-        shadow_transform.translation = Vec3::new(ball_position.x, SHADOW_HEIGHT, ball_position.z);
-        shadow_transform.scale = scale;
+        shadow_transform.translation = hit.shadow;
+        shadow_transform.scale = Vec3::splat(hit.scale);
     }
 }
 
@@ -633,10 +726,11 @@ pub fn drawn_ball_position(
     }
 }
 
-/// The ball's (and its shadow's) scale for the chosen view: the plate view's ball is smaller.
+/// The ball's (and its shadow's) scale for the chosen view, until it is hit: the plate view's ball is
+/// smaller, and the side view's as big on the screen as before that view showed more (spec 014).
 pub fn ball_scale(view: CameraView) -> f32 {
     match view {
-        CameraView::Side => 1.0,
+        CameraView::Side => SIDE_VIEW_SHARE,
         CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
     }
 }
@@ -663,7 +757,7 @@ pub fn ball_scene_position(ball: BallPresentation) -> Vec3 {
 }
 
 pub fn flight_scene_position(offset_feet: Vec3) -> Vec3 {
-    PITCH_CONTACT_POSITION + offset_feet * SCENE_UNITS_PER_FOOT
+    PITCH_CONTACT_POSITION + offset_feet * FIELD_UNITS_PER_FOOT
 }
 
 pub(crate) fn emit_sound_cues(
@@ -1354,7 +1448,169 @@ mod tests {
     fn fence_distance_flight_reaches_the_stadium_fence() {
         let at_fence = flight_scene_position(Vec3::new(0.0, 0.0, 325.0));
         let plate_to_fence = at_fence.z - PITCH_CONTACT_POSITION.z;
-        assert!((plate_to_fence - 50.0).abs() < 0.01);
+        assert!((plate_to_fence - 325.0 * 318.0 / 1_000.0).abs() < 0.01);
+    }
+
+    // --- Spec 014 T006: hits on the bigger field (contracts/hit-view.md) ---
+
+    use super::{BALL_RADIUS, drawn_hit};
+    use crate::game::ball_flight::{Flight, simulate_flight};
+    use crate::game::hitting::Launch;
+    use crate::presentation::camera::side_zoom;
+    use crate::presentation::plate_view::{
+        FOLLOW_EYE, PLATE_VIEW_BALL_RADIUS, REDUCED_MOTION_EYE, test_view::v070_ball_size,
+    };
+    use crate::presentation::stadium::{FENCE_HEIGHT, FENCE_RADIUS, ground_height};
+
+    /// Hits in every direction, at every height and speed.
+    fn flights_everywhere() -> Vec<Flight> {
+        let mut flights = Vec::new();
+        for spray in (-70..=70).step_by(5) {
+            for launch_deg in (-10..=80).step_by(6) {
+                for speed in (40..=168).step_by(16) {
+                    let launch = Launch::new(
+                        spray as f32,
+                        launch_deg as f32,
+                        speed as f32,
+                        1_500.0,
+                        0.0,
+                        false,
+                        false,
+                    );
+                    flights.extend(simulate_flight(&launch));
+                }
+            }
+        }
+        flights
+    }
+
+    fn drawn_path(flight: &Flight) -> impl Iterator<Item = Vec3> + '_ {
+        flight
+            .path
+            .iter()
+            .map(|point| flight_scene_position(point - CONTACT_ORIGIN_FEET))
+    }
+
+    #[test]
+    fn every_hit_is_drawn_on_the_side_of_the_fence_and_the_line_its_result_says() {
+        let home = Vec3::new(0.0, 0.0, PITCH_CONTACT_POSITION.z);
+        let (mut home_runs, mut fair, mut foul) = (0, 0, 0);
+        for flight in flights_everywhere() {
+            let landing = landing_marker_position(flight.landing) - home;
+            let degrees = landing.x.atan2(landing.z).to_degrees().abs();
+            if !flight.fair {
+                foul += 1;
+                assert!(degrees > 45.0 - 1e-3, "a foul comes down at {degrees}");
+                continue;
+            }
+            assert!(degrees < 45.0 + 1e-3, "a fair ball comes down at {degrees}");
+            let from_home = |point: Vec3| (point - home).with_y(0.0).length();
+            if flight.crossed_fence {
+                home_runs += 1;
+                let over = drawn_path(&flight)
+                    .find(|&point| from_home(point) >= FENCE_RADIUS - 1e-2)
+                    .expect("a home run reaches the fence");
+                assert!(
+                    over.y >= FENCE_HEIGHT,
+                    "a home run through the fence at {over}"
+                );
+            } else {
+                fair += 1;
+                for point in drawn_path(&flight) {
+                    assert!(
+                        from_home(point) <= FENCE_RADIUS + 1e-2,
+                        "past the fence: {point}"
+                    );
+                }
+            }
+        }
+        assert!(
+            home_runs > 50 && fair > 500 && foul > 500,
+            "{home_runs} {fair} {foul}"
+        );
+    }
+
+    #[test]
+    fn a_hit_looks_as_big_as_it_did_at_the_same_feet_in_v0_7_0() {
+        for view in [CameraView::Side, CameraView::Plate] {
+            let at_the_bat = match view {
+                CameraView::Side => 1.35,
+                CameraView::Plate => PLATE_VIEW_BALL_RADIUS / BALL_RADIUS,
+            };
+            let bat = drawn_hit(view, PITCH_CONTACT_POSITION, false);
+            assert!(
+                (bat.scale - at_the_bat).abs() < 1e-5,
+                "{view:?}: {}",
+                bat.scale
+            );
+            assert_eq!(bat.ball, PITCH_CONTACT_POSITION);
+
+            for degrees in (-45..=45).step_by(5) {
+                let spray = (degrees as f32).to_radians();
+                for feet in (0..=600).step_by(5) {
+                    for up in [-3.0, 5.0, 20.0, 60.0, 120.0] {
+                        let offset =
+                            Vec3::new(spray.sin(), 0.0, spray.cos()) * feet as f32 + Vec3::Y * up;
+                        let point = flight_scene_position(offset);
+                        let drawn = drawn_hit(view, point, false);
+                        let radius = BALL_RADIUS * drawn.scale;
+                        let size = match view {
+                            CameraView::Side => radius / (25.0 * side_zoom(point)),
+                            CameraView::Plate => radius / point.distance(FOLLOW_EYE),
+                        };
+                        let share = size / v070_ball_size(view, offset);
+                        let context =
+                            format!("{view:?} {degrees} deg, {feet} ft, up {up}: {share}");
+                        assert!(share > 0.9999, "{context}");
+                        // Never smaller than at the bat, which is all that may make it bigger.
+                        assert!(share < 1.01 || drawn.scale == at_the_bat, "{context}");
+
+                        // The reduced-motion still, from where its eye was in v0.7.0.
+                        if view == CameraView::Plate {
+                            let was = PITCH_CONTACT_POSITION + offset * (50.0 / 325.0);
+                            let size = 0.08 / was.distance(Vec3::new(0.0, 12.0, -35.0));
+                            let still = drawn_hit(view, point, true);
+                            let now =
+                                BALL_RADIUS * still.scale / point.distance(REDUCED_MOTION_EYE);
+                            assert!((now / size - 1.0).abs() < 0.01, "{context}, still");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rolling_ball_its_shadow_and_its_mark_are_never_in_the_ground() {
+        for view in [CameraView::Side, CameraView::Plate] {
+            for across in (-40..=40).map(|x| x as f32 * 0.1) {
+                for out in (0..=400).map(|z| z as f32 * 0.1) {
+                    // Rolling: the ball's center 0 ft up in the rules.
+                    let on_the_grass = flight_scene_position(-CONTACT_ORIGIN_FEET);
+                    let point = Vec3::new(across, on_the_grass.y, out);
+                    let drawn = drawn_hit(view, point, false);
+                    let radius = BALL_RADIUS * drawn.scale;
+                    let mark = landing_marker_position(
+                        CONTACT_ORIGIN_FEET
+                            + (point - PITCH_CONTACT_POSITION)
+                                / crate::presentation::stadium::FIELD_UNITS_PER_FOOT,
+                    );
+                    let context = format!("{view:?} at {point}");
+                    assert!(drawn.ball.y >= ground_height(point, 0.0) + radius - 1e-4);
+                    for turn in 0..16 {
+                        let around = Vec3::new(
+                            (turn as f32 * std::f32::consts::FRAC_PI_8).cos(),
+                            0.0,
+                            (turn as f32 * std::f32::consts::FRAC_PI_8).sin(),
+                        );
+                        let edge = ground_height(drawn.shadow + around * radius, 0.0);
+                        assert!(drawn.shadow.y > edge, "{context}: the shadow");
+                        let edge = ground_height(mark + around * 0.9, 0.0);
+                        assert!(mark.y > edge, "{context}: the mark");
+                    }
+                }
+            }
+        }
     }
 
     // --- Landing marker (spec 003 US1, contracts/hit-readout.md) ---
@@ -1703,9 +1959,9 @@ mod tests {
 
     #[test]
     fn the_plate_view_draws_a_smaller_ball_than_the_side_view() {
-        use super::{BALL_RADIUS, ball_scale};
+        use super::{BALL_RADIUS, SIDE_VIEW_SHARE, ball_scale};
         use crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS;
-        assert_eq!(ball_scale(CameraView::Side), 1.0);
+        assert_eq!(ball_scale(CameraView::Side), SIDE_VIEW_SHARE);
         assert!(
             (ball_scale(CameraView::Plate) * BALL_RADIUS - PLATE_VIEW_BALL_RADIUS).abs() < 1e-6
         );

@@ -14,8 +14,9 @@ use bevy::prelude::*;
 
 use crate::app::{CATCHER_GLOVE_DEPTH, HitFlightCue};
 use crate::platform::persistence::CameraHeight;
-use crate::presentation::animation::LANDING_MARKER_HEIGHT;
+use crate::presentation::animation::landing_marker_under;
 use crate::presentation::figures::smoothstep;
+use crate::presentation::stadium::FIELD_GROWTH;
 
 /// The pitch shot's eye: on the pitch line behind the plate, as high as the player picks (R3,
 /// spec 009 research R4). High is about the batter's eye height.
@@ -45,7 +46,7 @@ pub const PLATE_VIEW_BALL_EXIT_DEPTH: f32 = CATCHER_GLOVE_DEPTH;
 /// The tallest an unhit ball may be drawn, as a share of the screen height (R4, FR-002a).
 pub const MAX_BALL_SCREEN_FRACTION: f32 = 0.25;
 /// Rule steps the pitch shot holds after the bat meets the ball, before the follow begins (R5).
-pub const FOLLOW_HOLD_STEPS: u64 = 2;
+pub const FOLLOW_HOLD_STEPS: u64 = 1;
 /// The quickest the eye rises from the pitch eye to the follow eye, in rule steps (R5).
 const FOLLOW_RISE_STEPS_MIN: u64 = 50;
 /// The most the eye may move in one step of the rise, kept under `MAX_EYE_STEP` (spec 009 research
@@ -69,7 +70,7 @@ pub const FOLLOW_TURN_GAIN: f32 = 0.2;
 pub const FOLLOW_TURN_ACCEL_DEG: f32 = 0.3;
 /// The most the follow's turn speed may change in one rule step as the ball nears the screen's
 /// edge, in degrees per step (R5).
-pub const FOLLOW_URGENT_TURN_ACCEL_DEG: f32 = 1.5;
+pub const FOLLOW_URGENT_TURN_ACCEL_DEG: f32 = 6.0;
 /// The follow's top turn speed while the ball has room, in degrees per step; it rises to
 /// `MAX_TURN_STEP_DEG` as the ball nears the edge (R5).
 pub const FOLLOW_CALM_TURN_DEG: f32 = 2.0;
@@ -88,9 +89,9 @@ pub const FOLLOW_MIN_FOV_DEG: f32 = 24.0;
 /// Aim distance, in scene units, at and inside which the follow keeps the pitch field of view (R5).
 pub const FOLLOW_ZOOM_NEAR_DISTANCE: f32 = 10.0;
 /// Aim distance, in scene units, at and beyond which the follow uses `FOLLOW_MIN_FOV_DEG` (R5).
-pub const FOLLOW_ZOOM_FAR_DISTANCE: f32 = 50.0;
+pub const FOLLOW_ZOOM_FAR_DISTANCE: f32 = 50.0 * FIELD_GROWTH;
 /// The steepest the follow looks up, in degrees, so a pop-up keeps the horizon in view (R5).
-pub const FOLLOW_MAX_ELEVATION_DEG: f32 = 55.0;
+pub const FOLLOW_MAX_ELEVATION_DEG: f32 = 65.0;
 /// Until the rise ends the followed ball stays this far inside the screen's edges, as a share of
 /// the screen; a hard-hit ball outruns any smooth turn at first (R5).
 pub const FOLLOW_SCREEN_MARGIN: f32 = 0.05;
@@ -100,6 +101,12 @@ pub const FOLLOW_BAND: Rect = Rect {
     min: Vec2::new(0.10, 0.25),
     max: Vec2::new(0.90, 0.80),
 };
+/// Where the follow keeps the landing marker: anywhere on the screen but its very edges, so a short
+/// pop-up's bounce and its mark do not need a wide view between them (spec 014 research R4).
+const MARKER_BAND: Rect = Rect {
+    min: Vec2::splat(0.05),
+    max: Vec2::splat(0.95),
+};
 /// Rule steps the camera takes to ease back to the pitch shot once the ball is at rest (R6).
 pub const RETURN_STEPS: u64 = 66;
 /// The most the eye may move in one rule step, in scene units (R5, SC-004).
@@ -108,8 +115,11 @@ pub const MAX_EYE_STEP: f32 = 0.15;
 pub const MAX_TURN_STEP_DEG: f32 = 4.0;
 /// The most the field of view may change in one rule step, in degrees (R5, SC-004).
 pub const MAX_FOV_STEP_DEG: f32 = 0.5;
-/// The reduced-motion hit shot's eye: still, raised, behind home (R7).
-pub const REDUCED_MOTION_EYE: Vec3 = Vec3::new(0.0, 12.0, -35.0);
+/// The reduced-motion hit shot's eye: still, raised, behind home (R7), as much further back than in
+/// v0.7.0 as the field is bigger, so the longest hit fits (spec 014 research R5).
+pub const REDUCED_MOTION_EYE: Vec3 = Vec3::new(0.0, 20.0, -72.0);
+/// Where that eye was on v0.7.0's field, whose size of ball its shot keeps.
+pub const REDUCED_MOTION_EYE_V070: Vec3 = Vec3::new(0.0, 12.0, -35.0);
 /// The vertical fields of view, in degrees, the reduced-motion shot may fit itself into (R7).
 pub const REDUCED_MOTION_FOV_RANGE: RangeInclusive<f32> = 24.0..=75.0;
 /// Camera shake in the plate view, as a share of the side view's offset (R8).
@@ -322,6 +332,11 @@ impl Tracker {
         }
     }
 
+    /// The smallest field of view that shows `point` inside `band` from here.
+    fn fitted_fov(&self, eye: Vec3, point: Vec3, band: Rect, aspect: f32) -> f32 {
+        fitted_vertical_fov_deg(eye, self.direction(), &[point], band, aspect)
+    }
+
     /// How near `ball` is to the screen's edge in the current view: 0 with room to spare, 1 at
     /// the edge or behind the eye.
     fn urgency(&self, eye: Vec3, ball: Vec3, aspect: f32) -> f32 {
@@ -374,16 +389,13 @@ impl Tracker {
             / (FOLLOW_ZOOM_FAR_DISTANCE - FOLLOW_ZOOM_NEAR_DISTANCE))
             .clamp(0.0, 1.0);
         let zoomed = PITCH_FOV_DEG + (FOLLOW_MIN_FOV_DEG - PITCH_FOV_DEG) * far * rise;
-        let mut framed = vec![hit.shown_at(hit.position_at(step))];
+        let ball = hit.shown_at(hit.position_at(step));
+        let to_the_ball = self.fitted_fov(eye, ball, FOLLOW_BAND, aspect);
+        let mut wanted_fov = widened_vertical_fov_deg(zoomed, aspect).max(to_the_ball);
         if hit.position_at(step) + FOLLOW_MARKER_LEAD_POINTS as f32 >= hit.landing_index as f32 {
-            framed.push(landing_marker_point(hit));
+            let mark = landing_marker_point(hit);
+            wanted_fov = wanted_fov.max(self.fitted_fov(eye, mark, MARKER_BAND, aspect));
         }
-        let wanted_fov = widened_vertical_fov_deg(zoomed, aspect).max(fitted_vertical_fov_deg(
-            eye,
-            self.direction(),
-            &framed,
-            aspect,
-        ));
         let wanted_zoom = ((wanted_fov - self.fov) * FOLLOW_ZOOM_GAIN).clamp(
             -MAX_FOV_STEP_DEG * LIMIT_SHARE,
             MAX_FOV_STEP_DEG * LIMIT_SHARE,
@@ -443,14 +455,20 @@ fn view_axes(direction: Vec3) -> (Vec3, Vec3, Vec3) {
 /// Screen fractions of the band edges, inset slightly so a fitted point sits inside the band.
 const FIT_INSET: f32 = 0.03;
 
-/// The smallest vertical field of view, in degrees, that puts every point inside `FOLLOW_BAND`
+/// The smallest vertical field of view, in degrees, that puts every point inside `band`
 /// for an eye looking along `direction`; 0 when every point fits at any field of view.
-fn fitted_vertical_fov_deg(eye: Vec3, direction: Vec3, points: &[Vec3], aspect: f32) -> f32 {
+fn fitted_vertical_fov_deg(
+    eye: Vec3,
+    direction: Vec3,
+    points: &[Vec3],
+    band: Rect,
+    aspect: f32,
+) -> f32 {
     let (right, up, forward) = view_axes(direction);
     // The band as normalized device coordinates: x across, y up.
-    let half_width = 1.0 - 2.0 * (FOLLOW_BAND.min.x + FIT_INSET);
-    let top = 1.0 - 2.0 * (FOLLOW_BAND.min.y + FIT_INSET);
-    let bottom = 2.0 * (FOLLOW_BAND.max.y - FIT_INSET) - 1.0;
+    let half_width = 1.0 - 2.0 * (band.min.x + FIT_INSET);
+    let top = 1.0 - 2.0 * (band.min.y + FIT_INSET);
+    let bottom = 2.0 * (band.max.y - FIT_INSET) - 1.0;
     let mut tan = 0.0_f32;
     for &point in points {
         let offset = point - eye;
@@ -468,8 +486,14 @@ fn eased_between(from: &PlateViewPose, to: &PlateViewPose, t: f32) -> PlateViewP
     let from_direction = (from.look_at - from.eye).normalize();
     let to_direction = (to.look_at - to.eye).normalize();
     let eye = from.eye.lerp(to.eye, t);
-    let turn = Quat::from_rotation_arc(from_direction, to_direction);
-    let direction = Quat::IDENTITY.slerp(turn, t) * from_direction;
+    // The arc between two directions this close is taken as no turn at all, which would leave the
+    // whole turn to the last step.
+    let direction = if from_direction.dot(to_direction) > 0.9999 {
+        from_direction.lerp(to_direction, t).normalize()
+    } else {
+        let turn = Quat::from_rotation_arc(from_direction, to_direction);
+        Quat::IDENTITY.slerp(turn, t) * from_direction
+    };
     let distance = from.look_at.distance(from.eye) * (1.0 - t) + to.look_at.distance(to.eye) * t;
     PlateViewPose {
         eye,
@@ -517,7 +541,7 @@ fn reduced_motion_pose(hit: &HitFlightCue, aspect: f32) -> PlateViewPose {
         pitch.sin(),
         yaw.cos() * pitch.cos(),
     );
-    let fov = fitted_vertical_fov_deg(eye, direction, &points, aspect);
+    let fov = fitted_vertical_fov_deg(eye, direction, &points, FOLLOW_BAND, aspect);
     PlateViewPose {
         eye,
         look_at: eye + direction * 10.0,
@@ -530,8 +554,7 @@ fn reduced_motion_pose(hit: &HitFlightCue, aspect: f32) -> PlateViewPose {
 
 /// Where the landing marker is drawn for a hit: on the grass under the shown landing point.
 pub fn landing_marker_point(hit: &HitFlightCue) -> Vec3 {
-    let landing = hit.shown_at(hit.landing_index as f32);
-    Vec3::new(landing.x, LANDING_MARKER_HEIGHT, landing.z)
+    landing_marker_under(hit.shown_at(hit.landing_index as f32))
 }
 
 /// Projection helpers shared by the plate view's framing tests.
@@ -542,6 +565,7 @@ pub(crate) mod test_view {
 
     use super::PlateViewPose;
     use crate::game::pitching::Difficulty;
+    use crate::platform::persistence::CameraView;
     use crate::presentation::figures::{Pose, batter_load_pose, batter_stance};
 
     /// The pitch shot's checked windows: four 16:9 sizes and a 4:3 one (contracts/plate-view.md).
@@ -561,6 +585,19 @@ pub(crate) mod test_view {
     /// A point counts as in view when it sits this far inside the screen's edges.
     pub const EDGE_MARGIN: f32 = 0.0075;
     pub use super::PLATE_VIEW_BALL_RADIUS as BALL_RADIUS;
+
+    /// How big v0.7.0 drew a ball `offset_feet` from the contact point, for spec 014 to keep
+    /// (SC-005): its radius as a share of the side view's height, or of its distance from the
+    /// follow's eye.
+    pub fn v070_ball_size(view: CameraView, offset_feet: Vec3) -> f32 {
+        match view {
+            CameraView::Side => 0.14 / 25.0,
+            CameraView::Plate => {
+                let drawn_at = Vec3::new(0.0, 1.1, -0.2) + offset_feet * (50.0 / 325.0);
+                0.08 / drawn_at.distance(Vec3::new(0.0, 6.0, -8.0))
+            }
+        }
+    }
 
     /// A pose seen in a window: projects scene points to screen fractions from the top-left.
     pub struct ScreenView {
@@ -1454,7 +1491,7 @@ mod tests {
     /// Spec 009 T002 (FR-007): High is exactly the camera of v0.2.0. The pitch shot's value is of
     /// that release's numbers. The hits' was recorded again for spec 010, whose glide shows the
     /// flight slower and gives the return 6 more steps; before the glide went in, the follow still
-    /// gave v0.2.0's value. The follow is taken at the ideal contact step, which the bat meets with
+    /// gave v0.2.0's value. It was recorded once more for spec 014's bigger field and its tuning. The follow is taken at the ideal contact step, which the bat meets with
     /// no wait wherever the batter stands.
     #[test]
     fn the_high_camera_is_exactly_the_recorded_one() {
@@ -1494,7 +1531,7 @@ mod tests {
             pitches.0
         );
         assert_eq!(
-            follows.0, 0x5d1a_7b82_7114_8960,
+            follows.0, 0x87fb_0fdb_6a03_a3ac,
             "the follow moved: {:#x}",
             follows.0
         );
@@ -1731,12 +1768,13 @@ mod tests {
 
     #[test]
     fn a_straight_up_pop_up_stays_framed_under_the_elevation_cap() {
-        // Straight up from the contact point to 23 units (150 feet) and back down by the plate,
+        use crate::presentation::stadium::FIELD_UNITS_PER_FOOT;
+        // Straight up from the contact point to 150 feet and back down by the plate,
         // under gravity, one point per flight step.
         let contact = Vec3::new(0.0, 1.1, -0.2);
-        let gravity = crate::game::ball_flight::GRAVITY_FEET_PER_SECOND_SQUARED
-            * crate::app::SCENE_UNITS_PER_FOOT;
-        let rise_speed = (2.0 * gravity * 23.0_f32).sqrt();
+        let gravity =
+            crate::game::ball_flight::GRAVITY_FEET_PER_SECOND_SQUARED * FIELD_UNITS_PER_FOOT;
+        let rise_speed = (2.0 * gravity * 150.0 * FIELD_UNITS_PER_FOOT).sqrt();
         let points = (2.0 * rise_speed / gravity * 120.0) as usize;
         let shown: Vec<_> = (0..=points)
             .map(|index| {
@@ -1893,6 +1931,87 @@ mod tests {
                     inputs.pose(4.0 / 3.0),
                     PlateViewPose::pitch_shot(height, 4.0 / 3.0)
                 );
+            }
+        }
+    }
+
+    // --- Spec 014 T004: what stays where it was in v0.7.0 (SC-004) ---
+
+    /// The left, top, right and bottom edges of `points` on a 1280x720 screen, in pixels.
+    fn edges_on_screen(view: &ScreenView, points: &[Vec3]) -> [f32; 4] {
+        let screen = Vec2::new(1280.0, 720.0);
+        let seen = points
+            .iter()
+            .map(|&point| view.screen(point).expect("in front") * screen);
+        let (low, high) = seen.fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+        [low.x, low.y, high.x, high.y]
+    }
+
+    /// Where the batter, the pitcher, the plate and the zone were in v0.7.0, at each height.
+    const V070_WAITING: [(CameraHeight, [[f32; 4]; 4]); 3] = [
+        (
+            CameraHeight::High,
+            [
+                [380.04, 107.10, 487.52, 555.34],
+                [636.61, 201.21, 676.49, 317.00],
+                [582.77, 558.71, 697.23, 596.40],
+                [580.78, 290.22, 699.22, 445.36],
+            ],
+        ),
+        (
+            CameraHeight::Middle,
+            [
+                [382.89, 114.26, 487.52, 561.90],
+                [636.62, 255.61, 676.34, 370.59],
+                [581.58, 573.06, 698.42, 604.72],
+                [580.71, 295.34, 699.29, 452.50],
+            ],
+        ),
+        (
+            CameraHeight::Low,
+            [
+                [386.26, 113.10, 488.03, 556.39],
+                [636.63, 300.05, 676.28, 414.75],
+                [580.70, 575.73, 699.30, 600.47],
+                [580.77, 291.10, 699.23, 448.93],
+            ],
+        ),
+    ];
+
+    #[test]
+    fn while_waiting_everything_near_home_is_where_it_was_in_v0_7_0() {
+        let zone = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(u, v)| {
+            PITCH_CONTACT_POSITION + Vec3::new(ZONE_HALF_WIDTH * u, ZONE_HALF_HEIGHT * v, 0.0)
+        });
+        let now = V070_WAITING.map(|(height, _)| {
+            let pose = PlateViewPose::pitch_shot(height, REFERENCE_ASPECT);
+            let view = ScreenView::new(&pose, Vec2::new(1280.0, 720.0));
+            let figure = |kind: FigureKind| {
+                edges_on_screen(
+                    &view,
+                    &figure_points(kind, kind.anchor(), &kind.starting_pose()),
+                )
+            };
+            [
+                figure(FigureKind::Batter),
+                figure(FigureKind::Pitcher),
+                edges_on_screen(&view, &HOME_PLATE_POINTS),
+                edges_on_screen(&view, &zone),
+            ]
+        });
+        for ((height, was), now) in V070_WAITING.into_iter().zip(now) {
+            for (what, (was, now)) in ["batter", "pitcher", "plate", "zone"]
+                .into_iter()
+                .zip(was.into_iter().zip(now))
+            {
+                for (was, now) in was.into_iter().zip(now) {
+                    assert!(
+                        (was - now).abs() <= 1.0,
+                        "{height:?} {what}: {was} is {now}"
+                    );
+                }
             }
         }
     }

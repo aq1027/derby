@@ -1,28 +1,43 @@
 use bevy::camera::ScalingMode;
+use bevy::math::Vec3Swizzles;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
 use crate::app::{
     BallPresentation, ContactKind, FigureCues, GameRulesSet, HitFlightCue, Outcome,
-    PresentationSnapshot, RuleClock,
+    PITCH_CONTACT_POSITION, PresentationSnapshot, RuleClock,
 };
 use crate::game::pitching::Hand;
 use crate::platform::persistence::{
     CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
 };
 use crate::presentation::animation::ball_scene_position;
-use crate::presentation::figures::reflected;
+use crate::presentation::figures::{reflected, smoothstep};
 use crate::presentation::plate_view::{
     PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT,
 };
+use crate::presentation::stadium::{FENCE_RADIUS, FIELD_GROWTH, FIELD_UNITS_PER_FOOT};
 
 const CONTACT_SHAKE_SECONDS: f32 = 0.3;
 const CONTACT_SHAKE_INTENSITY: f32 = 0.12;
 const HOME_RUN_SHAKE_INTENSITY: f32 = 0.35;
 
-const CAMERA_POSITION: Vec3 = Vec3::new(-28.0, 21.5, -0.5);
-const CAMERA_LOOK_AT: Vec3 = Vec3::new(0.0, 5.5, 8.5);
-const FIELD_VIEW_SIZE: Vec2 = Vec2::new(38.0, 25.0);
+/// How much more of the field the waiting side view shows than in v0.7.0, so the bigger infield
+/// fits (spec 014 research R5).
+pub const SIDE_VIEW_SHARE: f32 = 1.35;
+// Widened about the batter's middle, one unit up, which stays at the same place on the screen.
+const CAMERA_POSITION: Vec3 = Vec3::new(
+    -28.0 * SIDE_VIEW_SHARE,
+    1.0 + 20.5 * SIDE_VIEW_SHARE,
+    -0.5 * SIDE_VIEW_SHARE,
+);
+const CAMERA_LOOK_AT: Vec3 = Vec3::new(0.0, 1.0 + 4.5 * SIDE_VIEW_SHARE, 8.5 * SIDE_VIEW_SHARE);
+const FIELD_VIEW_SIZE: Vec2 = Vec2::new(38.0 * SIDE_VIEW_SHARE, 25.0 * SIDE_VIEW_SHARE);
+/// Feet from home where the side view starts to zoom out for a hit, and where it is all the way out.
+const SIDE_ZOOM_FEET: (f32, f32) = (20.0, 180.0);
+/// How far behind the side camera things are still drawn: a high ball by the near foul line is
+/// closer to the first-base side than the camera is.
+const SIDE_VIEW_BEHIND: f32 = 2.0 * FENCE_RADIUS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Component)]
 pub struct GameplayCamera;
@@ -127,6 +142,13 @@ fn update_gameplay_camera(
             if !matches!(*projection, Projection::Orthographic(_)) {
                 *projection = Projection::Orthographic(gameplay_camera_projection());
             }
+            let zoom = side_view_zoom(*ball);
+            if let Projection::Orthographic(orthographic) = &*projection
+                && orthographic.scale != zoom
+                && let Projection::Orthographic(orthographic) = &mut *projection
+            {
+                orthographic.scale = zoom;
+            }
             if let Projection::Orthographic(orthographic) = &*projection
                 && let Some(viewport) = viewport
             {
@@ -221,14 +243,33 @@ fn camera_tracking_offset_for(ball: BallPresentation, batter: Hand) -> Vec3 {
     }
 
     let rotation = side_view_transform(batter).rotation;
+    let size = FIELD_VIEW_SIZE * side_view_zoom(ball);
     let position = rotation.inverse() * (ball_scene_position(ball) - batter.point(CAMERA_LOOK_AT));
     // Let contact play out in the infield before panning to keep the hit below the HUD. The
     // lower limit leaves room for the landing marker, which sits on the grass below the ball.
     let framed_position = position.truncate().clamp(
-        Vec2::new(-FIELD_VIEW_SIZE.x * 0.3, -FIELD_VIEW_SIZE.y * 0.38),
-        Vec2::new(FIELD_VIEW_SIZE.x * 0.3, FIELD_VIEW_SIZE.y * 0.15),
+        Vec2::new(-size.x * 0.3, -size.y * 0.38),
+        Vec2::new(size.x * 0.3, size.y * 0.15),
     );
     rotation * (position.truncate() - framed_position).extend(0.0)
+}
+
+/// How much of the field the side view shows with a ball in play at `point`, against v0.7.0: the
+/// waiting view's share by the infield, then smoothly out to the field's growth, so a hit crosses
+/// the screen as it did (spec 014 research R5). By the distance from home along the ground only, so
+/// a bounce or a pause changes nothing.
+pub fn side_zoom(point: Vec3) -> f32 {
+    let feet = (point - PITCH_CONTACT_POSITION).xz().length() / FIELD_UNITS_PER_FOOT;
+    let (near, far) = SIDE_ZOOM_FEET;
+    SIDE_VIEW_SHARE + (FIELD_GROWTH - SIDE_VIEW_SHARE) * smoothstep((feet - near) / (far - near))
+}
+
+/// The side view's projection scale: 1 for the waiting view, more as a hit leaves the infield.
+fn side_view_zoom(ball: BallPresentation) -> f32 {
+    match ball {
+        BallPresentation::Flight { .. } => side_zoom(ball_scene_position(ball)) / SIDE_VIEW_SHARE,
+        _ => 1.0,
+    }
 }
 
 /// Shake offset; `disabled` is true when the camera shake setting is off or reduced motion is
@@ -277,6 +318,7 @@ fn gameplay_camera_projection() -> OrthographicProjection {
             min_width: FIELD_VIEW_SIZE.x,
             min_height: FIELD_VIEW_SIZE.y,
         },
+        near: -SIDE_VIEW_BEHIND,
         ..OrthographicProjection::default_3d()
     }
 }
@@ -313,13 +355,15 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        CAMERA_POSITION, CameraShake, GameplayCamera, camera_shake_offset, camera_tracking_offset,
-        camera_viewport_origin, gameplay_camera_projection, gameplay_camera_transform,
-        gameplay_view, spawn_gameplay_camera, update_gameplay_camera,
+        CAMERA_POSITION, CameraShake, GameplayCamera, SIDE_VIEW_SHARE, ball_scene_position,
+        camera_shake_offset, camera_tracking_offset, camera_viewport_origin,
+        gameplay_camera_projection, gameplay_camera_transform, gameplay_view, gameplay_view_for,
+        side_view_zoom, side_zoom, spawn_gameplay_camera, update_gameplay_camera,
     };
     use crate::app::{BallPresentation, PITCH_CONTACT_POSITION, PITCH_RELEASE_POSITION};
     use crate::game::ball_flight::{CONTACT_ORIGIN_FEET, simulate_flight};
     use crate::game::hitting::HitType;
+    use crate::game::pitching::Hand;
     use crate::game::swing::SwingResult;
     use crate::platform::persistence::{
         BallFlight, CameraHeight, CameraView, PlayerSettings, SystemMotionPreference,
@@ -329,7 +373,9 @@ mod tests {
     use crate::presentation::plate_view::{
         PLATE_VIEW_SHAKE_SCALE, PlateViewInputs, PlateViewPose, REFERENCE_ASPECT, pitch_eye,
     };
+    use crate::presentation::stadium::FIELD_GROWTH;
     use crate::presentation::stadium::{StadiumPart, spawn_stadium};
+    use bevy::camera::ScalingMode;
 
     #[test]
     fn reduced_motion_disables_camera_shake() {
@@ -365,10 +411,14 @@ mod tests {
             let mut min = Vec2::splat(f32::INFINITY);
             let mut max = Vec2::splat(f32::NEG_INFINITY);
             for (part, mesh, pose) in parts.iter(world) {
+                // All the bases show on PC shapes; on squarer screens second base is just past the
+                // edge, and held upright the game asks for the phone to be turned (spec 014 R2).
+                let squarer = width < height * 1.5;
                 if matches!(
                     part,
                     StadiumPart::Field | StadiumPart::Fence | StadiumPart::Chalk
-                ) {
+                ) || (squarer && *part == StadiumPart::Base)
+                {
                     continue;
                 }
                 let clip_from_local = clip_from_world * pose.to_matrix();
@@ -403,7 +453,7 @@ mod tests {
             let batter = clip_from_world.project_point3(PITCH_CONTACT_POSITION);
             let pitcher = clip_from_world.project_point3(PITCH_RELEASE_POSITION);
             assert!(
-                (pitcher.x - batter.x) * 0.5 >= min_pitch_fraction,
+                (pitcher.x - batter.x) * 0.5 >= min_pitch_fraction / SIDE_VIEW_SHARE,
                 "{viewport}: leave enough space to see the pitch travel right to left"
             );
         }
@@ -420,6 +470,152 @@ mod tests {
         );
     }
 
+    /// Hits that reach every part of the field, as the paths the rules fly.
+    fn hits_everywhere() -> Vec<Vec<Vec3>> {
+        let mut paths = Vec::new();
+        for spray in (-60..=60).step_by(10) {
+            for launch_deg in [2.0, 12.0, 25.0, 40.0, 60.0, 80.0] {
+                for speed in [60.0, 110.0, 168.0] {
+                    let launch = crate::game::hitting::Launch::new(
+                        spray as f32,
+                        launch_deg,
+                        speed,
+                        1_500.0,
+                        0.0,
+                        false,
+                        false,
+                    );
+                    paths.push(simulate_flight(&launch).unwrap().path);
+                }
+            }
+        }
+        paths
+    }
+
+    fn in_flight(point: Vec3) -> BallPresentation {
+        BallPresentation::Flight {
+            offset_feet: point - CONTACT_ORIGIN_FEET,
+            spin: Quat::IDENTITY,
+        }
+    }
+
+    #[test]
+    fn the_waiting_side_view_shows_a_third_more_with_the_batter_in_the_same_place() {
+        for viewport in [
+            Vec2::new(1280.0, 720.0),
+            Vec2::new(1024.0, 768.0),
+            Vec2::new(844.0, 390.0),
+        ] {
+            // v0.7.0's camera: its place, where it looked, and the 38 x 25 units it showed.
+            let mut old = OrthographicProjection {
+                scaling_mode: ScalingMode::AutoMin {
+                    min_width: 38.0,
+                    min_height: 25.0,
+                },
+                viewport_origin: camera_viewport_origin(viewport),
+                ..OrthographicProjection::default_3d()
+            };
+            old.update(viewport.x, viewport.y);
+            let old_pose = Transform::from_xyz(-28.0, 21.5, -0.5)
+                .looking_at(Vec3::new(0.0, 5.5, 8.5), Vec3::Y);
+            let old = old.get_clip_from_view() * old_pose.to_matrix().inverse();
+            let now =
+                viewport_projection(viewport) * gameplay_camera_transform().to_matrix().inverse();
+
+            let batter = Vec3::Y;
+            let place = |view: Mat4, point: Vec3| view.project_point3(point).truncate();
+            assert!(place(old, batter).distance(place(now, batter)) < 1e-4);
+            for along in [Vec3::X, Vec3::Y, Vec3::Z] {
+                let was = place(old, batter + along) - place(old, batter);
+                let is = place(now, batter + along) - place(now, batter);
+                assert!((was / 1.35).distance(is) < 1e-4, "{viewport} {along}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_side_view_zooms_out_smoothly_with_the_balls_distance_from_home() {
+        for ball in [
+            BallPresentation::Waiting,
+            BallPresentation::Pitch {
+                position: PITCH_RELEASE_POSITION,
+                spin: Quat::IDENTITY,
+            },
+        ] {
+            assert_eq!(side_view_zoom(ball), 1.0);
+        }
+        let at = |spray: f32, feet: f32, up: f32| {
+            side_zoom(flight_scene_position(Vec3::new(
+                spray.sin() * feet,
+                up,
+                spray.cos() * feet,
+            )))
+        };
+        for spray in [-0.9, -0.3, 0.0, 0.6] {
+            for up in [-3.0, 0.0, 90.0] {
+                assert!((at(spray, 0.0, up) - 1.35).abs() < 1e-5);
+                assert!((at(spray, 20.0, up) - 1.35).abs() < 1e-5);
+                for feet in [180.0, 325.0, 540.0] {
+                    assert!((at(spray, feet, up) - FIELD_GROWTH).abs() < 1e-5);
+                }
+                for feet in 0..400 {
+                    let (near, far) = (at(spray, feet as f32, up), at(0.0, feet as f32 + 1.0, 0.0));
+                    assert!(far >= near - 1e-5, "never back in as the ball goes out");
+                }
+            }
+        }
+        // The hardest hit there is, shown at the start's three path points a step.
+        for path in hits_everywhere() {
+            for points in path.windows(4) {
+                let zoom =
+                    |point: Vec3| side_zoom(flight_scene_position(point - CONTACT_ORIGIN_FEET));
+                let step = (zoom(points[3]) - zoom(points[0])).abs();
+                assert!(step <= 0.04, "a jump of {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_side_view_shows_the_whole_of_every_hit_from_either_side() {
+        for viewport in [
+            Vec2::new(1280.0, 720.0),
+            Vec2::new(1024.0, 768.0),
+            Vec2::new(844.0, 390.0),
+        ] {
+            for path in hits_everywhere() {
+                for &point in path.iter().step_by(5).chain(path.last()) {
+                    let ball = in_flight(point);
+                    let mirrored = in_flight(Hand::Left.point(point));
+                    let seen = [(ball, Hand::Right), (mirrored, Hand::Left)].map(|(ball, hand)| {
+                        let view = gameplay_view_for(
+                            CameraView::Side,
+                            ball,
+                            PlateViewInputs::default(),
+                            viewport.x / viewport.y,
+                            Vec3::ZERO,
+                            hand,
+                        );
+                        (zoomed_projection(viewport, ball) * view.transform.to_matrix().inverse())
+                            .project_point3(ball_scene_position(ball))
+                    });
+                    let [right, left] = seen;
+                    assert!(
+                        right.x.abs() < 0.95 && right.y.abs() < 0.95,
+                        "{viewport}: {point} is off the screen at {right}"
+                    );
+                    assert!(
+                        (0.0..=1.0).contains(&right.z),
+                        "{viewport}: {point} is behind the camera at {right}"
+                    );
+                    assert!(
+                        (right.x + left.x).abs() < 1e-3 && (right.y - left.y).abs() < 1e-3,
+                        "{viewport}: {point} is not mirrored: {right} and {left}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn camera_tracks_a_home_run_without_losing_the_ball() {
         let hit = SwingResult::resolve(6, 72, 72, 57..=87, 0);
@@ -427,7 +623,6 @@ mod tests {
         let path = simulate_flight(&hit.launch()).unwrap().path;
 
         for viewport in [Vec2::new(1280.0, 720.0), Vec2::new(390.0, 844.0)] {
-            let projection = viewport_projection(viewport);
             let mut max_tracking_distance: f32 = 0.0;
             for &point in &path {
                 let offset_feet = point - CONTACT_ORIGIN_FEET;
@@ -438,7 +633,8 @@ mod tests {
                 max_tracking_distance = max_tracking_distance.max(offset.length());
                 let mut transform = gameplay_camera_transform();
                 transform.translation += offset;
-                let clip_from_world = projection * transform.to_matrix().inverse();
+                let clip_from_world =
+                    zoomed_projection(viewport, in_flight(point)) * transform.to_matrix().inverse();
                 let ndc = clip_from_world.project_point3(flight_scene_position(offset_feet));
                 assert!(ndc.x.abs() < 0.9 && ndc.y > -0.95 && ndc.y < 0.5, "{ndc}");
             }
@@ -467,8 +663,8 @@ mod tests {
             ] {
                 let mut transform = gameplay_camera_transform();
                 transform.translation += tracking;
-                let clip_from_world =
-                    viewport_projection(viewport) * transform.to_matrix().inverse();
+                let clip_from_world = zoomed_projection(viewport, in_flight(landing))
+                    * transform.to_matrix().inverse();
                 for (what, point) in [
                     ("landing marker", landing_marker_position(landing)),
                     ("ball", flight_scene_position(offset_feet)),
@@ -602,7 +798,7 @@ mod tests {
                 assert_eq!(view.transform.rotation, expected);
                 assert_eq!(
                     view.transform.translation,
-                    CAMERA_POSITION + camera_tracking_offset(ball) + shake,
+                    CAMERA_POSITION + (camera_tracking_offset(ball) + shake),
                     "{ball:?}"
                 );
             }
@@ -1137,7 +1333,13 @@ mod tests {
     }
 
     fn viewport_projection(viewport: Vec2) -> Mat4 {
+        zoomed_projection(viewport, BallPresentation::Waiting)
+    }
+
+    /// The side view's projection with `ball` in play.
+    fn zoomed_projection(viewport: Vec2, ball: BallPresentation) -> Mat4 {
         let mut projection = gameplay_camera_projection();
+        projection.scale = side_view_zoom(ball);
         projection.viewport_origin = camera_viewport_origin(viewport);
         projection.update(viewport.x, viewport.y);
         projection.get_clip_from_view()
@@ -1201,8 +1403,7 @@ mod tests {
 
     // --- Spec 011 T008: the views for a left-handed batter (contracts/mirror-figures.md) ---
 
-    use super::gameplay_view_for;
-    use crate::game::pitching::{Hand, mirror_point};
+    use crate::game::pitching::mirror_point;
     use crate::presentation::figures::{FigurePose, Joint, batter_stance};
 
     #[test]

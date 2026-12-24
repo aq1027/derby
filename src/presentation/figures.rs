@@ -4149,7 +4149,8 @@ mod tests {
                     "{context}: the pitcher turns {}°",
                     pitcher_turn.to_degrees()
                 );
-                if feet > crate::app::PITCHING_DISTANCE_FEET {
+                // Past the pitcher by the field's scale, not the pitch's (spec 014 research R4).
+                if landing.z > pitcher_anchor().translation.z {
                     assert!(
                         pitcher_turn > 0.5,
                         "{context}: the pitcher turns to follow it"

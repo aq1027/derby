@@ -2298,4 +2298,139 @@ mod tests {
             );
         }
     }
+
+    // --- Spec 014 T003: how often each load homers (contracts/field-and-fence.md) ---
+
+    use crate::game::pitching::{Hand, MatchUp, PitcherRead, choose, pitch_rng};
+
+    /// Swings for each load on each difficulty in spec 014's shares.
+    const SHARE_SWINGS: u64 = 20_000;
+
+    /// What typically timed swings at a difficulty's strikes give, for one load.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct Shares {
+        /// Home runs for every ten swings.
+        home_runs: f32,
+        /// Percent of swings that go foul.
+        fouls: f32,
+        /// Percent of hits that are grounders, line drives, fly balls and pop-ups.
+        kinds: [f32; 4],
+    }
+
+    /// Swings timed with a spread of 4 steps at the strikes the pitcher throws, by batters of both
+    /// hands in turn.
+    fn shares(difficulty: Difficulty, load: LoadState) -> Shares {
+        let mut timing = HitRng::for_pitch(77, 0);
+        let (mut swings, mut home_runs, mut fouls, mut kinds) = (0, 0, 0, [0; 4]);
+        for index in 0..SHARE_SWINGS {
+            let early_or_late = timing.normal() * 4.0;
+            let plan = choose(
+                difficulty,
+                &PitcherRead::default(),
+                &mut pitch_rng(index, (index % 10) as u32),
+            );
+            if !plan.location.is_strike() {
+                continue;
+            }
+            swings += 1;
+            let match_up = MatchUp {
+                batter: if index % 2 == 0 {
+                    Hand::Right
+                } else {
+                    Hand::Left
+                },
+                pitcher: Hand::Right,
+            };
+            let pitch = Pitch::for_match_up(index % 10 + 1, difficulty, plan, match_up);
+            let step = (pitch.ideal_contact_step() as f32 + early_or_late).round() as u64;
+            let swing = SwingResult::resolve_pitch(index % 10 + 1, step, load, &pitch, index);
+            let Some(kind) = swing.hit_type() else {
+                continue;
+            };
+            home_runs += usize::from(swing.is_home_run());
+            fouls += usize::from(!swing.fair());
+            kinds[kind as usize] += 1;
+        }
+        let hits: i32 = kinds.iter().sum();
+        Shares {
+            home_runs: home_runs as f32 * 10.0 / swings as f32,
+            fouls: fouls as f32 * 100.0 / swings as f32,
+            kinds: kinds.map(|count| count as f32 * 100.0 / hits as f32),
+        }
+    }
+
+    const fn recorded(home_runs: f32, fouls: f32, kinds: [f32; 4]) -> Shares {
+        Shares {
+            home_runs,
+            fouls,
+            kinds,
+        }
+    }
+
+    /// v0.7.0's shares for each difficulty, in the order of `kinds()`.
+    const V070_SHARES: [(Difficulty, [Shares; 4]); 3] = [
+        (
+            Difficulty::Starter,
+            [
+                recorded(6.531, 0.560, [1.786, 20.281, 76.133, 1.801]),
+                recorded(8.070, 0.580, [1.160, 20.216, 77.438, 1.185]),
+                recorded(9.216, 0.560, [2.471, 59.303, 37.191, 1.035]),
+                recorded(3.433, 0.590, [44.368, 2.381, 8.783, 44.468]),
+            ],
+        ),
+        (
+            Difficulty::Medium,
+            [
+                recorded(4.199, 0.750, [1.748, 22.519, 73.861, 1.873]),
+                recorded(5.868, 0.770, [1.107, 22.549, 75.053, 1.292]),
+                recorded(8.278, 0.735, [2.429, 57.902, 38.648, 1.022]),
+                recorded(2.774, 0.770, [44.321, 2.789, 8.388, 44.502]),
+            ],
+        ),
+        (
+            Difficulty::Hard,
+            [
+                recorded(3.212, 0.756, [1.836, 23.333, 72.859, 1.972]),
+                recorded(4.739, 0.771, [1.176, 23.424, 74.057, 1.343]),
+                recorded(7.481, 0.749, [2.518, 57.642, 38.754, 1.085]),
+                recorded(2.416, 0.900, [44.391, 2.799, 8.405, 44.406]),
+            ],
+        ),
+    ];
+
+    #[test]
+    fn every_load_homers_about_as_often_as_in_v0_7_0() {
+        let measured: Vec<_> = std::thread::scope(|scope| {
+            let jobs: Vec<_> = V070_SHARES
+                .into_iter()
+                .flat_map(|(difficulty, recorded)| {
+                    kinds()
+                        .into_iter()
+                        .zip(recorded)
+                        .map(move |(load, was)| (difficulty, load, was))
+                })
+                .map(|(difficulty, load, was)| {
+                    (
+                        difficulty,
+                        load,
+                        was,
+                        scope.spawn(move || shares(difficulty, load)),
+                    )
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|(difficulty, load, was, job)| {
+                    (difficulty, load, was, job.join().expect("the swings run"))
+                })
+                .collect()
+        });
+        for (difficulty, load, was, now) in measured {
+            let context = format!("{difficulty:?} {load:?}: {now:?}, was {was:?}");
+            assert!((now.home_runs - was.home_runs).abs() <= 0.002, "{context}");
+            assert!((now.fouls - was.fouls).abs() <= 0.002, "{context}");
+            for (now, was) in now.kinds.into_iter().zip(was.kinds) {
+                assert!((now - was).abs() <= 0.002, "{context}");
+            }
+        }
+    }
 }
