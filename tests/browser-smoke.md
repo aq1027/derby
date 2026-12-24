@@ -1822,3 +1822,19 @@ or input was named.
 - [x] Looked at: the ball in the glove, in the hand, on its way in, just off the bat, far out and in the mitt.
 - Not run again: opening time and updating from v0.7.0. The change adds no file, material or saved value. No real phone. In the side view
   the ball is 3 to 4 pixels wide in a 1280x720 window, which the owner was told before picking.
+
+## Release v0.8.0 (spec 014) - checks passed, run by Claude
+
+Recorded 2026-12-24 on `release-v0.8.0`: `main` at `67bbd02`, the same code as spec 014's `0ddd630`, plus the version change to 0.8.0.
+No real phone was used.
+
+- [x] The CI checks on this version: format, lints (`-D warnings`), the wasm check, and `cargo test`: 747 and 25 passed, 2 ignored.
+      CI itself passed on `main` at `67bbd02`. The rest of the release gates: T037 and T039 above, on the same code.
+- [x] The release build at 0.8.0: `.wasm` 9,481,839 bytes and the sounds 122,066, together 3,589 more than v0.7.0, of 96,003 allowed.
+      Playwright on desktop, in two halves at the same time and the timed ones alone: 25 passed, 1 skipped (the touch round), no retries.
+- [x] Updating from v0.7.0 (desktop Chromium, both builds given their own version and offline copy, on one local address): the first
+      visit loads v0.8.0 and replaces v0.7.0's offline copy. Every setting is kept (settings version 10, unchanged). The Starter and Hard
+      bests are still saved under their old names, and are not shown, since bests start new with the real fence. The title screen then
+      loads with the server stopped. No console errors.
+- Not checked, known before release: any of it on a real phone, and the iPhone freeze from spec 010 (T013 and T020), which only the
+  published site can settle.
