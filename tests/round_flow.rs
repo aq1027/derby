@@ -37,21 +37,25 @@ fn result(timing_class: TimingClass, distance: f32, home_run: bool, points: u32)
     )
 }
 
+/// The steps a middle Starter fastball can be hit at.
+const WINDOW: std::ops::RangeInclusive<u64> =
+    PITCH_IDEAL_CONTACT_STEP - 15..=PITCH_IDEAL_CONTACT_STEP + 15;
+
 #[test]
 fn a_pitch_accepts_only_one_swing() {
     let mut pitch = pitch();
 
-    assert!(pitch.try_swing(72));
-    assert!(!pitch.try_swing(73));
+    assert!(pitch.try_swing(PITCH_IDEAL_CONTACT_STEP));
+    assert!(!pitch.try_swing(PITCH_IDEAL_CONTACT_STEP + 1));
 }
 
 #[test]
 fn swings_outside_the_window_are_rejected() {
     let mut pitch = pitch();
 
-    assert!(!pitch.try_swing(56));
-    assert!(!pitch.try_swing(88));
-    assert!(pitch.try_swing(57));
+    assert!(!pitch.try_swing(PITCH_IDEAL_CONTACT_STEP - 16));
+    assert!(!pitch.try_swing(PITCH_IDEAL_CONTACT_STEP + 16));
+    assert!(pitch.try_swing(PITCH_IDEAL_CONTACT_STEP - 15));
 }
 
 #[test]
@@ -155,7 +159,7 @@ fn snapshot_reports_rule_owned_contact_result() {
         1,
         PITCH_IDEAL_CONTACT_STEP,
         PITCH_IDEAL_CONTACT_STEP,
-        57..=87,
+        WINDOW,
         TEST_SEED,
     );
 
@@ -221,7 +225,12 @@ fn a_pitch_let_go_uses_no_swing_and_another_follows() {
 /// after the ideal moment. One step later the pitch was let go and a press does nothing.
 #[test]
 fn a_late_swing_is_a_miss_until_the_pitch_is_let_go() {
-    for (u, ideal, window_end) in [(0.5, 70, 85), (0.0, 72, 87), (-0.5, 74, 87)] {
+    let plate = PITCH_IDEAL_CONTACT_STEP;
+    for (u, ideal, window_end) in [
+        (0.5, plate - 2, plate + 13),
+        (0.0, plate, plate + 15),
+        (-0.5, plate + 2, plate + 15),
+    ] {
         let plan = PitchPlan {
             kind: PitchType::FourSeam,
             location: Location::new(u, 0.0).expect("finite"),
@@ -886,7 +895,7 @@ fn golden_flight_checksum() -> (u64, usize) {
             index as u64 + 1,
             contact_step,
             PITCH_IDEAL_CONTACT_STEP,
-            57..=87,
+            WINDOW,
             GOLDEN_SEED,
         );
         let path = simulate_flight(&result.launch())
@@ -983,7 +992,13 @@ fn the_golden_round_and_replay_are_the_same_in_both_views() {
 /// Seed of the loaded golden round, chosen so that pitch 5's well-timed overswing crushes.
 const LOADED_SEED: u64 = 11;
 
-/// The loaded round's swings: (offset from the ideal step, steps the load was held).
+/// Steps held that are worth what `held` was with v0.7.0's 72-step pitch: the load's parts follow
+/// the pitch's time (spec 014 T030).
+fn for_the_pitch(held: u64) -> u64 {
+    (held * PITCH_IDEAL_CONTACT_STEP).div_ceil(72)
+}
+
+/// The loaded round's swings: (offset from the ideal step, steps the load was held in v0.7.0).
 const LOADED_SWINGS: [(i64, Option<u64>); 10] = [
     (0, None),        // none
     (0, Some(20)),    // tap
@@ -1020,7 +1035,7 @@ fn play_loaded_round() -> PresentationSnapshot {
         }
         app.world_mut().write_message(SwingRequested {
             fixed_step: contact,
-            load_started_step: held.map(|held| contact - held),
+            load_started_step: held.map(|held| contact - for_the_pitch(held)),
         });
         app.update();
         assert_eq!(state(&app), RoundState::Result);
@@ -1039,10 +1054,10 @@ fn loaded_flight_checksum() -> (u64, usize) {
             index as u64 + 1,
             (PITCH_IDEAL_CONTACT_STEP as i64 + offset) as u64,
             held.map_or(LoadState::None, |held| {
-                LoadState::from_held(held, Difficulty::Starter.load_parts())
+                LoadState::from_held(for_the_pitch(held), Difficulty::Starter.load_parts())
             }),
             PITCH_IDEAL_CONTACT_STEP,
-            57..=87,
+            WINDOW,
             LOADED_SEED,
         );
         let path = simulate_flight(&result.launch())

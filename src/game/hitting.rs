@@ -1257,11 +1257,13 @@ mod tests {
     fn the_middle_pitch_resolves_exactly_as_before() {
         let pitch = fastball(0.0);
         for seed in 0..50 {
-            for step in 50..=95 {
+            for step in IDEAL - 22..=IDEAL + 23 {
                 for held in [0, 20, 60, 100] {
                     let load = LoadState::from_held(held, STARTER);
+                    // As early or late at this pitch, whatever its time.
+                    let at = pitch.ideal_contact_step() + step - IDEAL;
                     assert_eq!(
-                        SwingResult::resolve_pitch(3, step, load, &pitch, seed),
+                        SwingResult::resolve_pitch(3, at, load, &pitch, seed),
                         loaded_swing(3, step, load, seed),
                         "seed {seed}, step {step}, held {held}"
                     );
@@ -1664,22 +1666,23 @@ mod tests {
 
     #[test]
     fn load_state_follows_the_held_time_at_every_boundary() {
+        let (perfect, over) = (STARTER.perfect_from(), STARTER.over_from());
         assert_eq!(LoadState::from_held(0, STARTER), LoadState::None);
         assert_eq!(
             LoadState::from_held(1, STARTER),
             LoadState::Tap {
-                fraction: 1.0 / 42.0
+                fraction: 1.0 / perfect as f32
             }
         );
         assert_eq!(
-            LoadState::from_held(41, STARTER),
+            LoadState::from_held(perfect - 1, STARTER),
             LoadState::Tap {
-                fraction: 41.0 / 42.0
+                fraction: (perfect - 1) as f32 / perfect as f32
             }
         );
-        assert_eq!(LoadState::from_held(42, STARTER), LoadState::Perfect);
-        assert_eq!(LoadState::from_held(83, STARTER), LoadState::Perfect);
-        assert_eq!(LoadState::from_held(84, STARTER), LoadState::Over);
+        assert_eq!(LoadState::from_held(perfect, STARTER), LoadState::Perfect);
+        assert_eq!(LoadState::from_held(over - 1, STARTER), LoadState::Perfect);
+        assert_eq!(LoadState::from_held(over, STARTER), LoadState::Over);
         assert_eq!(LoadState::from_held(10_000, STARTER), LoadState::Over);
     }
 
@@ -1688,12 +1691,18 @@ mod tests {
         assert_eq!(LoadState::at(500, None, STARTER), LoadState::None);
         assert_eq!(LoadState::at(500, Some(500), STARTER), LoadState::None);
         assert_eq!(LoadState::at(500, Some(501), STARTER), LoadState::None);
-        assert_eq!(LoadState::at(500, Some(450), STARTER), LoadState::Perfect);
+        assert_eq!(
+            LoadState::at(500, Some(500 - STARTER.perfect_from()), STARTER),
+            LoadState::Perfect
+        );
         assert!(matches!(
             LoadState::at(500, Some(480), STARTER),
             LoadState::Tap { .. }
         ));
-        assert_eq!(LoadState::at(500, Some(400), STARTER), LoadState::Over);
+        assert_eq!(
+            LoadState::at(500, Some(500 - STARTER.over_from()), STARTER),
+            LoadState::Over
+        );
     }
 
     #[test]
@@ -1720,19 +1729,20 @@ mod tests {
         SwingResult::resolve_loaded(pitch_number, step, load, IDEAL, WINDOW, seed)
     }
 
-    /// A held time that gives a tap: 1 to 41 steps.
+    /// A held time that gives a tap.
     fn tap_load(rng: &mut HitRng) -> LoadState {
         LoadState::from_held(1 + (rng.uniform() * 41.0) as u64, STARTER)
     }
 
-    /// A held time that gives a perfect load: 42 to 83 steps.
+    /// A held time that gives a perfect load.
     fn perfect_load(rng: &mut HitRng) -> LoadState {
-        LoadState::from_held(42 + (rng.uniform() * 42.0) as u64, STARTER)
+        let held = STARTER.perfect_from() + (rng.uniform() * 42.0) as u64;
+        LoadState::from_held(held, STARTER)
     }
 
-    /// A held time that gives an overswing: 84 to 125 steps.
+    /// A held time that gives an overswing.
     fn over_load(rng: &mut HitRng) -> LoadState {
-        LoadState::from_held(84 + (rng.uniform() * 42.0) as u64, STARTER)
+        LoadState::from_held(STARTER.over_from() + (rng.uniform() * 42.0) as u64, STARTER)
     }
 
     /// A contact step spread evenly across the ideal band (offsets -6 to +6).
@@ -1742,17 +1752,17 @@ mod tests {
 
     #[test]
     fn a_perfect_load_on_an_ideal_swing_is_a_sweet_spot_and_records_its_timing() {
-        let sweet = loaded_swing(1, 75, LoadState::Perfect, 7);
+        let sweet = loaded_swing(1, IDEAL + 3, LoadState::Perfect, 7);
         assert!(sweet.sweet_spot());
         assert_eq!(sweet.load_timing(), LoadTiming::Perfect);
-        assert!(!loaded_swing(1, 80, LoadState::Perfect, 7).sweet_spot());
-        let tap = loaded_swing(1, 75, LoadState::from_held(10, STARTER), 7);
+        assert!(!loaded_swing(1, IDEAL + 8, LoadState::Perfect, 7).sweet_spot());
+        let tap = loaded_swing(1, IDEAL + 3, LoadState::from_held(10, STARTER), 7);
         assert!(!tap.sweet_spot());
         assert_eq!(tap.load_timing(), LoadTiming::Tap);
-        let over = loaded_swing(1, 75, LoadState::from_held(100, STARTER), 7);
+        let over = loaded_swing(1, IDEAL + 3, LoadState::Over, 7);
         assert!(!over.sweet_spot());
         assert_eq!(over.load_timing(), LoadTiming::Over);
-        let miss = loaded_swing(1, 99, LoadState::Perfect, 7);
+        let miss = loaded_swing(1, IDEAL + 27, LoadState::Perfect, 7);
         assert!(!miss.sweet_spot());
         assert_eq!(miss.hit_type(), None);
     }
@@ -1927,7 +1937,7 @@ mod tests {
             "unloaded results changed"
         );
         assert_eq!(
-            pinned_results_hash(LoadState::from_held(60, STARTER)),
+            pinned_results_hash(LoadState::Perfect),
             0x1b64_d637_748e_8f10,
             "full-load results changed"
         );
@@ -1938,7 +1948,7 @@ mod tests {
             "tap results changed"
         );
         assert_eq!(
-            pinned_results_hash(LoadState::from_held(100, STARTER)),
+            pinned_results_hash(LoadState::Over),
             0xdeb3_45ff_22da_0cf8,
             "overswing results changed"
         );
@@ -2113,10 +2123,11 @@ mod tests {
             "the load can wait a quarter second"
         );
         assert_eq!(
-            LoadState::at(on_time, Some(release - 13), STARTER),
+            LoadState::at(on_time, Some(on_time - STARTER.over_from()), STARTER),
             LoadState::Over,
             "loading in the windup overswings"
         );
+        assert!(on_time - STARTER.over_from() < release - 10);
     }
 
     #[test]

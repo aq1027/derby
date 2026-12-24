@@ -5,13 +5,10 @@ use bevy::math::Vec3Swizzles;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 
-use crate::app::{PITCH_CONTACT_POSITION, PITCH_UNITS_PER_FOOT};
+use crate::app::PITCH_CONTACT_POSITION;
 use crate::game::ball_flight::{FENCE_CENTER_FEET, fence_feet};
 
-/// Scene units a foot of the field and of a hit is drawn as: the players' own scale, at which 1.9
-/// units are 6 ft (spec 014 research R1). Drawing only: the rules work in feet.
-#[allow(clippy::approx_constant, reason = "a measured scale, not 1/pi")]
-pub const FIELD_UNITS_PER_FOOT: f32 = 0.318;
+pub use crate::app::FIELD_UNITS_PER_FOOT;
 
 /// How many times bigger the field is drawn than in v0.7.0, whose sizes on the screen the hits and
 /// the views keep (spec 014 research R4, R5).
@@ -40,13 +37,13 @@ const fn feet(length: f32) -> f32 {
 pub const MOUND_TOP_HEIGHT: f32 = 0.26;
 /// The mound's half-widths: across the pitch line (X) and along it (Z). An oval, a little
 /// longer toward home than it is wide.
-pub const MOUND_RADII: Vec2 = Vec2::new(9.0 * PITCH_UNITS_PER_FOOT, 10.0 * PITCH_UNITS_PER_FOOT);
+pub const MOUND_RADII: Vec2 = Vec2::new(feet(9.0), feet(10.0));
 /// Share of the mound's radius that is its flat top; beyond it the slope eases down to meet the
 /// field with no lip.
 const MOUND_PLATEAU_SHARE: f32 = 0.30;
 const _: () = assert!(MOUND_RADII.y > MOUND_RADII.x, "an oval, longer toward home");
 /// The rubber sits this far behind the mound's center, as on a regulation mound.
-const RUBBER_BEHIND_CENTER: f32 = 1.5 * PITCH_UNITS_PER_FOOT;
+const RUBBER_BEHIND_CENTER: f32 = feet(1.5);
 /// Rings and segments of the mound's mesh.
 const MOUND_RINGS: u32 = 24;
 const MOUND_SEGMENTS: u32 = 64;
@@ -500,11 +497,12 @@ mod tests {
         for pair in diamond.windows(2) {
             assert!((pair[0].distance(pair[1]) / FIELD_UNITS_PER_FOOT - 90.0).abs() < 0.001);
         }
-        let release = Vec3::new(0.0, 0.0, crate::app::PITCH_RELEASE_POSITION.z);
-        let pitching_distance = HOME.distance(release) / PITCH_UNITS_PER_FOOT;
-        assert!((pitching_distance - crate::app::PITCHING_DISTANCE_FEET).abs() < 0.001);
-        assert!(pitching_distance >= 60.5);
+        // Spec 014 FR-019: the rubber 60.5 ft from the plate, a little short of halfway to second.
+        let rubber = (pitcher_rubber_z() - HOME.z) / FIELD_UNITS_PER_FOOT;
+        assert!((rubber - 60.5).abs() < 0.01, "{rubber} ft");
+        assert_eq!(crate::app::PITCHING_DISTANCE_FEET, 60.5);
         let mound = mound_center();
+        assert!(mound.z < BASES[1].z / 2.0);
         assert!(mound.z > HOME.z && mound.z + MOUND_RADII.y < BASES[1].z);
     }
 
@@ -548,12 +546,15 @@ mod tests {
     }
 
     #[test]
-    fn what_stands_at_the_plate_and_the_mound_is_where_it_was_in_v0_7_0() {
-        let old = 50.0 / 325.0;
+    fn what_stands_at_the_plate_is_where_it_was_and_the_mound_moves_back_whole() {
         assert_eq!(HOME, Vec3::new(0.0, 0.0, -0.2));
-        assert_eq!(MOUND_RADII, Vec2::new(9.0 * old, 10.0 * old));
-        assert!((pitcher_rubber_z() - 12.418462).abs() < 1e-4);
-        assert!((mound_center().z - (pitcher_rubber_z() - 1.5 * old)).abs() < 1e-4);
+        // Spec 014 T028: the mound grows with the field and the pitcher does not. The release is as
+        // far in front of the rubber, and as high, as in v0.7.0.
+        assert_eq!(MOUND_RADII, Vec2::new(feet(9.0), feet(10.0)));
+        assert!((mound_center().z - (pitcher_rubber_z() - feet(1.5))).abs() < 1e-4);
+        let release = crate::app::PITCH_RELEASE_POSITION;
+        assert!((pitcher_rubber_z() - release.z - 1.08).abs() < 1e-3);
+        assert_eq!(release.y, 2.0);
         assert_eq!(
             BATTERS_BOX_CENTER,
             Vec3::new(1.085, 0.0, PITCH_CONTACT_POSITION.z)

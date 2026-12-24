@@ -4,15 +4,19 @@ use bevy::math::Vec3;
 
 use super::pitching::{Difficulty, Location, MatchUp, PitchPlan};
 
-/// Scene units a foot of the pitching distance and the mound is drawn as. The field and the hits
-/// have a scale of their own, `presentation::stadium::FIELD_UNITS_PER_FOOT` (spec 014 research R1).
-pub const PITCH_UNITS_PER_FOOT: f32 = 50.0 / 325.0;
-/// Lengthened from the regulation 60.5 feet so the pitch stays readable in the wider camera view.
-pub const PITCHING_DISTANCE_FEET: f32 = 75.0;
+/// Scene units a foot of the field, the mound and a hit is drawn as: the players' own scale, at
+/// which 1.9 units are 6 ft (spec 014 research R1). The rules of hits work in feet.
+#[allow(clippy::approx_constant, reason = "a measured scale, not 1/pi")]
+pub const FIELD_UNITS_PER_FOOT: f32 = 0.318;
+/// From the plate to the pitcher's rubber, as on a real field (spec 014 FR-019).
+pub const PITCHING_DISTANCE_FEET: f32 = 60.5;
+/// How far in front of the rubber the pitcher's arm lets the ball go, in scene units.
+const RELEASE_AHEAD_OF_RUBBER: f32 = 1.08;
 pub const PITCH_RELEASE_POSITION: Vec3 = Vec3::new(
     0.0,
     2.0,
-    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * PITCH_UNITS_PER_FOOT,
+    PITCH_CONTACT_POSITION.z + PITCHING_DISTANCE_FEET * FIELD_UNITS_PER_FOOT
+        - RELEASE_AHEAD_OF_RUBBER,
 );
 /// The middle of the strike zone, at the plate.
 pub const PITCH_CONTACT_POSITION: Vec3 = Vec3::new(0.0, 1.1, -0.2);
@@ -25,6 +29,10 @@ const _: () = assert!(
     "the glove is behind the deepest contact point (FR-017)"
 );
 
+/// The way from the plate to the glove, as a share of the way from the release to the plate.
+const GLOVE_SHARE: f32 = (PITCH_CONTACT_POSITION.z - CATCHER_GLOVE_DEPTH)
+    / (PITCH_RELEASE_POSITION.z - PITCH_CONTACT_POSITION.z);
+
 /// Rule steps a swing may be from the ideal step and still meet the ball.
 pub const CONTACT_WINDOW_STEPS: u64 = 15;
 /// Rule steps after the ideal step until a pitch is let go (spec 008 research R8).
@@ -32,8 +40,6 @@ pub const LET_GO_STEPS: u64 = 30;
 /// The lowest a pitched ball's center gets, in scene units: one that falls farther after the plate
 /// skids into the mitt (spec 008 research R2).
 pub const PITCH_HEIGHT_MIN: f32 = 0.12;
-
-const STEPS_PER_SECOND: f32 = 120.0;
 
 /// One thrown pitch: the path, speed and timing its plan gives it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,12 +51,14 @@ pub struct Pitch {
     /// The round's batter and pitcher.
     match_up: MatchUp,
     mph: u32,
-    /// The ball's path without its bend: the whole path of a pitch that does not break.
-    velocity: Vec3,
+    /// From the release to where it crosses the plate.
+    to_plate: Vec3,
     /// How far the ball breaks off a straight line by the time it is at the plate.
     bend: Vec3,
     elapsed_steps: u64,
     plate_step: u64,
+    /// Rule steps from the plate to the glove.
+    glove_steps: f32,
     ideal_contact_step: u64,
     window_start: u64,
     window_end: u64,
@@ -75,7 +83,6 @@ impl Pitch {
     ) -> Self {
         let ratio = plan.kind.speed_ratio();
         let plate_step = (difficulty.fastball_steps() as f32 / ratio).round() as u64;
-        let seconds_to_plate = plate_step as f32 / STEPS_PER_SECOND;
         let batter_location = batter_location(plan, match_up);
         let ideal_contact_step = plate_step.saturating_add_signed(batter_location.ideal_shift());
         let mut pitch = Self {
@@ -83,11 +90,11 @@ impl Pitch {
             plan,
             match_up,
             mph: (difficulty.fastball_mph() as f32 * ratio).round() as u32,
-            velocity: (match_up.pitcher.location(plan.location).target() - PITCH_RELEASE_POSITION)
-                / seconds_to_plate,
+            to_plate: match_up.pitcher.location(plan.location).target() - PITCH_RELEASE_POSITION,
             bend: match_up.pitcher.point(plan.kind.bend()),
             elapsed_steps: 0,
             plate_step,
+            glove_steps: difficulty.fastball_glove_steps() / ratio,
             ideal_contact_step,
             window_start: ideal_contact_step - CONTACT_WINDOW_STEPS,
             window_end: ideal_contact_step,
@@ -161,18 +168,20 @@ impl Pitch {
     }
 
     pub fn position_at(&self, fixed_step: u64) -> Vec3 {
-        self.position_after(fixed_step as f32 / STEPS_PER_SECOND)
+        let (step, plate) = (fixed_step as f32, self.plate_step as f32);
+        self.position_along(if step <= plate {
+            step / plate
+        } else {
+            1.0 + (step - plate) / self.glove_steps * GLOVE_SHARE
+        })
     }
 
-    /// The straight line to the target, plus the bend: none at the release or at the plate, and
-    /// growing with the square of the time, so most of it shows late (spec 008 research R2).
-    fn position_after(&self, seconds: f32) -> Vec3 {
-        let mut position = PITCH_RELEASE_POSITION + self.velocity * seconds;
-        // Skipped for a straight pitch, which keeps its path from before spec 008 bit for bit.
-        if self.bend != Vec3::ZERO {
-            let share = seconds * STEPS_PER_SECOND / self.plate_step as f32;
-            position += self.bend * (share * share - share);
-        }
+    /// The ball `share` of the way from the release to the plate, over 1 past it: on the straight
+    /// line to the target, plus the bend, which is none at the release and at the plate and grows
+    /// with the square of the way, so most of it shows late (spec 008 research R2).
+    fn position_along(&self, share: f32) -> Vec3 {
+        let mut position =
+            PITCH_RELEASE_POSITION + self.to_plate * share + self.bend * (share * share - share);
         position.y = position.y.max(PITCH_HEIGHT_MIN);
         position
     }
@@ -182,20 +191,14 @@ impl Pitch {
         self.location().target()
     }
 
-    /// Seconds from the release until the ball reaches the catcher's glove. No pitch bends toward or
-    /// away from the plate.
-    fn seconds_to_glove(&self) -> f32 {
-        (CATCHER_GLOVE_DEPTH - PITCH_RELEASE_POSITION.z) / self.velocity.z
-    }
-
     /// The last whole step before the ball reaches the catcher's glove.
     pub fn glove_step(&self) -> u64 {
-        (self.seconds_to_glove() * STEPS_PER_SECOND) as u64
+        self.plate_step + self.glove_steps as u64
     }
 
-    /// Where the ball reaches the catcher's glove.
+    /// Where the ball reaches the catcher's glove. No pitch bends toward or away from the plate.
     pub fn glove_point(&self) -> Vec3 {
-        self.position_after(self.seconds_to_glove())
+        self.position_along(1.0 + GLOVE_SHARE)
     }
 
     pub fn advance(&mut self) {
@@ -231,6 +234,9 @@ mod tests {
     };
     use crate::game::pitching::{Difficulty, Location, PitchType, places_outside};
 
+    /// When Starter's fastball is at the plate; the owner picked it by playing (spec 014 T033).
+    const PLATE: u64 = Difficulty::Starter.fastball_steps();
+
     fn starter(u: f32, v: f32) -> Pitch {
         let plan = PitchPlan {
             kind: PitchType::FourSeam,
@@ -240,15 +246,15 @@ mod tests {
     }
 
     #[test]
-    fn the_middle_starter_fastball_keeps_todays_timing() {
+    fn the_middle_starter_fastball_is_timed_by_when_it_is_at_the_plate() {
         let pitch = Pitch::new(7, Difficulty::Starter, PitchPlan::MIDDLE_FASTBALL);
         assert_eq!(pitch.id(), 7);
         assert_eq!(pitch.plan(), PitchPlan::MIDDLE_FASTBALL);
         assert_eq!(pitch.mph(), 85);
-        assert_eq!(pitch.plate_step(), 72);
-        assert_eq!(pitch.ideal_contact_step(), 72);
-        assert_eq!(pitch.valid_window(), 57..=87);
-        assert_eq!(pitch.let_go_step(), 102);
+        assert_eq!(pitch.plate_step(), PLATE);
+        assert_eq!(pitch.ideal_contact_step(), PLATE);
+        assert_eq!(pitch.valid_window(), PLATE - 15..=PLATE + 15);
+        assert_eq!(pitch.let_go_step(), PLATE + 30);
         assert_eq!(pitch.crossing(), PITCH_CONTACT_POSITION);
     }
 
@@ -273,20 +279,20 @@ mod tests {
     fn the_timing_follows_the_location() {
         // Inner pitches are hit sooner; an outer one's window is cut short by the glove.
         let inner = starter(1.0, 0.0);
-        assert_eq!(inner.ideal_contact_step(), 68);
-        assert_eq!(inner.valid_window(), 53..=83);
-        assert_eq!(inner.let_go_step(), 98);
+        assert_eq!(inner.ideal_contact_step(), PLATE - 4);
+        assert_eq!(inner.valid_window(), PLATE - 19..=PLATE + 11);
+        assert_eq!(inner.let_go_step(), PLATE + 26);
         let outer = starter(-1.0, 0.0);
-        assert_eq!(outer.ideal_contact_step(), 76);
-        assert_eq!(outer.valid_window(), 61..=87);
-        assert_eq!(outer.let_go_step(), 106);
+        assert_eq!(outer.ideal_contact_step(), PLATE + 4);
+        assert_eq!(outer.valid_window(), PLATE - 11..=PLATE + 15);
+        assert_eq!(outer.let_go_step(), PLATE + 34);
     }
 
     /// A pitch can still be swung at for 0.25 seconds after its ideal moment, past the window's
     /// end; only then was it let go (FR-003).
     #[test]
     fn a_pitch_expires_only_after_its_let_go_step() {
-        for (u, let_go) in [(0.0, 102), (0.5, 100), (-0.5, 104)] {
+        for (u, let_go) in [(0.0, PLATE + 30), (0.5, PLATE + 28), (-0.5, PLATE + 32)] {
             let mut pitch = starter(u, 0.0);
             assert_eq!(pitch.let_go_step(), let_go, "u {u}");
             for _ in 0..let_go {
@@ -320,7 +326,7 @@ mod tests {
             }
             assert_eq!(
                 shift,
-                starter(u, 0.0).ideal_contact_step() as i64 - 72,
+                starter(u, 0.0).ideal_contact_step() as i64 - PLATE as i64,
                 "{context}: height does not move it"
             );
             if u < 1.0 {
@@ -348,7 +354,7 @@ mod tests {
             assert_eq!(*window.start(), ideal - 15, "{context}");
             assert!(pitch.let_go_step() > *window.end(), "{context}");
         }
-        assert_eq!(starter(0.0, 0.0).valid_window(), 57..=87);
+        assert_eq!(starter(0.0, 0.0).valid_window(), PLATE - 15..=PLATE + 15);
     }
 
     // --- Spec 008 T033: every pitch type's path (FR-011, FR-018a) ---
@@ -391,19 +397,20 @@ mod tests {
 
     #[test]
     fn every_type_takes_its_own_time_and_shows_its_own_speed() {
-        // (type, Medium's steps to the plate and the mph shown, and Hard's)
-        for (kind, medium, hard) in [
-            (PitchType::FourSeam, (60, 91), (54, 97)),
-            (PitchType::TwoSeam, (62, 88), (56, 94)),
-            (PitchType::Slider, (68, 80), (61, 85)),
-            (PitchType::Changeup, (71, 76), (64, 81)),
-            (PitchType::Curveball, (77, 71), (69, 76)),
+        // (type, its share of the fastball's speed in hundredths, and the mph Medium and Hard show)
+        for (kind, share, medium, hard) in [
+            (PitchType::FourSeam, 100, 91, 97),
+            (PitchType::TwoSeam, 97, 88, 94),
+            (PitchType::Slider, 88, 80, 85),
+            (PitchType::Changeup, 84, 76, 81),
+            (PitchType::Curveball, 78, 71, 76),
         ] {
             for (difficulty, expected) in [(Difficulty::Medium, medium), (Difficulty::Hard, hard)] {
                 let location = Location::MIDDLE;
                 let pitch = Pitch::new(1, difficulty, PitchPlan { kind, location });
-                let shown = (pitch.plate_step(), pitch.mph());
-                assert_eq!(shown, expected, "{difficulty:?} {kind:?}");
+                assert_eq!(pitch.mph(), expected, "{difficulty:?} {kind:?}");
+                let steps = (difficulty.fastball_steps() * 100 + share / 2) / share;
+                assert_eq!(pitch.plate_step(), steps, "{difficulty:?} {kind:?}");
             }
         }
     }
@@ -461,7 +468,8 @@ mod tests {
         let rise = top - PITCH_RELEASE_POSITION.y;
         assert!((0.1..0.3).contains(&rise), "rises {rise} first");
         let angle = angle_between_releases(&curveball, &medium(PitchType::FourSeam, 0.0, 0.0));
-        assert!((8.0..12.0).contains(&angle), "a loopy {angle} degrees");
+        // It was 8 to 12 before the mound moved back: the same bend over a longer way (spec 014).
+        assert!((5.0..8.0).contains(&angle), "a loopy {angle} degrees");
     }
 
     #[test]
@@ -561,12 +569,12 @@ mod tests {
         };
         assert_eq!(
             against(Hand::Right).ideal_contact_step(),
-            76,
+            PLATE + 4,
             "later outside"
         );
         assert_eq!(
             against(Hand::Left).ideal_contact_step(),
-            68,
+            PLATE - 4,
             "sooner inside"
         );
         for match_up in match_ups() {
@@ -582,7 +590,7 @@ mod tests {
 
     // --- Spec 011 T015: a left-handed pitcher's pitch is the mirror (SC-003, FR-014) ---
 
-    use super::PITCH_UNITS_PER_FOOT;
+    use super::FIELD_UNITS_PER_FOOT;
     use crate::game::hitting::HitRng;
     use crate::game::pitching::{PitcherRead, choose, mirror_point, pitch_rng};
 
@@ -617,7 +625,7 @@ mod tests {
 
     #[test]
     fn a_left_handed_pitchers_pitch_is_the_mirror_of_a_right_handers() {
-        let inch = PITCH_UNITS_PER_FOOT / 12.0;
+        let inch = FIELD_UNITS_PER_FOOT / 12.0;
         let mut steps = 0;
         for (difficulty, plan) in every_plan() {
             for batter in [Hand::Right, Hand::Left] {
@@ -748,8 +756,89 @@ mod tests {
         assert!(misses >= pitches / 5, "{misses} misses of {pitches}");
     }
 
-    /// Spec 008 T003: the one pitch of specs 001 to 007, recorded before any spec 008 rule
-    /// change. The middle Starter fastball must keep this path bit for bit (FR-010).
+    // --- Spec 014 T027: the mound moves back (contracts/mound-and-timing.md) ---
+
+    /// Adds the bytes of `values` to an FNV-1a hash.
+    fn hash_in(hash: &mut u64, values: impl IntoIterator<Item = u64>) {
+        for byte in values.into_iter().flat_map(u64::to_le_bytes) {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(0x0100_0000_01B3);
+        }
+    }
+
+    /// Where each pitch crosses, its speed shown, and how early and late it may be hit, recorded
+    /// from v0.7.0 before the mound moved. A pitch from further away is faster on its way in, and
+    /// would be in the glove sooner; it must not take late swings away (FR-021).
+    #[test]
+    fn every_pitch_crosses_and_can_be_hit_as_in_v0_7_0() {
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        for (difficulty, plan) in every_plan() {
+            for match_up in match_ups() {
+                let pitch = Pitch::for_match_up(1, difficulty, plan, match_up);
+                let context = format!("{difficulty:?} {plan:?} {match_up:?}");
+                let at_plate = pitch.position_at(pitch.plate_step());
+                assert!(at_plate.distance(pitch.crossing()) < 0.01, "{context}");
+                let ideal = pitch.ideal_contact_step();
+                let window = pitch.valid_window();
+                hash_in(
+                    &mut hash,
+                    pitch
+                        .crossing()
+                        .to_array()
+                        .map(|value| value.to_bits().into()),
+                );
+                hash_in(
+                    &mut hash,
+                    [
+                        u64::from(pitch.mph()),
+                        ideal.wrapping_sub(pitch.plate_step()),
+                        ideal - window.start(),
+                        window.end() - ideal,
+                        pitch.let_go_step() - ideal,
+                    ],
+                );
+            }
+        }
+        assert_eq!(hash, 0x81a0_ae60_012b_d9cd, "{hash:#018x}");
+    }
+
+    /// The same steps early or late, the same swing gives the same hit as before the mound moved,
+    /// recorded then (FR-021).
+    #[test]
+    fn a_swing_as_early_or_late_gives_the_hit_it_gave_before_the_mound_moved() {
+        use crate::game::hitting::LoadState;
+        use crate::game::swing::SwingResult;
+        let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+        let mut swings = 0;
+        for (index, (difficulty, plan)) in every_plan().into_iter().step_by(7).enumerate() {
+            let match_up = match_ups()[index % 4];
+            let pitch = Pitch::for_match_up(1, difficulty, plan, match_up);
+            for (load, offset) in [LoadState::None, LoadState::Perfect, LoadState::Over]
+                .into_iter()
+                .flat_map(|load| (-17_i64..=17).map(move |offset| (load, offset)))
+            {
+                let step = pitch.ideal_contact_step().saturating_add_signed(offset);
+                let seed = index as u64 * 41 + (offset + 17) as u64;
+                let result = SwingResult::resolve_pitch(seed % 10 + 1, step, load, &pitch, seed);
+                let launch = result.launch();
+                hash_in(
+                    &mut hash,
+                    [
+                        launch.exit_speed().to_bits().into(),
+                        launch.launch_deg().to_bits().into(),
+                        launch.spray_deg().to_bits().into(),
+                        result.points().into(),
+                    ],
+                );
+                swings += 1;
+            }
+        }
+        assert!(swings > 50_000, "{swings} swings");
+        assert_eq!(hash, 0xfc47_9e1a_e0b3_384d, "{hash:#018x}");
+    }
+
+    /// Spec 008 T003: the middle Starter fastball must keep this path bit for bit (FR-010).
+    /// Recorded again when spec 014 moved the mound back and set its time.
     #[test]
     fn todays_pitch_path_is_pinned() {
         let pitch = crate::app::new_pitch(0);
@@ -762,6 +851,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(hash, 0x3803_f8e8_f12d_aad5, "today's pitch path changed");
+        assert_eq!(
+            hash, 0x9c45_b115_7a28_a50c,
+            "today's pitch path changed: {hash:#x}"
+        );
     }
 }

@@ -401,8 +401,11 @@ async function longestAfter(page, key) {
   return longestFrameSince(page, from);
 }
 
+/** Milliseconds from Start to Starter's fastball at the plate: the windup's 1.25 s and its 0.65, less a press's delay. */
+const TO_THE_PLATE = 1_860;
+
 /**
- * Starts a round with Enter and swings at its first two pitches as they cross the plate: about 1.8
+ * Starts a round with Enter and swings at its first two pitches as they cross the plate: about 2
  * seconds after Start, then after the first one's result. Returns the longest frame of each pitch
  * on its way and of each swing, and each swing's MISS pixels.
  */
@@ -411,13 +414,13 @@ async function firstTwoPitches(page) {
   const now = () => page.evaluate(() => performance.now());
   let from = await now();
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(1_810);
+  await page.waitForTimeout(TO_THE_PLATE);
   longest.pitches.push(await longestFrameSince(page, from));
   longest.swings.push(await longestAfter(page, "Space"));
   longest.missed.push(await pixelsOfMiss(page));
   await page.waitForTimeout(1_690);
   from = await now();
-  await page.waitForTimeout(1_810);
+  await page.waitForTimeout(TO_THE_PLATE);
   longest.pitches.push(await longestFrameSince(page, from));
   longest.swings.push(await longestAfter(page, "Space"));
   longest.missed.push(await pixelsOfMiss(page));
@@ -980,7 +983,8 @@ async function pauseAndOpenSettings(page, touch) {
 }
 
 test("a batter changed mid-round waits for the next round, and Settings says so", async ({ page }, testInfo) => {
-  test.setTimeout(FULL_ROUND);
+  // A look at every swing makes this the slowest round: up to 155 seconds on an emulated tablet.
+  test.setTimeout(360_000);
   const touch = testInfo.project.metadata.touch;
   // The camera turns after a hit to left field, which puts a right-hander on the right of the
   // screen. With reduced motion it does not chase the ball, so the side is always the batter's own.
@@ -1018,7 +1022,7 @@ test("a batter changed mid-round waits for the next round, and Settings says so"
   // The batter stays to the last pitch. The round's end writes the best score.
   const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const sides = [];
-  const deadline = Date.now() + 150_000;
+  const deadline = Date.now() + 240_000;
   let ended = false;
   while (Date.now() < deadline && !ended) {
     const side = await batterSide(page);

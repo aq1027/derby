@@ -2834,8 +2834,12 @@ mod tests {
 
     const SEGMENTS: usize = LOAD_GAUGE_SEGMENTS;
 
+    /// Starter's parts in v0.7.0: how the meter reads its parts does not depend on their length,
+    /// which follows the pitch's time (spec 014 T030).
+    const V070_PARTS: super::LoadParts = super::LoadParts::new(42, 84);
+
     fn gauge(held: u64) -> LoadGaugeReading {
-        LoadGaugeReading::after(held, Difficulty::Starter.load_parts())
+        LoadGaugeReading::after(held, V070_PARTS)
     }
 
     /// Spec 008 T038: the meter before modes, 12 segments over 126 steps.
@@ -2909,18 +2913,6 @@ mod tests {
 
     #[test]
     fn load_meter_lights_one_part_per_load_kind_at_every_boundary() {
-        assert_eq!(
-            (
-                crate::game::pitching::Difficulty::Starter
-                    .load_parts()
-                    .perfect_from(),
-                crate::game::pitching::Difficulty::Starter
-                    .load_parts()
-                    .over_from(),
-            ),
-            (42, 84),
-            "data-model.md"
-        );
         let reading = |phase, lit| LoadGaugeReading { phase, lit };
         let (tap, perfect, over) = (
             LoadGaugePhase::Tap,
@@ -2944,10 +2936,7 @@ mod tests {
         // The meter reads the rules' own load state, so at the swing it shows the load the
         // swing gets, and each part lights only its own segments.
         for held in 1..=200 {
-            let expected = match LoadState::from_held(
-                held,
-                crate::game::pitching::Difficulty::Starter.load_parts(),
-            ) {
+            let expected = match LoadState::from_held(held, V070_PARTS) {
                 LoadState::None => panic!("held {held} is a load"),
                 LoadState::Tap { .. } => tap,
                 LoadState::Perfect => perfect,
@@ -2957,10 +2946,7 @@ mod tests {
             assert_eq!(reading.phase, expected, "held {held}");
             assert!(part_range(expected).contains(&reading.lit), "held {held}");
         }
-        assert_eq!(
-            LoadState::from_held(0, crate::game::pitching::Difficulty::Starter.load_parts()),
-            LoadState::None
-        );
+        assert_eq!(LoadState::from_held(0, V070_PARTS), LoadState::None);
         let lit: Vec<_> = (0..=500).map(|held| gauge(held).lit).collect();
         assert!(
             lit.windows(2).all(|pair| pair[0] <= pair[1]),
@@ -3126,12 +3112,13 @@ mod tests {
         assert_eq!(gauge_label(&mut app), "TAP");
         assert!((1..=4).contains(&lit_segments(&mut app)));
 
-        keep_holding(&mut app, 30);
+        let parts = Difficulty::Starter.load_parts();
+        keep_holding(&mut app, parts.perfect_from() - 10);
         assert_eq!(gauge_label(&mut app), "PERFECT");
         assert!(visible::<LoadGaugeNotch>(&mut app));
         assert!((5..=8).contains(&lit_segments(&mut app)));
 
-        keep_holding(&mut app, 50);
+        keep_holding(&mut app, parts.over_from() - parts.perfect_from());
         assert_eq!(gauge_label(&mut app), "OVER");
         assert!(visible::<LoadGaugeNotch>(&mut app));
         assert_eq!(notch_positions(&mut app), [4, 8]);
@@ -3207,8 +3194,11 @@ mod tests {
 
     #[test]
     fn the_meter_shows_the_power_at_the_swing_in_its_pwr_column() {
+        let parts = Difficulty::Starter.load_parts();
+        let lit = |held| LoadGaugeReading::after(held, parts).lit;
+        let (perfect, over) = (parts.perfect_from() + 10, parts.over_from() + 20);
         let mut app = ui_app();
-        swing_ideal_loaded(&mut app, Some(50));
+        swing_ideal_loaded(&mut app, Some(perfect));
         assert!(visible::<MeterRoot>(&mut app));
         assert_eq!(
             marks_after::<PowerSegment, PowerNotch>(&mut app),
@@ -3224,15 +3214,15 @@ mod tests {
             .0
             .clone();
         assert_eq!(label, "PWR");
-        assert_eq!(power_lit(&mut app), (gauge(50).lit, 0), "a perfect load");
+        assert_eq!(power_lit(&mut app), (lit(perfect), 0), "a perfect load");
 
         let mut app = ui_app();
-        swing_ideal_loaded(&mut app, Some(100));
-        assert_eq!(power_lit(&mut app), (8, gauge(100).lit - 8), "into the red");
+        swing_ideal_loaded(&mut app, Some(over));
+        assert_eq!(power_lit(&mut app), (8, lit(over) - 8), "into the red");
 
         let mut app = ui_app();
         swing_ideal_loaded(&mut app, Some(20));
-        assert_eq!(power_lit(&mut app), (gauge(20).lit, 0), "a tap");
+        assert_eq!(power_lit(&mut app), (lit(20), 0), "a tap");
 
         let mut app = ui_app();
         swing_ideal(&mut app);

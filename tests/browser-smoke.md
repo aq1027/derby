@@ -1716,3 +1716,45 @@ and B, 1.65 and 2.0, built outside the repository. Turbo is 3.0 in both.
 Asked which pace feels better on Natural, with the four `The hits` steps listed and v0.7.0 on the same page. **A is kept**: Natural 1.5,
 Quick 1.8 and Turbo 3.0 path points a step, from a start of 1.7 (SC-006). No browser, viewport or input was named. The build given was the
 one checked above, on the PC. Phone and tablet: emulated, checked by Claude only, above.
+
+## Spec 014 User Story 4, the mound and the timing (T032) - passed, run by Claude; phones and tablets emulated
+
+Recorded 2026-12-23 on `014-field-scale` at `29d2908` plus the uncommitted changes of T002 to T031, with the middle pitch times (fastball
+90, 75 and 68 steps). Two more builds, fast (72, 60, 54) and slow (113, 94, 85), were made outside the repository.
+
+- [x] Where every pitch crosses, how early and late it can be hit, the speed shown, and the hit that each swing gives were recorded before
+      the mound moved, and pass with all three times. So do the golden rounds, with their results unedited (FR-021).
+- [x] Format, lints, the wasm check, and `cargo test`: every one of 747 and 25 passed, 2 ignored. Three tests that failed in the full run
+      or with the slow times had hold times written for a 72-step pitch; they were edited and run again on their own.
+- [x] The same tests with the other two times: all passed but recorded paths and poses, tests with hold times for one pitch time, and two
+      real differences. Fast: the earliest swings wait 11 steps for the ball, not 10. Slow: in Hard, an overswing needs a load begun at
+      the very start of the windup.
+- [x] Playwright with WebKit, in three groups at the same time and the tests that measure time alone after them: 97 passed, 33 skipped,
+      no retries. The first pitch and swing are as smooth as the second.
+- [x] `.wasm` 9,481,777 bytes, 3,527 more than v0.7.0.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720), four swings: 55.8 to 56.1 frames a second and a median of 18.0 ms
+      in four runs, as before this story. One run had one frame of 120 ms; it did not come again in the next three.
+- [x] Looked at: the windup, the release and the pitch in both views at 1280x720 and from the plate at 844x390, next to User Story 3's
+      build; line drives and a home run, one with both hands left. The ball was 28% smaller at the release and is now drawn as big as before.
+- Not looked at: Medium's and Hard's pitches in pictures. No real phone.
+
+### T033, the owner's playtest (2026-12-23): the mound is kept, with their own pitch times
+
+"I like fast and the new distance, however wondering if starter is 0.65, medium is 0.55, and hard is 0.45?" The new distance is **kept**
+(FR-022, SC-007), and the fastball takes 78, 66 and 54 steps. No browser, viewport or input was named. They had not yet played these
+exact times when this was written: Hard's is the fast build's, and the other two are 0.05 s longer than it.
+
+The checks of T032 again, with these times:
+
+- [x] Format, lints, the wasm check, and `cargo test`: 747 and 25 passed, 2 ignored; one of them after its limit was changed, on its
+      own. A swing at the window's start now waits up to 11 steps for the ball on Starter and 12 on Medium and Hard, and the test covers
+      all three; it covered Starter only.
+- [x] Playwright with WebKit, in four groups and the timed ones alone: 97 passed, 33 skipped. "A batter changed mid-round" needed a second
+      try twice. On the emulated tablet its round had not ended in the 150 s the test allowed; the same round takes 123 and 153 s on this
+      build and 115 and 126 s on User Story 3's, so it was slow, not stuck, and the limit is now 240 s. On desktop, Settings was not seen
+      in 15 s once, while the other groups ran; it passed three times out of three after that.
+- [x] `.wasm` 9,481,833 bytes, 3,583 more than v0.7.0.
+- [x] Frame rate, as in T032: 60.0 frames a second, median 16.7 ms, none over 20 ms, the same as User Story 3's build beside it.
+- Not looked at again in pictures. No real phone.
+
+"Yes, finish the spec" (2026-12-24), asked whether these times feel right, with a build that has them on the page.

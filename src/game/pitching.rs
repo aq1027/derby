@@ -79,12 +79,23 @@ impl Difficulty {
     /// Every mode, easiest first, in the order of the variants.
     pub const ALL: [Self; 3] = [Self::Starter, Self::Medium, Self::Hard];
 
-    /// Rule steps a four-seam fastball takes from the release to the plate.
+    /// Rule steps a four-seam fastball takes from the release to the plate (spec 014 research R7).
     pub const fn fastball_steps(self) -> u64 {
         match self {
-            Difficulty::Starter => 72,
-            Difficulty::Medium => 60,
+            Difficulty::Starter => 78,
+            Difficulty::Medium => 66,
             Difficulty::Hard => 54,
+        }
+    }
+
+    /// Rule steps it takes from the plate on to the glove, which end how late it can be hit. They
+    /// are v0.7.0's: a pitch from further back is faster on its way in, and slows to this once it
+    /// is past the plate, or it would take late swings away (spec 014 FR-021).
+    pub const fn fastball_glove_steps(self) -> f32 {
+        match self {
+            Difficulty::Starter => 15.9,
+            Difficulty::Medium => 13.3,
+            Difficulty::Hard => 11.9,
         }
     }
 
@@ -98,12 +109,16 @@ impl Difficulty {
     }
 
     /// When a held load is perfect and when it is an overswing: the same for every pitch, so the
-    /// load meter never gives one away (spec 008 research R7).
+    /// load meter never gives one away (spec 008 research R7). Both follow the fastball's time, so a
+    /// load begun at the same point of it is worth the same as in v0.7.0 (spec 014 research R7).
     pub const fn load_parts(self) -> LoadParts {
-        match self {
-            Difficulty::Starter => LoadParts::new(42, 84),
-            Difficulty::Medium | Difficulty::Hard => LoadParts::new(36, 96),
-        }
+        let (perfect, over, of) = match self {
+            Difficulty::Starter => (42, 84, 72),
+            Difficulty::Medium => (36, 96, 60),
+            Difficulty::Hard => (36, 96, 54),
+        };
+        let fastball = self.fastball_steps();
+        LoadParts::new(perfect * fastball / of, over * fastball / of)
     }
 
     /// The mode `direction` (1 or -1) along the title's picker, wrapping around.
@@ -587,7 +602,6 @@ mod tests {
         assert_eq!(middle.ideal_shift(), 0);
         assert!(middle.is_strike());
         assert_eq!(Difficulty::default(), Difficulty::Starter);
-        assert_eq!(Difficulty::Starter.fastball_steps(), 72);
         assert_eq!(Difficulty::Starter.fastball_mph(), 85);
     }
 
@@ -664,7 +678,8 @@ mod tests {
                     .expect("one of the three spots");
                 thrown[spot] += 1;
                 let pitch = Pitch::new(1, Difficulty::Starter, plan);
-                assert_eq!(pitch.plate_step(), 72, "today's speed at every spot");
+                let fastball = Difficulty::Starter.fastball_steps();
+                assert_eq!(pitch.plate_step(), fastball, "one speed at every spot");
             }
         }
         assert_eq!(thrown.iter().sum::<u32>(), 10_000);
