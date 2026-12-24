@@ -1663,3 +1663,30 @@ emulated, checked by Claude only, above.
 
 - The foul lines ran through the batter's boxes to the plate, as in v0.7.0. Fixed: they start at the boxes' front chalk, with a test.
 - The mound is too close to home. Known, and told before the playtest: User Story 4 moves it (T027 to T033).
+
+## Spec 014 User Story 2, the real fence (T021) - passed, run by Claude; phones and tablets emulated
+
+Recorded 2026-12-23 on `014-field-scale` at `29d2908` plus the uncommitted changes of T002 to T020 and the foul lines.
+
+- [x] The new code with v0.7.0's numbers (325 ft all round, no boost) first: every recorded pitch, hit, flight and round passed
+      unedited. Only then were the numbers changed, and the hits and rounds they change recorded again (T018).
+- [x] Format, lints, the wasm check, and `cargo test`: 742 and 25 passed, 2 ignored. The directions, angles and spins of all hits, and
+      the speeds of those of 100 ft/s or less, are v0.7.0's.
+- [x] Home runs per ten, 20,000 simulated swings for each load and difficulty, v0.7.0 then now (SC-008 allows 1.0), for no load, tap,
+      perfect load and overswing. Starter: 6.5 6.5, 8.1 8.1, 9.2 9.1, 3.4 2.8. Medium: 4.2 4.2, 5.9 5.9, 8.3 8.2, 2.8 2.2. Hard: 3.2 3.2,
+      4.7 4.8, 7.5 7.5, 2.4 2.0.
+- [x] The camera sweeps of T007 and T011 over the harder hits: the ball in the frame at every step, spec 005's limits unedited.
+- [x] Playwright with WebKit, in two halves at the same time: 97 passed, 33 skipped, no retries. A Hard round now starts a new best and
+      leaves v0.7.0's three byte for byte.
+- [x] `.wasm` 9,481,617 bytes, 3,367 more than v0.7.0.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720), four swings: 55.9 frames a second, a median of 18.0 ms and no
+      frame over 20 ms, in two runs of this build and one each of v0.7.0 and User Story 1.
+- [x] Looked at: a foul, line drive, fly ball, pop-ups, home runs and a miss, over both views and all four themes; reduced motion from
+      the plate; a 1194x834 window; an **emulated** iPhone 15 landscape. The foul lines stop at the boxes.
+- Not looked at: a home run that only just clears the fence (covered by `cargo test`). No real phone.
+
+### T022, the owner's playtest (2026-12-23): "Keep it"
+
+Asked whether to keep the real fence with the scaled hitting, next to User Story 1's build with the 325 ft fence, with the steps of `The
+real fence` listed. **Kept** (FR-014, SC-009), so best scores start new. No browser, viewport or input was named. The build given was the
+one checked above, on the PC. Phone and tablet: emulated, checked by Claude only, above.

@@ -184,7 +184,7 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
   expect(await findPrimaryButton(page), "the title's Start button is gone").toBeNull();
 
   // Swing at every pitch until the round ends. A fresh browser has no saved best, so the first
-  // finished round always writes `derby.record`: a cheap signal that Results is up, where
+  // finished round always writes `derby.record.park`: a cheap signal that Results is up, where
   // screenshots during play are slow with software rendering.
   const deadline = Date.now() + 150_000;
   let taps = 0;
@@ -193,7 +193,7 @@ test("a full round by touch: Start, ten pitches swung in the swing half, Results
     await page.touchscreen.tap(swingAt.x, swingAt.y);
     taps++;
     await page.waitForTimeout(400);
-    record = await page.evaluate(() => localStorage.getItem("derby.record"));
+    record = await page.evaluate(() => localStorage.getItem("derby.record.park"));
   }
   expect(record, `Results after ${taps} swing taps`).not.toBeNull();
   await waitForSettledCanvas(page);
@@ -281,6 +281,10 @@ test("Hard, picked before: pitches let go, then ten swings to the results and Ha
   page,
 }, testInfo) => {
   test.setTimeout(FULL_ROUND);
+  // Bests set on the old fence are kept, and a round on the real one starts a new best (spec 014 FR-009).
+  await page.addInitScript((bests) => {
+    for (const [name, best] of Object.entries(bests)) localStorage.setItem(name, JSON.stringify(best));
+  }, BESTS_BY_V0_4_0);
   const before = { ...SAVED_BY_V0_2_0, difficulty: "hard" };
   const problems = await letPitchesGo(page, testInfo, before, "hard");
   await expectSettingsKept(page, before, { ...VERSION_9, camera_height: "middle", ball_flight: "natural", batter_hand: "right", pitcher_hand: "right" });
@@ -295,10 +299,13 @@ test("Hard, picked before: pitches let go, then ten swings to the results and Ha
     await page.waitForTimeout(400);
     // Early in the round, a few looks at what a swing in Hard reads as.
     if (swings % 5 === 0 && swings <= 20) await shot(page, testInfo, `hard-swing-${swings / 5}`);
-    record = await page.evaluate(() => localStorage.getItem("derby.record.hard"));
+    record = await page.evaluate(() => localStorage.getItem("derby.record.park.hard"));
   }
   expect(record, `Results after ${swings} swing presses`).not.toBeNull();
-  expect(await page.evaluate(() => localStorage.getItem("derby.record")), "Starter's best").toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("derby.record.park")), "Starter's best").toBeNull();
+  for (const [name, best] of Object.entries(BESTS_BY_V0_4_0)) {
+    expect(await page.evaluate((name) => localStorage.getItem(name), name), name).toBe(JSON.stringify(best));
+  }
   await waitForSettledCanvas(page);
   await shot(page, testInfo, "hard-results");
   expect(problems).toEqual([]);
@@ -1019,7 +1026,7 @@ test("a batter changed mid-round waits for the next round, and Settings says so"
     if (touch) await page.touchscreen.tap(width * 0.75, height * 0.6);
     else await page.keyboard.press("Space");
     await page.waitForTimeout(300);
-    ended = await page.evaluate(() => localStorage.getItem("derby.record") !== null);
+    ended = await page.evaluate(() => localStorage.getItem("derby.record.park") !== null);
   }
   expect(ended, "the round ends").toBe(true);
   expect(sides.length, "looks at the batter").toBeGreaterThan(10);

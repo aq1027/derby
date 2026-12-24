@@ -1,13 +1,13 @@
 //! Ball flight after contact (spec 003, research R5).
 //!
 //! A fixed 120 Hz semi-implicit Euler step with gravity, air drag, and spin (Magnus) force. The
-//! fence is a 325-foot circle, 8 feet high: a fair ball crossing above it is a home run, judged at
+//! fence is 330 feet away down the lines and 400 in center, 8 feet high (spec 014): a fair ball crossing above it is a home run, judged at
 //! the crossing; one reaching it lower stops at the wall and drops. Every ball bounces and rolls
 //! to rest for display; grounders are scored where they stop (at most 180 feet), other hits where
 //! they first land. The path is computed once by the rules and replayed by the presentation, so
 //! the ball on screen lands where it was scored (FR-013).
 
-use bevy::math::{Vec3, Vec3Swizzles};
+use bevy::math::{Vec2, Vec3, Vec3Swizzles};
 
 use super::Feet;
 use super::hitting::{
@@ -16,7 +16,9 @@ use super::hitting::{
 };
 
 pub const GRAVITY_FEET_PER_SECOND_SQUARED: f32 = 32.174;
-pub const DEFAULT_FENCE_DISTANCE_FEET: f32 = 325.0;
+/// The fence's distance from home down both foul lines, and in dead center.
+pub const FENCE_LINE_FEET: f32 = 330.0;
+pub const FENCE_CENTER_FEET: f32 = 400.0;
 pub const FIXED_STEP_SECONDS: f32 = 1.0 / 120.0;
 /// Safety limit: a flight ends after this many steps (about 16.7 s) wherever the ball is.
 pub const MAX_FLIGHT_STEPS: u32 = 2_000;
@@ -24,6 +26,18 @@ pub const MAX_FLIGHT_STEPS: u32 = 2_000;
 pub const MAX_FLIGHT_FEET: f32 = 600.0;
 pub const HOME_RUN_HEIGHT_FEET: f32 = 8.0;
 pub const CONTACT_ORIGIN_FEET: Vec3 = Vec3::new(0.0, 3.0, 0.0);
+
+/// The fence's distance from home in feet, toward `direction` (across to left field, and out to
+/// center) of any length. The rules judge by it and the field is drawn from it. Between the lines
+/// it is the line's distance plus the rest times the cosine of twice the angle from center, so it
+/// has no corner; past them it stays the line's.
+pub fn fence_feet(direction: Vec2) -> f32 {
+    let (across, out) = (direction.x * direction.x, direction.y * direction.y);
+    if direction.y <= 0.0 || across >= out {
+        return FENCE_LINE_FEET;
+    }
+    FENCE_LINE_FEET + (FENCE_CENTER_FEET - FENCE_LINE_FEET) * (out - across) / (out + across)
+}
 
 /// Where the ball is in its flight (data-model.md `Flight` state transitions).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,14 +205,13 @@ impl BallFlight {
 
     /// The fence is judged once, where the ball reaches it.
     fn check_fence(&mut self, before: Vec3) {
-        let (was, now) = (before.xz().length(), self.position.xz().length());
-        if self.crossed_fence
-            || self.stopped
-            || !(was < DEFAULT_FENCE_DISTANCE_FEET && now >= DEFAULT_FENCE_DISTANCE_FEET)
-        {
+        // How far short of the fence it is, in its own direction.
+        let short = |point: Vec3| fence_feet(point.xz()) - point.xz().length();
+        let (was, now) = (short(before), short(self.position));
+        if self.crossed_fence || self.stopped || !(was > 0.0 && now <= 0.0) {
             return;
         }
-        let share = (DEFAULT_FENCE_DISTANCE_FEET - was) / (now - was);
+        let share = was / (was - now);
         let crossing = before.lerp(self.position, share);
         if self.landing.is_none() && crossing.y >= HOME_RUN_HEIGHT_FEET {
             self.crossed_fence = true;
@@ -302,14 +315,15 @@ pub fn simulate_flight(launch: &Launch) -> Option<Flight> {
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::{Vec3, Vec3Swizzles};
+    use bevy::math::{Vec2, Vec2Swizzles, Vec3, Vec3Swizzles};
 
     use super::{
         BallFlight, CONTACT_ORIGIN_FEET, FIXED_STEP_SECONDS, Flight,
-        GRAVITY_FEET_PER_SECOND_SQUARED, MAX_FLIGHT_FEET, MAX_FLIGHT_STEPS, simulate_flight,
+        GRAVITY_FEET_PER_SECOND_SQUARED, MAX_FLIGHT_FEET, MAX_FLIGHT_STEPS, fence_feet,
+        simulate_flight,
     };
     use crate::game::hitting::{
-        FENCE_FEET, FieldZone, GROUNDER_MAX_FEET, HitRng, HitType, Launch, spray_deg_of,
+        FieldZone, GROUNDER_MAX_FEET, HitRng, HitType, Launch, spray_deg_of,
     };
 
     fn launch(spray_deg: f32, launch_deg: f32, speed: f32, backspin: f32, sidespin: f32) -> Launch {
@@ -343,7 +357,7 @@ mod tests {
     fn marks_a_high_fence_crossing_as_home_run() {
         let flight = simulate_flight(&launch(0.0, 30.0, 165.0, 2_000.0, 0.0)).unwrap();
         assert!(flight.crossed_fence);
-        assert!(flight.scored_distance.value() > FENCE_FEET);
+        assert!(flight.scored_distance.value() > fence_feet(flight.landing.xz()));
     }
 
     #[test]
@@ -395,11 +409,11 @@ mod tests {
         let flight = simulate_flight(&launch(30.0, 30.0, 165.0, 2_000.0, 0.0)).unwrap();
         assert!(flight.crossed_fence);
         assert!(
-            (flight.landing.xz().length() - FENCE_FEET).abs() < 0.01,
+            (flight.landing.xz().length() - fence_feet(flight.landing.xz())).abs() < 0.01,
             "landing at the fence, not where the ball later comes down: {}",
             flight.landing
         );
-        assert!(flight.scored_distance.value() > FENCE_FEET);
+        assert!(flight.scored_distance.value() > fence_feet(flight.landing.xz()));
         assert!((flight.landing_spray_deg - 30.0).abs() < 1e-3);
         assert!(flight.fair);
     }
@@ -482,7 +496,8 @@ mod tests {
     #[test]
     fn a_ball_reaching_the_fence_below_its_top_stops_there() {
         // A liner 15 feet short of the wall, reaching it under 8 feet.
-        let origin = Vec3::new(0.0, 4.0, FENCE_FEET - 15.0);
+        let fence = fence_feet(Vec2::Y);
+        let origin = Vec3::new(0.0, 4.0, fence - 15.0);
         let mut flight = BallFlight::new(origin, &launch(0.0, 12.0, 100.0, 0.0, 0.0)).unwrap();
         let mut path = vec![flight.position()];
         while flight.advance() {
@@ -490,14 +505,80 @@ mod tests {
         }
         assert!(!flight.is_home_run());
         let landing = flight.landing().unwrap();
-        assert!((landing.xz().length() - FENCE_FEET).abs() < 0.01);
-        assert!((flight.scored_distance().value() - FENCE_FEET).abs() < 0.01);
-        assert!(path.iter().all(|p| p.xz().length() <= FENCE_FEET + 0.01));
+        assert!((landing.xz().length() - fence).abs() < 0.01);
+        assert!((flight.scored_distance().value() - fence).abs() < 0.01);
+        assert!(path.iter().all(|p| p.xz().length() <= fence + 0.01));
         assert_eq!(flight.position().y, 0.0);
         assert!(
-            (flight.position().xz().length() - FENCE_FEET).abs() < 0.01,
+            (flight.position().xz().length() - fence).abs() < 0.01,
             "it drops at the wall"
         );
+    }
+
+    // --- Spec 014 US2: a real fence (FR-010, FR-013; contracts/field-and-fence.md) ---
+
+    /// The fence toward `degrees` from center.
+    fn fence_at(degrees: f32) -> f32 {
+        fence_feet(Vec2::from_angle(degrees.to_radians()).yx() * 7.0)
+    }
+
+    #[test]
+    fn the_fence_is_330_ft_down_the_lines_and_400_in_center_with_no_corner() {
+        for (degrees, feet) in [(0.0, 400.0), (22.5, 379.497), (45.0, 330.0)] {
+            for side in [-1.0, 1.0] {
+                let fence = fence_at(side * degrees);
+                assert!((fence - feet).abs() < 0.01, "{side} {degrees}: {fence}");
+            }
+        }
+        for degrees in [45.1, 60.0, 90.0, 135.0, 180.0] {
+            assert_eq!(fence_at(degrees), 330.0, "{degrees}");
+            assert_eq!(fence_at(-degrees), 330.0, "-{degrees}");
+        }
+        // Every tenth of a degree in fair territory: no step, and no sudden turn.
+        let around: Vec<f32> = (-450..=450).map(|x| fence_at(x as f32 * 0.1)).collect();
+        for three in around.windows(3) {
+            assert!((three[1] - three[0]).abs() < 0.25, "a step: {three:?}");
+            let turn = three[2] - 2.0 * three[1] + three[0];
+            assert!(turn.abs() < 0.002, "a corner: {three:?}");
+        }
+    }
+
+    #[test]
+    fn a_ball_is_judged_by_the_fence_where_it_first_reaches_it() {
+        for degrees in [0.0, 22.5, -22.5, 44.5, -44.5] {
+            let toward = Vec2::from_angle(f32::to_radians(degrees)).yx();
+            let from = toward * (fence_at(degrees) - 15.0);
+            let flown = |height: f32| {
+                let origin = Vec3::new(from.x, height, from.y);
+                let liner = launch(degrees, 12.0, 100.0, 0.0, 0.0);
+                let mut flight = BallFlight::new(origin, &liner).unwrap();
+                let mut crossing = None;
+                while !flight.is_complete() {
+                    let before = flight.position();
+                    flight.advance();
+                    if crossing.is_none() && flight.landing().is_some() {
+                        let landing = flight.landing().unwrap();
+                        let (was, now) = (before.xz().length(), flight.position().xz().length());
+                        let share = (landing.xz().length() - was) / (now - was).max(1e-3);
+                        crossing = Some(before.y + (flight.position().y - before.y) * share);
+                    }
+                }
+                (flight, crossing.unwrap())
+            };
+            // Its height over home does not change how far it drops on the way.
+            let drop = flown(50.0).1 - 50.0;
+            for (clears, height) in [(true, 8.05), (false, 7.95)] {
+                let (flight, _) = flown(height - drop);
+                let context = format!("{degrees} deg, {height} ft up at the fence");
+                assert_eq!(flight.is_home_run(), clears, "{context}");
+                assert!(flight.fair(), "{context}");
+                let landing = flight.landing().unwrap().xz();
+                let off = landing.length() - fence_at(degrees);
+                assert!(off.abs() < 0.01, "{context}: judged {off} ft off");
+                let rest = flight.position().xz().length();
+                assert_eq!(rest > fence_at(degrees) + 1.0, clears, "{context}: {rest}");
+            }
+        }
     }
 
     #[test]

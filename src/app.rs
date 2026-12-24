@@ -3408,11 +3408,11 @@ mod tests {
             let round = 10.0 * longer / hits.len() as f32;
             println!("{flight:?}: fence {typical:.2} s, a round {round:.1} s longer");
             let expected = match flight {
-                // About a fifth of a second longer than spec 010's, for the gentler start (spec 014
-                // research R4).
-                BallFlight::Natural => 1.85..=2.05,
-                BallFlight::Quick => 1.55..=1.75,
-                BallFlight::Turbo => 1.05..=1.15,
+                // Longer than spec 010's for the gentler start and for the real fence, up to 75 ft
+                // further away (spec 014 research R3, R4).
+                BallFlight::Natural => 2.25..=2.45,
+                BallFlight::Quick => 1.85..=2.10,
+                BallFlight::Turbo => 1.20..=1.40,
             };
             assert!(expected.contains(&typical), "{flight:?}: {typical} s");
             assert!(round <= 15.0, "{flight:?}: {round} s longer");
