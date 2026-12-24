@@ -240,3 +240,30 @@ SC-002 then show that nothing of it is left. No switch stays in the released gam
 
 **Decision**: No new shape, material, file or crate. The field is the same number of meshes, made while loading. The trial's `.wasm` was
 1,014 bytes bigger than v0.7.0's. The ground's flat layers are looked at from far away for flicker, on the PC and an emulated phone.
+
+## R10. A smaller ball (T039, after the first commits)
+
+**The problem**: R4, R5 and R7 kept the ball's size on the screen while the players around it got smaller in the side view and at the
+mound. The owner, on the finished build (2026-12-24): "it sort of looks like a beachball in side view, and a bit too big in plate view".
+Beside the players it was as wide as this, where a real ball is 2.9 in:
+
+| Width beside the players | v0.7.0 | R4 to R7 | Picked |
+|---|---|---|---|
+| Side view, until the hit | 10.6 in | 14.3 in | 6.0 in |
+| Side view, a hit 180 ft out or more | 10.6 in | 21.8 in | 12.1 in |
+| Plate view, at the plate | 6.0 in | 6.0 in | 3.9 in |
+| Plate view, at the release | 6.0 in | 8.4 in | 5.5 in |
+
+**Decision**: the smallest of the three sizes the owner was given to play (as it was, "Smaller" with 8.6 in and 4.8 in, and "Smallest").
+The side view's ball has a radius of 0.08 units and the plate view's 0.052. A hit grows on its way out, by the side view's zoom distances
+(20 to 180 ft): twice in the side view, where the view zooms out 1.53 times, and 1.385 times in the plate view on top of R4's rule, since
+it is only a dot there. On the screen that is 0.42 to 0.55 of v0.7.0's size from the side, and 0.65 to 0.9 from the plate.
+
+**What moves with it**: the ball sits deeper in the pitcher's glove and the catcher's mitt, on the pocket's floor. The ring that shows where
+a pitch crossed is the ball's size, so it shrinks too. The landing mark does not change, and no rule does.
+
+**Known**: the bat's middle passes through the ball's middle at contact, and its barrel is as thick as the plate view's ball, so the ball is
+inside the bat for the one step in which they meet, under the flash. The latest moment the lowest changeup can be hit has the ball just
+under the bottom of a 16:9 screen at the Low camera, by a fifth of a pixel.
+
+**Alternatives**: a real ball's size, 3 or 4 pixels at the release in a 1280x720 window: too hard to see.

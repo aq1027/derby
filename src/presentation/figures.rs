@@ -176,9 +176,9 @@ pub const CATCHER_MITT_SIZE: Vec3 = Vec3::new(0.30, 0.10, 0.30);
 /// hand.
 pub const CATCHER_MITT_CENTER: Vec3 =
     Vec3::new(0.0, -(FOREARM_LENGTH + CATCHER_MITT_SIZE.y * 0.5), 0.0);
-/// How far a caught ball's center sits past the mitt's face: half the drawn ball's radius, so
-/// the ball is seated in the pocket.
-pub const CATCHER_MITT_BALL_SEAT: f32 = 0.07;
+/// How far a caught ball's center sits past the mitt's face, so the drawn ball rests on the pocket's
+/// floor.
+pub const CATCHER_MITT_BALL_SEAT: f32 = 0.01;
 /// Where a caught ball's center sits, in the glove forearm's frame.
 pub const CATCHER_MITT_POCKET: Vec3 = Vec3::new(
     0.0,
@@ -747,7 +747,7 @@ pub const RELEASE_HAND: Vec3 = Vec3::new(
     0.95,
 );
 /// The ball sits this far into the glove's pocket, in the glove forearm's frame.
-pub const GLOVE_POCKET: Vec3 = Vec3::new(0.0, -HAND_REACH, 0.10);
+pub const GLOVE_POCKET: Vec3 = Vec3::new(0.0, -HAND_REACH, 0.04);
 
 /// Where an arm's hand goes in a keyframe; each carries the elbow's bend hint (spine frame).
 #[derive(Debug, Clone, Copy)]
@@ -3142,8 +3142,8 @@ mod tests {
     use crate::app::{PITCH_IDEAL_CONTACT_STEP, PITCH_WINDOW_END, PITCH_WINDOW_START, new_pitch};
     use crate::game::hitting::IDEAL_BAND_STEPS;
 
-    /// One ball radius (contracts/figures.md, SC-003).
-    const BALL_RADIUS: f32 = 0.14;
+    /// One ball radius, of the smaller of the two views' (contracts/figures.md, SC-003).
+    const BALL_RADIUS: f32 = crate::presentation::plate_view::PLATE_VIEW_BALL_RADIUS;
 
     /// The pitched ball `step` steps after the launch.
     fn pitched_ball(step: u64) -> Vec3 {

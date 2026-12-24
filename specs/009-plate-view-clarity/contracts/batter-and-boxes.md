@@ -33,6 +33,7 @@ Extends spec 004's [figures.md](../../004-player-models/contracts/figures.md) an
 Over the stance and every load length in every mode, at 1280x720, at each height:
 
 - The gap between the zone's inside edge and the nearest point of the batter or bat is at least 2 ball widths (SC-001).
+  Since spec 014 the ball is drawn smaller; the widths are still of the ball as it was then, 0.16 units.
 - No strike, of any type in any mode, touches the batter or bat on the screen before it crosses the plate (SC-002).
 - Hard's inside balls pass closer to the batter than any strike at the same height, and do not touch the batter or bat
   either. (The batter is nearest at the shin and the cap, so a strike at the knees can pass closer than a belt-high ball.)

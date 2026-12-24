@@ -1801,3 +1801,24 @@ build only one unit test, one browser test's time limit and documents changed.
       replaces v0.7.0's offline copy. Every setting is kept (settings version 10, unchanged). The Starter and Hard bests are still saved
       under their old names, and no best is shown under the new ones. The title then loads with the server stopped. No console errors.
 - Not checked: a real phone, as for v0.7.0.
+
+## Spec 014, a smaller ball (T039) - passed, run by Claude; phones and tablets emulated
+
+Recorded 2026-12-24 on `014-field-scale` at `2e5a4e0` plus the uncommitted change. After playing the finished build the owner said of the
+ball: "it sort of looks like a beachball in side view, and a bit too big in plate view". Three sizes were on one page to play, the one of
+that build, "Smaller" and "Smallest", and they picked "Smallest" (sizes in `specs/014-field-scale/research.md` R10). No browser, viewport
+or input was named.
+
+- [x] Format, lints, the wasm check, and `cargo test`: 747 and 25 passed, 2 ignored, in one full run. The tests of the ball's size have the
+      new sizes. The clear space beside the zone is still measured in v0.7.0's ball widths, so the check asks for as much as before.
+- [x] Playwright with WebKit, in four groups and the timed ones alone: 97 passed, 33 skipped. "The hands picked by key, click or tap" needed
+      a second try once on desktop: a hand was not saved within 15 s while the other groups ran. It then passed four times out of four alone.
+- [x] `.wasm` 9,481,806 bytes, 3,556 more than v0.7.0.
+- [x] Frame rate, Windows Chrome on the owner's PC (headless, 1280x720), four swings: 55.8 frames a second, median 18.0 ms, none over
+      20 ms, the same as the build before beside it.
+- [x] The `Every browser` script again, in headless Chrome, Edge and Firefox at the same time, five visits each: every check passed in all
+      three, in both views and all four themes.
+- [x] Playwright's WebKit as an **emulated** iPhone 15 landscape, both views: no page errors, the ball seen in the hand.
+- [x] Looked at: the ball in the glove, in the hand, on its way in, just off the bat, far out and in the mitt.
+- Not run again: opening time and updating from v0.7.0. The change adds no file, material or saved value. No real phone. In the side view
+  the ball is 3 to 4 pixels wide in a 1280x720 window, which the owner was told before picking.

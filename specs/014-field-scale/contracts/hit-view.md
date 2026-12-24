@@ -14,12 +14,13 @@ Replaces the sizes and distances in spec 005's and spec 010's contracts where th
 
 - The ball is on the screen at every step from contact to its end, inside spec 005's margins, at every camera height.
 - The camera stays inside spec 005's limits for each step's move, turn and zoom.
-- The ball, its shadow and its landing mark follow the far-size rule. Beside the bat they are today's size.
+- The ball, its shadow and its landing mark follow the far-size rule. Beside the bat the mark is today's size, and the ball 0.65 of it
+  (research R10).
 
 ## From the side
 
 - While waiting and during a pitch, it shows 1.35 times as much as v0.7.0, from the same direction, with the batter in the same place
-  and the ball as big on the screen.
+  and the ball 0.42 as big on the screen (research R10).
 - During a hit it zooms by the ball's distance from home only: never in and out for one bounce, never in a jump.
 - When the hit is over, the view returns as it does today.
 
@@ -30,7 +31,8 @@ Replaces the sizes and distances in spec 005's and spec 010's contracts where th
 ## Rules the tests enforce
 
 - Spec 005's framing and smoothness tests, over the same hits, with their limits unedited.
-- At the same feet, the ball is never drawn smaller than in v0.7.0, and at most 1% bigger, in both views (SC-005).
+- At the same feet, the ball is drawn as a set share of its size on v0.7.0's screen, within 1%: from the plate 0.65 up to 20 ft and 0.9
+  from 180 ft, from the side 0.42 and 0.55, and in between them on the way (research R10, SC-005).
 - The same step gives the same picture after a pause, or when the steps are asked for in another order.
 - Side view: 1.35 times v0.7.0's width with no hit shown, growth at 180 ft and beyond, and at most 0.04 from one rule step to
   the next for the hardest hit (the trial's curve gives about 0.03).

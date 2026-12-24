@@ -13,7 +13,7 @@ hitting scaled to it, the look of hits, and last the mound with new pitch timing
   in a trial at full scale every hitting and scoring test passed as it was.
 - **The fence** is 330 ft down the lines, about 380 in the gaps and 400 in center (R3). One small speed boost, only for hard hits and only as
   far as the fence is further away, keeps home runs within 0.1 per ten of today for no load, taps and perfect loads.
-- **Hits** start a little more gently, so the camera keeps up; far away, the ball and its mark are drawn as big as they look today; the
+- **Hits** start a little more gently, so the camera keeps up; far away, the ball and its mark are drawn bigger, so they can be seen; the
   side view zooms out with the ball (R4, R5).
 - **New bests** have new names, and the old ones are left alone (R6).
 - **The mound** moves back to 60.5 ft, and the pitch comes 1.57 times as far. The owner plays three pitch times for each difficulty (R7).
